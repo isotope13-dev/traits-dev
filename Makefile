@@ -27,7 +27,7 @@ test-supply-chain-policy:
 test-f4-encoded-commands:
 	python3 scripts/review/test-f4-encoded-commands.py --atomscan "$(ATOMSCAN)"
 
-# LLM=https://llm.isotope13.ai/v1 also asserts default-budget blocking.
+# LLM=https://llm.example/v1 also asserts default-budget blocking.
 .PHONY: test-f5-shell-blocking
 test-f5-shell-blocking:
 	python3 scripts/review/test-f5-shell-blocking.py --atomscan "$(ATOMSCAN)" $(if $(LLM),--llm "$(LLM)")
