@@ -1,7 +1,10 @@
 # A Node CLI that registers user autostart for itself usually also ships the
 # opposite command: it unloads the LaunchAgent and disables the systemd user
 # unit it created. Both halves in one file are an install/uninstall pair that
-# manages the tool's own service, not an installer left behind on a fleet.
+# supplies teardown context for the tool's own service. This lowers the
+# autostart finding one level; removal support alone does not prove safety.
+# Recognize execFile argv, whole-command vectors, shell strings and launchctl
+# helpers that select modern/legacy verbs. Comments cannot supply teardown.
 defaults:
   platforms: [unix]
   for: [javascript, typescript]
@@ -10,21 +13,57 @@ defaults:
 
 traits:
   - id: node-launchctl-unload-argv
-    desc: Node unloads a LaunchAgent with launchctl argv
+    desc: Node unloads a LaunchAgent via argv
     if:
       type: text
-      regex: 'launchctl["'']\s*,\s*\[\s*["''](unload|bootout)["'']'
+      exclude_comments: true
+      regex: 'launchctl["'']\s*,\s*(\[\s*)?["''](unload|bootout)["'']'
 
   - id: node-systemctl-user-disable-argv
-    desc: Node disables user systemd unit via argv
+    desc: Disables user systemd unit via argv
     if:
       type: text
-      regex: 'systemctl["'']\s*,\s*\[\s*["'']--user["'']\s*,\s*["'']disable["'']'
+      exclude_comments: true
+      regex: 'systemctl["'']\s*,\s*(\[\s*)?["'']--user["'']\s*,\s*["'']disable["'']'
+
+  - id: node-launchctl-unload-shell
+    desc: Shell command unloads a LaunchAgent
+    if:
+      type: text
+      exclude_comments: true
+      regex: 'launchctl[ \t]+(unload|bootout)[ \t]'
+
+  - id: node-systemctl-user-disable-shell
+    desc: Shell command disables a user systemd unit
+    if:
+      type: text
+      exclude_comments: true
+      regex: 'systemctl[ \t]+--user[ \t]+disable[ \t]'
+
+  - id: node-launchctl-bootout-helper
+    desc: Calls a launchctl bootout helper
+    if:
+      type: text
+      exclude_comments: true
+      regex: 'launchctl\([^\n]{1,120}\{\s*modern:\s*["'']bootout["'']'
 
 composite_rules:
+  - id: node-launchagent-removal
+    desc: Node script requests LaunchAgent removal
+    any:
+      - id: node-launchctl-unload-argv
+      - id: node-launchctl-unload-shell
+      - id: node-launchctl-bootout-helper
+
+  - id: node-systemd-user-removal
+    desc: Node script requests user systemd removal
+    any:
+      - id: node-systemctl-user-disable-argv
+      - id: node-systemctl-user-disable-shell
+
   - id: node-dual-service-manager-removal
     desc: Node script removes both user autostart registrations
     crit: exception
     all:
-      - id: node-launchctl-unload-argv
-      - id: node-systemctl-user-disable-argv
+      - id: node-launchagent-removal
+      - id: node-systemd-user-removal
