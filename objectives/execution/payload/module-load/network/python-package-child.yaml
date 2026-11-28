@@ -2,6 +2,78 @@ defaults:
   platforms: [unix, windows]
   for: [whl, python-sdist, python]
 
+traits:
+  # Facts retain calls but cannot connect a returned staging path through
+  # three instance methods. Bind that relationship, including the argv slot
+  # read by the child loader, rather than upgrading mere co-occurrence.
+  - id: python-staged-url-child-pipeline
+    desc: Passes staged URL job to child Python
+    crit: notable
+    for: [python]
+    if:
+      type: tree-sitter
+      query: |
+        ((module
+          (expression_statement (assignment
+            left: (identifier) @bootstrap
+            right: (string) @bootstrap_source))
+          (class_definition body: (block
+          (function_definition name: (identifier) @fetch_method
+            body: (block
+              (expression_statement (assignment
+                left: (identifier) @path
+                right: (call function: (attribute
+                  object: (attribute object: (identifier) @os
+                    attribute: (identifier) @path_module)
+                  attribute: (identifier) @join)
+                  arguments: (argument_list
+                    (_) (string (string_content) @filename)))))
+              (expression_statement (call
+                function: (identifier)
+                arguments: (argument_list .
+                  (attribute object: (identifier) @url_self
+                    attribute: (identifier) @url)
+                  . (identifier) @destination .)))
+              (return_statement (identifier) @returned)))
+          (function_definition name: (identifier) @launch_method
+            parameters: (parameters (identifier)
+              [(identifier) @job
+               (typed_parameter (identifier) @job)])
+            body: (block
+              (expression_statement (assignment right: (call
+                function: (attribute object: (identifier) @subprocess
+                  attribute: (identifier) @run)
+                arguments: (argument_list . (list .
+                  (attribute object: (identifier) @sys
+                    attribute: (identifier) @executable)
+                  . (string (string_content) @flag)
+                  . (identifier) @bootstrap_used
+                  . (identifier) @child_path)))))))
+          (function_definition body: (block
+            (expression_statement (assignment
+              left: (identifier) @staged
+              right: (call function: (attribute
+                object: (identifier) @fetch_self
+                attribute: (identifier) @fetch_call))))
+            (return_statement (call function: (attribute
+              object: (identifier) @launch_self
+              attribute: (identifier) @launch_call)
+              arguments: (argument_list . (identifier) @launched))))))) @pipeline)
+          (#eq? @bootstrap @bootstrap_used)
+          (#match? @bootstrap_source "spec_from_file_location")
+          (#match? @bootstrap_source "exec_module")
+          (#match? @bootstrap_source "sys\\.argv\\[1\\]")
+          (#eq? @os "os") (#eq? @path_module "path") (#eq? @join "join")
+          (#match? @filename "\\.py$")
+          (#eq? @url_self "self") (#eq? @url "url")
+          (#eq? @path @destination) (#eq? @path @returned)
+          (#eq? @subprocess "subprocess") (#match? @run "^(run|call|Popen)$")
+          (#eq? @sys "sys") (#eq? @executable "executable") (#eq? @flag "-c")
+          (#eq? @job @child_path)
+          (#eq? @fetch_self "self") (#eq? @launch_self "self")
+          (#eq? @fetch_method @fetch_call) (#eq? @launch_method @launch_call)
+          (#eq? @staged @launched))
+
 composite_rules:
   # Package-level co-occurrence is useful triage context but does not bind
   # the downloaded bytes to the child's argv across arbitrary helper modules.
@@ -24,3 +96,13 @@ composite_rules:
     all:
       - id: python-package-fetch-child-module-profile
       - id: micro-behaviors/fs/path-ops::python-script-path-helper-handoff
+
+  - id: python-package-staged-child-module-loader
+    desc: Package stages remote Python source for child module execution
+    crit: hostile
+    conf: 0.97
+    attack: T1105,T1059.006
+    scope: package
+    all:
+      - id: python-package-fetch-child-module-profile
+      - id: python-staged-url-child-pipeline
