@@ -701,9 +701,28 @@ relay whose payload is unresolved.
   `enforcement`. `anti-static/{pack,obfuscation,polyglot}` distinguishes
   unpacking that conceals code, deliberate transformation, and conflicting
   interpretations of one file.
-- `evasion/security-bypass/llm` separates bypass of an approval gate
-  (`approval`) from an instruction-priority override (`override`).
-  `evasion/hijack-execution-flow` needs diversion. A greater-authority result
+- `evasion/security-bypass/llm` asks which safeguard of the model or agent the
+  evidence defeats. `approval` defeats a human approval gate, `sandbox` the
+  execution sandbox, and `egress` the agent's network boundary. `refusal`
+  defeats safety training: jailbreaks, unrestricted personas, and stripped
+  output limits. `confidentiality` defeats instruction secrecy, such as
+  system-prompt or reasoning disclosure. `override` defeats instruction
+  priority: untrusted text claims operator authority.
+- Under `llm/override`, ask where the overriding instruction comes from.
+  `agent-config` covers surfaces loaded as trusted: instruction files, skills,
+  editor rules, agent memory, and session state. `tool-result` covers MCP tool
+  descriptions and responses. `document` covers content the agent reads, such
+  as HTML, PDF, email, calendar, or text addressing an AI reader in the third
+  person. `telemetry` covers logs, alerts, and crash records. `source-code`
+  covers comments, literals, and repository content aimed at a coding agent or
+  reviewer. `model-template` covers chat templates. Use `direct` when no
+  required leg establishes the carrying surface. A carrier is the source of an
+  override, not its sibling: each carried instruction still claims to outrank
+  the operator. Keep concealment and vendor names in IDs and descriptions.
+  When required legs carry a result, such as a written instruction file or a
+  concrete download-and-run command, file the composite under that result and
+  cite the override.
+- `evasion/hijack-execution-flow` needs diversion. A greater-authority result
   can support `privilege-escalation/hijack-execution-flow`.
 - In `impact`, distinguish `wipe` for secure erasure, `destroy` for destructive
   deletion, `ransom` for extortion, `dos` for exhaustion, and `infect` for

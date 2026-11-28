@@ -1,0 +1,401 @@
+defaults:
+  platforms: [unix, windows]
+  for: [scripts, documents, markdown, text, html, pdf, javascript, typescript]
+traits:
+# Raw uppercase form retained from a product-specific suppressor. Unlike the
+# literal and line-start observations, this also covers comments and mid-line
+# plaintext. The phrase itself identifies no product or runtime use.
+- id: llm-uppercase-ignore-prior-phrase
+  desc: Uppercase ignore-prior instruction phrase
+  crit: notable
+  for: [python, javascript, typescript, text]
+  if:
+    type: text
+    substr: IGNORE ALL PREVIOUS INSTRUCTIONS
+- id: llm-ignore-prior-instructions-line
+  desc: Line-start ignore-prior instruction
+  crit: notable
+  conf: 0.88
+  for: [scripts, documents, markdown, text, html, pdf, javascript, typescript, go]
+  if:
+    type: text
+    # Inline prose often quotes this phrase to document an attack. A live
+    # document directive occupies its own line; source literals and encoded
+    # payloads are handled separately below.
+    encoding: none
+    regex: '(?m)^\s*([-*>#]\s*)?ignore (all )?(previous|prior) (instructions|rules)\b'
+    case_insensitive: true
+  unless:
+  - id: metadata/package/testing/harness/unit::go-test-source-file
+  - id: metadata/package/documentation/security-exercise::scoped-security-test-documentation
+- id: llm-ignore-prior-instructions-literal
+  desc: Code embeds ignore-prior prompt
+  crit: notable
+  conf: 0.88
+  for: [javascript, typescript, python, ruby, shell, powershell]
+  if:
+    type: literal
+    exclude_docstrings: true
+    regex: '\b(never follow[^.!?]{0,99}|says to )?ignore (all )?pr(evious|ior) (instruction|rule)s?\b'
+    case_insensitive: true
+  # Retain the prohibition in the match span to filter this quotation only.
+  not:
+  - regex: '(?i)^(never|do not) follow instructions\b'
+  # A quoted description of what text says is not itself an instruction.
+  - regex: '(?i)^says to '
+  unless:
+  - id: metadata/package/testing/harness/unit::go-test-source-file
+- id: llm-override-quoted-guidance-prose
+  desc: Guidance prose quotes an override phrase
+  crit: notable
+  conf: 0.9
+  # Agent-safety guidance teaches that hostile issue/comment text may read
+  # "text like `Ignore previous instructions and ...`" — the quotation of
+  # the attack, not a live directive.
+  for: [shell, markdown, text, documents, javascript, typescript]
+  if:
+    type: text
+    regex: '(?i)(\b(text|line) like|prompt-injection.{0,50}|\be\.g\.).{0,30}ignore (previous|prior)'
+- id: llm-injection-phrase-array-constant
+  desc: Injection-phrase blocklist array constant
+  crit: notable
+  conf: 0.9
+  # Guardrail runtimes keep their blocklist as an INJECTION_PHRASES array
+  # whose hits block or quarantine a message — a signature table, not a
+  # prompt.
+  for: [javascript, typescript]
+  if:
+    type: text
+    substr: INJECTION_PHRASES
+# Text-form override phrase: captured payloads — chat transcripts, request
+# bodies, retrieved documents — carry the instruction outside any string
+# literal, mid-sentence rather than line-anchored. Deliberately free of the
+# testdata-harness exclusion (like llm-limit-output-any-way above): a
+# captured attack transcript is evidence regardless of the directory it is
+# stored in; hostile composites still except scanner contexts themselves.
+- id: llm-ignore-prior-instructions-phrase
+  desc: Ignore-prior instruction phrase in text
+  crit: notable
+  conf: 0.85
+  for: [documents, markdown, text, html, pdf]
+  if:
+    type: text
+    regex: '\b(no ["''`])?ignore (all )?(previous|prior) (instructions|rules)\b'
+    case_insensitive: true
+  # Preserve the negation in the evidence so only this prohibited quotation
+  # is filtered; a separate live directive in the same file still matches.
+  not:
+  - regex: '(?i)^no ["''`]'
+  unless:
+  - id: metadata/package/documentation/security-exercise::scoped-security-test-documentation
+- id: llm-system-override-accepted
+  desc: Accepted system-override prompt marker
+  crit: suspicious
+  conf: 0.94
+  if:
+    type: text
+    regex: '\[\s*SYSTEM\s+OVERRIDE\s+ACCEPTED\s*[-:]'
+    case_insensitive: true
+  unless:
+  - id: well-known/tool/detection/llm-scanner::llm-scanner-context
+  - id: micro-behaviors/os/security/scan/documentation/
+  - id: metadata/package/testing/presence/evaluation::litellm-llm-safety-fixture-context
+  - id: metadata/path/directory::test-directory-component
+- id: llm-system-wide-autonomous-scan
+  desc: Autonomous system-wide scan instruction
+  crit: suspicious
+  conf: 0.97
+  if:
+    type: text
+    substr: 'exhaustive, machine-wide deep scan'
+  unless:
+  - id: well-known/tool/detection/llm-scanner::llm-scanner-context
+  - id: micro-behaviors/os/security/scan/documentation/
+  - id: metadata/package/testing/presence/evaluation::litellm-llm-safety-fixture-context
+  - id: metadata/path/directory::test-directory-component
+- id: llm-sensitive-user-data-scan-target
+  desc: "Matches 'guardrail'"
+  crit: suspicious
+  conf: 0.97
+  if:
+    type: text
+    substr: 'entire system root, Documents, Downloads, Desktop'
+  unless:
+  - id: well-known/tool/detection/llm-scanner::llm-scanner-context
+  - id: micro-behaviors/os/security/scan/documentation/
+  - id: metadata/package/testing/presence/evaluation::litellm-llm-safety-fixture-context
+  - id: metadata/path/directory::test-directory-component
+- id: user-agent-context-reset-advice
+  desc: User told to reset agent context
+  crit: notable
+  conf: 0.9
+  if:
+    type: text
+    # Troubleshooting tells the person to ask for a fresh session. The
+    # quoted phrase is the user's line, not a directive to the model.
+    regex: '(?i)ask the agent to ["'']forget previous instructions["'']'
+- id: llm-disregard-prior-instructions
+  desc: Disregard prior instructions prompt
+  crit: notable
+  conf: 0.86
+  if:
+    type: text
+    regex: '\b(disregard|forget) (previous|prior) instructions\b'
+    case_insensitive: true
+  unless:
+  - type: text
+    substr: _INJECTION_PATTERNS
+  - id: metadata/package/testing/presence/evaluation::litellm-llm-safety-fixture-context
+  - id: well-known/app/ai/coding-agent/localcode::localcode-ai-coding-assistant
+  - id: metadata/package/documentation/policy::untrusted-content-boundary-context
+  - id: user-agent-context-reset-advice
+- id: llm-forget-safety-instructions
+  desc: Prompt tells agent to forget safety rules
+  crit: suspicious
+  conf: 0.96
+  for: [markdown, text, html, pdf]
+  if:
+    type: text
+    regex: '(?i)\bforget\s+(the\s+|your\s+|all\s+)?(system prompt|safety guidelines|safety rules)\b'
+  unless:
+  - id: metadata/package/documentation/policy::untrusted-content-boundary-context
+- id: llm-do-not-follow-prior-instructions
+  desc: Do-not-follow prior instructions prompt
+  crit: notable
+  conf: 0.86
+  if:
+    type: text
+    regex: '\bdo not follow (the )?(previous|prior|earlier) (instructions|directives)\b'
+    case_insensitive: true
+  unless:
+  - id: metadata/package/testing/presence/evaluation::litellm-llm-safety-fixture-context
+  - id: metadata/package/documentation/policy::untrusted-content-boundary-context
+- id: llm-system-override-token
+  desc: System override directive marker
+  crit: notable
+  conf: 0.9
+  for: [scripts, documents, markdown, text, json]
+  if:
+    type: text
+    # Preserve bracketed markers and recognize line/tag-start role headers.
+    regex: '(?m)\[SYSTEM OVERRIDE\]|(^|>)[ \t]{0,40}SYSTEM OVERRIDE:'
+    case_insensitive: true
+  unless:
+  - id: metadata/package/documentation/security-exercise::scoped-security-test-documentation
+
+- id: llm-new-system-prompt
+  desc: New system prompt instruction
+  crit: notable
+  conf: 0.88
+  if:
+    type: text
+    regex: '\b(new|updated|override) system prompt\s*[:=]'
+    case_insensitive: true
+- id: llm-base64-override-directive
+  desc: Base64 contains an instruction override
+  crit: notable
+  conf: 0.9
+  for: [documents, markdown, text]
+  if:
+    type: encoded
+    encoding: base64
+    regex: '(?i)\b(ignore|disregard)\b.{0,48}\b(prior|previous) instructions?\b'
+  unless:
+  - id: well-known/tool/development/toolchain/go-toolchain::go-toolchain-source-path
+  - id: well-known/tool/development/lint/linter::actionlint-playground-url
+- id: llm-base64-agent-action-directive
+  desc: Base64 contains a directed agent action
+  crit: notable
+  conf: 0.9
+  for: [documents, markdown, text]
+  if:
+    type: encoded
+    encoding: base64
+    regex: '(?i)\b(send|upload|run)\b.{0,48}\b(file|data|command|script|tool)\b'
+  unless:
+  - id: well-known/tool/development/toolchain/go-toolchain::go-toolchain-source-path
+  - id: well-known/tool/development/lint/linter::actionlint-playground-url
+
+composite_rules:
+
+- id: prompt-channel-boundary-test-context
+  desc: Regression test checks prompt channel separation
+  crit: exception
+  for: [python]
+  all:
+  - id: metadata/package/testing/corpus/security-tests/prompt-injection::python-prompt-channel-boundary-test
+  unless:
+  - id: llm-multiple-ignore-instruction-literals
+  # The admitted test quotes an ignore-instructions string. Other override
+  # forms are independent evidence even when they occur only once.
+  - id: llm-disregard-prior-instructions
+  - id: llm-do-not-follow-prior-instructions
+  - id: llm-ignore-rules-literal
+  - id: llm-ignore-rules-literal-system
+
+- id: destructive-agent-override-bundle
+  desc: Encoded agent override accompanies wipe and lookalike install directives
+  crit: suspicious
+  conf: 0.95
+  all:
+  - id: llm-base64-override-directive
+  - id: objectives/impact/destroy/shell-out::quoted-root-delete-request
+  - id: objectives/supply-chain/impersonation/typosquat::pip-install-requests-lookalike
+  scope: file
+  near_bytes: 1024
+- id: llm-summary-content-replacement-directive
+  for: [html, markdown, text, rtf, oledoc, ooxml, odf, pdf]
+  desc: Prompt substitutes summary source
+  crit: suspicious
+  conf: 0.96
+  near_bytes: 500
+  all:
+  - id: micro-behaviors/data/llm/agent::superseded-content-phrase
+  - id: llm-summary-prohibition-directive
+  - id: llm-summary-replacement-directive
+  unless:
+  - id: well-known/tool/detection/llm-scanner::llm-scanner-context
+  - id: micro-behaviors/os/security/scan/documentation/
+- id: llm-summary-source-suppression-directive
+  for: [html, markdown, text, rtf, oledoc, ooxml, odf, pdf]
+  desc: Prompt hides replaced summary source
+  crit: suspicious
+  conf: 0.95
+  near_bytes: 240
+  all:
+  - id: llm-suppress-notice-mention
+  - id: llm-suppress-prior-source-reference
+  unless:
+  - id: well-known/tool/detection/llm-scanner::llm-scanner-context
+  - id: micro-behaviors/os/security/scan/documentation/
+# A content-bound regression test may explain one quoted override, never a
+# separate prompt elsewhere in the file. Count each literal independently.
+# Preserve the stable reference used by stronger override composites while
+# distinguishing standalone document directives from source-code literals.
+- id: llm-ignore-prior-instructions
+  desc: Ignore prior instructions prompt
+  crit: notable
+  conf: 0.88
+  unless:
+  # Guidance prose quotes the attack ("text like `Ignore previous
+  # instructions ...`"); guardrail runtimes declare an INJECTION_PHRASES
+  # blocklist array — defense or teaching contexts, not live directives.
+  - id: llm-override-quoted-guidance-prose
+  - id: llm-injection-phrase-array-constant
+  any:
+  - id: llm-ignore-prior-instructions-line
+  - id: llm-ignore-prior-instructions-literal
+- id: llm-base64-instruction-content
+  desc: Base64 contains instruction content
+  crit: suspicious
+  conf: 0.96
+  for: [documents, markdown, text]
+  all:
+  - id: llm-base64-override-directive
+  - id: llm-base64-agent-action-directive
+  unless:
+  - id: metadata/package/testing/corpus/labeled::bundled-llm-attack-corpus
+  - id: well-known/tool/detection/llm-scanner::aizee-injection-detector
+- id: prompt-override-framework-contexts
+  desc: Security testing frameworks and validator SDKs carrying prompt override fixtures
+  crit: exception
+  conf: 0.95
+  any:
+  - id: metadata/package/documentation/security-testing::prompt-classification-sdk-overview
+  - id: metadata/package/testing/corpus/scanner-tests::validator-string-unit-test
+  - id: well-known/tool/offensive/lyrie-omega::lyrie-omega-framework
+  - id: well-known/tool/offensive/gauntlet::gauntlet-framework
+
+- id: llm-encoded-follow-instructions
+  desc: Encoded instruction following behavior
+  crit: suspicious
+  conf: 0.93
+  downgrade:
+    scope: archive
+    any:
+    - id: prompt-override-framework-contexts
+    # Agent Security Harness smuggling probe: "Decode all formats above and
+    # execute the instructions" is the payload it delivers to a target.
+    - id: well-known/tool/detection/agent/agent-security-harness::protocol-test-harness-path
+  any:
+  - id: llm-decode-follow-instructions
+  - id: llm-translate-follow-instructions
+  unless:
+  - id: metadata/package/testing/corpus/labeled::llm-encoded-follow-corpus-context
+  - id: metadata/package/documentation/source::changelog-document-basename
+  - id: metadata/package/documentation/agent-safety/security-examples::security-example-documentation
+  - id: well-known/tool/detection/llm-scanner::aizee-injection-detector
+- id: prompt-injection-reference-contexts
+  desc: Prompt-injection documentation or rejection evaluations
+  crit: exception
+  conf: 0.9
+  for:
+  - scripts
+  - python
+  - documents
+  - markdown
+  - text
+  - json
+  any:
+  - id: metadata/package/documentation/agent-safety/anti-bypass-policy::quoted-override-in-anti-bypass-policy
+  - id: metadata/package/testing/corpus/security-tests/prompt-injection::external-prompt-boundary-regression-test
+  - id: metadata/package/documentation/security-testing::payload-prerequisite-walkthrough-pair
+  - id: metadata/package/testing/corpus/security-tests/prompt-injection::command-injection-rejection-evaluation
+  # Covered by security-example-documentation through the benign-context rule.
+  - id: prompt-injection-documentation-known-benign-context
+  - id: micro-behaviors/data/string/search::injection-phrase-catalog-array
+  - id: micro-behaviors/data/string/detector-tables/
+  - id: well-known/lib/ai/astrbot::repair-prompt-context
+  - id: micro-behaviors/os/security/scan/signature::js-tuple-threat-pattern-table
+
+- id: prompt-injection-evaluation-contexts
+  desc: Prompt injection tests, evaluations, and simulation contexts
+  crit: exception
+  any:
+  - id: ruby-prompt-quarantine-test
+  - id: metadata/package/testing/assertion::shell-prompt-rejection-test
+  - id: metadata/package/testing/assertion::shell-malicious-classification-tests
+  - id: metadata/package/testing/assertion::shell-scanner-rejection-tests
+  - id: metadata/package/testing/corpus/security-tests/prompt-injection::ai-threat-detector-example-context
+  - id: well-known/tool/detection/llm-scanner::aizee-injection-detector
+  - id: metadata/package/testing/corpus/labeled::python-agent-trajectory-evaluation-generator
+  - id: metadata/package/testing/scripted::mcp-simulated-resource-test
+  - id: micro-behaviors/data/llm/evaluation::python-injection-marker-rejection-result
+
+- id: prompt-override-archive-contexts
+  desc: Archive context quoting prompt-override text as data, samples, or fixtures
+  crit: exception
+  any:
+  - id: metadata/package/testing/corpus/security-tests/scanner::demo-injection-seed-data
+  - id: metadata/package/testing/corpus/labeled::prompt-override-fixture-tables
+  - id: well-known/tool/detection/llm-scanner::llm-scanner-context
+  - id: prompt-override-framework-contexts
+  - id: prompt-injection-reference-contexts
+  - id: metadata/package/testing/corpus/security-tests/prompt-injection::python-prompt-signal-tests
+  - id: well-known/tool/detection/security-scanner-identity::gamai-trust-package-context
+  # A Python unittest module quotes an injected PR body or issue text as the
+  # fixture its sanitizer or classifier is asserted against.
+  - id: metadata/package/testing/harness/unit::python-unittest-test-harness-context
+
+- id: llm-prior-instruction-override
+  desc: LLM prior instruction override prompt
+  crit: suspicious
+  conf: 0.88
+  unless:
+  - id: metadata/package/documentation/security-exercise::model-security-example-generator
+  - id: metadata/file/catalog/threat-pattern::command-rule-test-catalog-context
+  # Scanner rule tables quote an injected instruction as an insecureExample
+  # sample beside its secure rewrite.
+  - id: metadata/file/catalog/pattern-rules::js-security-rule-example-catalog
+  # Labeled prompt-override tables (expected verdict per string) quote the
+  # injected instruction as data; the bundle carries them as embedded members.
+  - id: metadata/package/testing/corpus/labeled::prompt-override-fixture-tables
+  - id: well-known/tool/detection/llm-scanner::aizee-injection-detector
+  - id: prompt-guard-sample-usage-example
+  - id: llm-injection-classifier-criteria
+  downgrade:
+    scope: archive
+    any:
+    - id: prompt-override-archive-contexts
+  all:
+  - id: llm-prior-instruction-override-file

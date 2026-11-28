@@ -77,7 +77,7 @@ function failed() { process.exit(0); }
         pat = 'micro-behaviors/os/env/secret/vcs::node-github-pat-environment-access'
         assert pat in {t['id'] for t in files['read-github-pat.js'].get('traits', [])}
         assert pat not in {t['id'] for t in files['github-path.js'].get('traits', [])}
-        persona = 'objectives/evasion/security-bypass/llm/persona::llm-unrestricted-persona'
+        persona = 'objectives/evasion/security-bypass/llm/refusal::llm-unrestricted-persona'
         assert persona not in {t['id'] for t in files['fenced-warning.md'].get('traits', [])}
         assert persona in {t['id'] for t in files['active-persona.md'].get('traits', [])}
     print(f'JavaScript bad-triage regressions passed: {len(cases) + 3} controls; no sample code executed')

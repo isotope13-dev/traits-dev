@@ -167,8 +167,8 @@ Use these names for concrete file types.
 7z aiff apk apk_alpine applescript asar asp avif batch beam bmp bz2 c cab
 cargo.lock cargo.toml cfml chm chrome-manifest class clojure cmake composer
 composer.json composer.lock conda cpan cpio cpp cran crate crx csharp data
-deb desktop-entry dex dmg dockerfile dos_com egg elf elixir font gem
-gemfile.lock gentoo_binpkg gif github-actions go go.mod go.sum go_module
+deb deflate desktop-entry dex dmg dockerfile dos_com egg elf elixir font gem
+gemfile.lock gentoo_binpkg gguf gif github-actions go go.mod go.sum go_module
 groovy gyp gz hackage hex html ico ipa ircii iso jar java javascript jcl
 jpeg json jsp kotlin lnk lua lzma macho makefile markdown mirc mp3 mp4 msi
 ne nib npm nupkg objectivec oci_image odf oledoc ooxml package-lock.json

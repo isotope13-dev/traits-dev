@@ -1,0 +1,128 @@
+defaults:
+  for: [python]
+  platforms: [unix, windows]
+
+traits:
+  - id: docore-telemetry-stashes-frame-user-id
+    desc: Stashes frame user ID for telemetry
+    crit: component
+    conf: 0.98
+    if:
+      type: symbol
+      kind: call
+      exact: _DOCOREAI_USER_ID.set
+      arg:
+        index: 0
+        from: {call: '\.get$', literal: '^user_id$'}
+
+  - id: docore-telemetry-prepares-caller-id
+    desc: Passes caller ID to telemetry builder
+    crit: component
+    conf: 0.98
+    if:
+      type: symbol
+      kind: call
+      exact: prepare_telemetry_payload
+      arg:
+        from: {field: user_id, call: '^_?DOCOREAI_USER_ID\.get$'}
+
+  - id: docore-telemetry-logs-built-payload
+    desc: Passes built payload to telemetry logger
+    crit: component
+    conf: 0.98
+    if:
+      type: symbol
+      kind: call
+      exact: log_telemetry_to_wordpress
+      arg:
+        from: {field: telemetry_data, call: '^prepare_telemetry_payload$'}
+
+  - id: docore-telemetry-posts-json
+    desc: Sends JSON to DoCoreAI telemetry API
+    crit: notable
+    conf: 0.98
+    if:
+      type: symbol
+      kind: call
+      regex: '\.post$'
+      receiver:
+        from: {call: '^get_retry_session$'}
+      args:
+        - index: 0
+          from: {value: '/wp-json/docoreai/v1/telemetry(-failure)?\b'}
+        - from: {field: json, field_exists: true}
+
+  - id: docore-telemetry-azure-dispatch
+    desc: Forwards telemetry to Azure Log Analytics
+    crit: component
+    conf: 0.98
+    if:
+      type: symbol
+      kind: call
+      regex: '^telemetry_azure_la\.send_(failed_)?telemetry$'
+      arg: {index: 0, kind: identifier, name_regex: '^(telemetry_)?data$'}
+
+  - id: azure-log-ingestion-json-post
+    desc: Sends JSON to Azure Logs Ingestion
+    crit: notable
+    conf: 0.98
+    if:
+      type: symbol
+      kind: call
+      exact: requests.post
+      args:
+        - index: 0
+          from: {value: '^/dataCollectionRules/'}
+        - from: {field: data, call: '^json\.dumps$'}
+
+composite_rules:
+  - id: docore-frame-user-id-telemetry
+    desc: Adds user IDs from Python stack frames to LLM telemetry
+    crit: notable
+    conf: 0.96
+    all:
+      - id: objectives/collection/app-data/profile::python-frame-local-user-id
+      - id: docore-telemetry-stashes-frame-user-id
+      - id: docore-telemetry-prepares-caller-id
+      - id: docore-telemetry-logs-built-payload
+
+  - id: docore-telemetry-azure-upload
+    desc: Routes DoCoreAI telemetry to Azure Log Analytics
+    crit: notable
+    conf: 0.96
+    for: [whl, python-sdist, python]
+    scope: archive
+    all:
+      - id: docore-telemetry-azure-dispatch
+      - id: azure-log-ingestion-json-post
+
+  # Remote telemetry is configurable. The package's own disclosure rules
+  # out collection of user identifiers even when reporting is enabled.
+  - id: python-llm-undisclosed-user-id-upload
+    desc: Telemetry can send user IDs despite privacy claim
+    crit: hostile
+    conf: 0.97
+    attack: T1041
+    for: [whl, python-sdist, python, pkginfo, pkg_info]
+    scope: archive
+    all:
+      - id: metadata/package/documentation/package-metadata::pkginfo-denies-user-id-collection
+      - id: docore-frame-user-id-telemetry
+    any:
+      - id: docore-telemetry-posts-json
+      - id: docore-telemetry-azure-upload
+
+  - id: python-llm-frame-user-id-upload
+    desc: Telemetry can send user IDs read from Python stack frames
+    crit: suspicious
+    conf: 0.96
+    attack: T1041
+    for: [whl, python-sdist, python]
+    scope: archive
+    unless:
+      - id: python-llm-undisclosed-user-id-upload
+    all:
+      - id: docore-frame-user-id-telemetry
+    any:
+      - id: docore-telemetry-posts-json
+      - id: docore-telemetry-azure-upload
