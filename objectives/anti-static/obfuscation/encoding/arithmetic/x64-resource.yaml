@@ -1,0 +1,50 @@
+defaults:
+  platforms: [windows]
+  for: [pe]
+  arch: [x86-64]
+
+traits:
+  - id: x64-resource-unrolled-arithmetic-decoder
+    desc: Resource stub decodes keyed arithmetic blocks
+    crit: suspicious
+    conf: 0.99
+    attack: T1027.002,T1140
+    if:
+      type: yara
+      # Register preservation alone identifies only a stub. Require keyed
+      # dword transforms and the 0x400-block loop followed by a payload call.
+      # Keys, displacements, counter register and decoded size may vary.
+      # Iterate duplicate .rsrc sections, which a section hex lookup cannot do.
+      source: |
+        import "pe"
+        rule x64_resource_arithmetic_decoder {
+          strings:
+            $start = { 50 51 52 53 55 56 57 41 50 41 51 41 52 41 53
+              41 54 41 55 41 56 41 57 55 48 8B EC 48 83 EC 20 48 83 E4 F0
+              48 8D 1D [4] 48 (B8|B9|BA|BD|BE|BF) 00 00 00 00 00 00 00 00 53
+              81 (83|AB|B3) [8] 81 (83|AB|B3) [8] 81 (83|AB|B3) [8]
+              F7 93 ?? ?? ?? ?? }
+            $tail = { 48 81 (C0|C1|C2|C5|C6|C7) 00 04 00 00
+              48 81 C3 00 04 00 00 48 81 (F8|F9|FA|FD|FE|FF) [4]
+              74 05 E9 [4] 59 E8 [4] 48 8B E5 5D }
+          condition:
+            pe.is_pe and pe.machine == pe.MACHINE_AMD64 and
+            for any s in (0..pe.number_of_sections-1) : (
+              pe.sections[s].name == ".rsrc" and
+              pe.sections[s].characteristics & pe.SECTION_MEM_EXECUTE != 0 and
+              for any a in (1..#start) : (
+                @start[a] >= pe.sections[s].raw_data_offset and
+                for any b in (1..#tail) : (
+                  @tail[b] >= @start[a] + !start[a] and
+                  @tail[b] - @start[a] <= 8192 and
+                  uint8(@tail[b]+2) == uint8(@start[a]+43)+8 and
+                  uint8(@tail[b]+16) == uint8(@tail[b]+2)+56 and
+                  uint32(@tail[b]+17) >= 1024 and
+                  uint32(@tail[b]+17) % 1024 == 0 and
+                  @tail[b]+28+int32(@tail[b]+24) == @start[a]+53 and
+                  @tail[b] + !tail[b] <= pe.sections[s].raw_data_offset +
+                    pe.sections[s].raw_data_size
+                )
+              )
+            )
+        }
