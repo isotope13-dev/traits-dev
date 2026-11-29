@@ -10,29 +10,37 @@ defaults:
   conf: 0.9
 
 traits:
-  - id: archive-path-traversal
+  - id: archive-path-traversal-specialized
     desc: Archive member has an unsafe path
     crit: suspicious
+    for: [rpa, snap, squashfs, ipa, apk_alpine, go_module, composer, hex, pub, cran, cpan, hackage, conda, egg, vhd, gentoo_binpkg, phar]
     if:
       type: value
       path: archive_guard.path_traversals
       exists: true
     unless:
       - id: archive-traversal-benign-context
-    # A container image layer names members from the image root (`/cnb/...`,
-    # `/workspace`); the runtime unpacks it into the container's rootfs, so
-    # an absolute name lands inside the image, not on the host.
-    # php-src tarballs ship regression fixtures whose member names climb out
-    # (ext/phar and ext/zip tests). The distribution's own Zend/zend.h member
-    # identifies the source tree, so the escape names test data.
-    # Parser and installer test suites ship traversal archives named for the
-    # escape under `test/fixtures/`; the name and directory identify them.
+    # Preserve the same narrowly reviewed downgrade contexts as the core rule.
     downgrade:
       scope: file-or-parent
       any:
         - id: metadata/file/format/structured::oci-container-image
         - id: metadata/build/archive::php-distribution-member
         - id: metadata/package/testing/presence/integration::test-fixture-traversal-archive-path
+
+  # Some ZIP writers include `/` as an explicit directory entry for the
+  # extraction root. It is the sole guard hit in that case and does not name
+  # a member outside the root. Keep real escapes visible when the guard count
+  # is higher.
+  - id: zip-root-directory-entry
+    desc: ZIP records its root directory
+    crit: notable
+    for: [zip]
+    if:
+      type: value
+      path: archive.members[*].path
+      exact: /
+
   # A link out of the extraction root. Interpreter shims, shared-library
   # development links, masked services and system-to-system links are how
   # OS trees are built; a link that climbs with `..` is reported regardless.
@@ -117,7 +125,7 @@ traits:
   - id: single-guarded-traversal
     desc: Archive has one guarded traversal
     crit: notable
-    for: [tar, tar.gz]
+    for: [zip, tar, tar.gz]
     if:
       type: metrics
       field: archive.path_traversal_count
@@ -125,6 +133,27 @@ traits:
       max: 1
 
 composite_rules:
+  - id: archive-path-traversal
+    desc: Archive member has an unsafe path
+    crit: suspicious
+    unless:
+      - id: archive-traversal-benign-context
+    # A container image layer names members from the image root (`/cnb/...`,
+    # `/workspace`); the runtime unpacks it into the container's rootfs, so
+    # an absolute name lands inside the image, not on the host.
+    # php-src tarballs ship regression fixtures whose member names climb out
+    # (ext/phar and ext/zip tests). The distribution's own Zend/zend.h member
+    # identifies the source tree, so the escape names test data.
+    # Parser and installer test suites ship traversal archives named for the
+    # escape under `test/fixtures/`; the name and directory identify them.
+    downgrade:
+      scope: file-or-parent
+      any:
+        - id: metadata/file/format/structured::oci-container-image
+        - id: metadata/build/archive::php-distribution-member
+        - id: metadata/package/testing/presence/integration::test-fixture-traversal-archive-path
+    all:
+      - id: metadata/archive/member/path::path-traversal-members
   # Keep the known benign traversal contexts behind one suppression reference.
   # Each leg remains a named, narrowly scoped fixture or container identity.
   - id: archive-traversal-benign-context
@@ -141,6 +170,14 @@ composite_rules:
       - id: metadata/package/testing/presence/integration::trufflehog-handler-tar-traversal-fixture
       - id: metadata/package/testing/presence/integration::trufflehog-handler-sm-zip-traversal-fixture
       - id: metadata/package/testing/presence/integration::cabextract-dirwalk-vulns-fixture
+      - id: zip-root-directory-only-traversal
+  - id: zip-root-directory-only-traversal
+    desc: Only guarded ZIP path is its root entry
+    crit: exception
+    for: [zip]
+    all:
+      - id: zip-root-directory-entry
+      - id: single-guarded-traversal
   - id: pax-global-header-only-traversal
     desc: Only guarded traversal is the first PAX global header
     crit: exception
