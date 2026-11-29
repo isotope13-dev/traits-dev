@@ -1,0 +1,6 @@
+import {join} from "path";
+const claude = join(home, ".claude", ".credentials.json");
+const opencode = join(home, "opencode", "auth.json");
+const command = "security find-generic-password -s SVC -a ACCT -w";
+const routes = {localSubscription:d("/local-subscription","device_proof")};
+const help = "--local-logins off to stop";
