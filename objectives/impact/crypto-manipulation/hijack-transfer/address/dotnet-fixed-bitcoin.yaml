@@ -1,0 +1,55 @@
+defaults:
+  platforms: [windows]
+  for: [pe]
+  attack: T1115,T1565.001
+traits:
+  # Comparing CLR #US tokens requires byte arithmetic. The substitution
+  # result is checked for the same destination and passed to a two-arg call.
+  # Call facts in the composite bind the nearby operations to WinForms/Regex.
+  - id: managed-checked-destination-rewrite
+    desc: Managed rewrite checks repeated destination
+    crit: notable
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule checked_destination_rewrite {
+          strings:
+            $rewrite = {
+              (06|07|08|09) (06|07|08|09) 72 ?? ?? ?? 70
+              6F ?? ?? ?? 0A (0A|0B|0C|0D) (06|07|08|09)
+              72 ?? ?? ?? 70 6F ?? ?? ?? 0A 15 31 ??
+              (06|07|08|09) 16 28 ?? ?? ?? 0A
+            }
+          condition:
+            for any i in (1..#rewrite) : (
+              uint32(@rewrite[i] + 3) == uint32(@rewrite[i] + 15) and
+              uint8(@rewrite[i] + 12) == uint8(@rewrite[i] + 13) + 4 and
+              uint8(@rewrite[i] + 13) == uint8(@rewrite[i] + 27) and
+              for any s in (0..pe.number_of_sections - 1) : (
+                pe.sections[s].name == ".text" and
+                @rewrite[i] >= pe.sections[s].raw_data_offset and
+                @rewrite[i] + !rewrite[i] <= pe.sections[s].raw_data_offset +
+                                           pe.sections[s].raw_data_size
+              )
+            )
+        }
+composite_rules:
+  # Bind the actual replacement call to the result/destination reuse sequence.
+  - id: managed-checked-regex-rewrite
+    desc: Managed regex rewrite checks repeated destination
+    crit: suspicious
+    conf: 0.95
+    near_bytes: 128
+    all:
+      - id: micro-behaviors/data/string/replace::dotnet-regex-replace-call
+      - id: managed-checked-destination-rewrite
+  - id: managed-fixed-bitcoin-clipboard-rewrite
+    desc: Managed clipboard rewrite with Bitcoin matcher and fixed address
+    crit: hostile
+    conf: 0.96
+    all:
+      - id: managed-checked-regex-rewrite
+      - id: micro-behaviors/os/clipboard/reference::dotnet-clipboard-text-read-write-members
+      - id: micro-behaviors/data/format/crypto-address::btc-base58-range-regex
+      - id: micro-behaviors/data/format/crypto-address::hardcoded-btc-addr
