@@ -1,0 +1,1 @@
+export const vocabulary = ["CM0GlxjMih4VlMnHy2HLoYbYBsaTCMyGFI8Uy2fJAguVDg1W", "u2vZC2LVBLn0yxj0", "ywrKsg9VAW", "C2v0DgLUz3ntzwfYy2G", "FI8Uy2XHDwrLl3bHy2THz2uV", "AgfYzgvUlxj1BM5LCG", "l2nVBNrHAw5LCNmV", "l3n0B3a", "l3zHCI9YDw4Vzg9JA2vYlNnVy2S"];
