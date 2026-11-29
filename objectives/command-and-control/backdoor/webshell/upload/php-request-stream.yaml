@@ -1,0 +1,46 @@
+defaults:
+  platforms: [unix, windows]
+  for: [php]
+traits:
+  # Require the same variables through the complete request -> read -> encode
+  # -> decode -> write chain. Proximity alone admits unrelated template writes.
+  # This covers the article's guarded, Base64-roundtripped staging syntax.
+  - id: php-request-stream-executable-drop
+    desc: Drops request-selected stream content as PHP
+    crit: hostile
+    conf: 0.99
+    attack: T1505.003,T1105
+    if:
+      type: tree-sitter
+      query: |
+        ((_
+          (expression_statement (assignment_expression
+            left: (variable_name) @url
+            right: (subscript_expression (variable_name) @request)))
+          . (expression_statement (assignment_expression
+            left: (variable_name) @content
+            right: (function_call_expression
+              function: (name) @read
+              arguments: (arguments . (argument (variable_name) @read_url) .))))
+          . (expression_statement (assignment_expression
+            left: (variable_name) @encoded
+            right: (function_call_expression
+              function: (name) @encode
+              arguments: (arguments . (argument (variable_name) @encode_content) .))))
+          . (if_statement
+            condition: (parenthesized_expression (function_call_expression
+              function: (name) @write
+              arguments: (arguments
+                . (argument (_) @path)
+                . (argument (function_call_expression
+                  function: (name) @decode
+                  arguments: (arguments . (argument (variable_name) @decode_content) .))) .)))))
+          (#match? @request "^\\$_(GET|POST|REQUEST)$")
+          (#match? @read "(?i)^file_get_contents$")
+          (#match? @encode "(?i)^base64_encode$")
+          (#match? @decode "(?i)^base64_decode$")
+          (#match? @write "(?i)^file_put_contents$")
+          (#match? @path "(?i)\\.(php|phtml|phar|php[0-9])['\"]$")
+          (#eq? @url @read_url)
+          (#eq? @content @encode_content)
+          (#eq? @encoded @decode_content))
