@@ -1,0 +1,95 @@
+defaults:
+  platforms: [macos]
+  for: [shell, python]
+  attack: T1485
+
+traits:
+  - id: shell-rm-rf-macos-system-path
+    desc: Shell command deletes macOS system root
+    crit: hostile
+    conf: 0.95
+    for: [shell]
+    if:
+      # The command node excludes comments, quoted references and heredocs.
+      # Staging sysroots do not begin at the actual system root.
+      type: tree-sitter
+      query: |
+        ((command name: (command_name) @name) @delete
+          (#eq? @name "rm")
+          (#match? @delete "^rm\\s+-rf\\s+[\"']?/(System|Library/System)(/\\*?)?([\"';\\s]|$)"))
+    unless:
+      - id: metadata/path/directory::test-directory-component
+      - id: micro-behaviors/os/security/command-policy/implementation-context::command-policy-implementation-context
+  - id: python-macos-system-delete-command
+    desc: Python launches macOS system deletion command
+    crit: hostile
+    conf: 0.95
+    for: [python]
+    if:
+      type: symbol
+      kind: call
+      # These APIs always interpret their string argument through a shell.
+      regex: '^(os\.(system|popen)|subprocess\.get(status)?output)$'
+      arg:
+        index: 0
+        kind: string
+        regex: '^rm\s+-rf\s+["'']?/(System|Library/System)(/\*?)?(\s|["'']|;|$)'
+    unless:
+      - id: metadata/path/directory::test-directory-component
+      - id: micro-behaviors/os/security/command-policy/implementation-context::command-policy-implementation-context
+  - id: python-subprocess-macos-system-delete
+    desc: Shell subprocess deletes macOS system root
+    crit: hostile
+    conf: 0.95
+    for: [python]
+    if:
+      # Python's keyword argument facts do not retain shell=True. Require
+      # that option on the same call as the command, rather than elsewhere
+      # in a test file or on a separate harmless subprocess.
+      type: tree-sitter
+      query: |
+        ((call
+          function: (attribute
+            object: (identifier) @module
+            attribute: (identifier) @method)
+          arguments: (argument_list . (string) @command
+            (keyword_argument name: (identifier) @option value: (true)))) @delete
+          (#eq? @module "subprocess")
+          (#match? @method "^(run|call|Popen|check_call|check_output)$")
+          (#eq? @option "shell")
+          (#match? @command "^[\"']rm\\s+-rf\\s+[\"']?/(System|Library/System)(/\\*?)?([\"';\\s]|$)"))
+    unless:
+      - id: metadata/path/directory::test-directory-component
+      - id: micro-behaviors/os/security/command-policy/implementation-context::command-policy-implementation-context
+  - id: python-rmtree-macos-system-path
+    desc: Python recursively deletes macOS system root
+    crit: hostile
+    conf: 0.95
+    for: [python]
+    if:
+      type: symbol
+      kind: call
+      regex: '^(shutil\.)?rmtree$'
+      arg:
+        index: 0
+        kind: string
+        regex: '^/(System|Library/System)/?$'
+    unless:
+      - id: metadata/path/directory::test-directory-component
+      - id: micro-behaviors/os/security/command-policy/implementation-context::command-policy-implementation-context
+
+composite_rules:
+  - id: macos-system-delete
+    desc: macOS system directory deletion
+    crit: suspicious
+    conf: 0.95
+    any:
+      - id: shell-rm-rf-macos-system-path
+      - id: python-macos-system-delete-command
+      - id: python-subprocess-macos-system-delete
+      - id: python-rmtree-macos-system-path
+    unless:
+      # Safety-classifier unit tests feed `rm -rf /System` to a guard and
+      # assert the command is refused; the string is classifier input, not a
+      # deletion. Same testing-context exclusions as python-root-wipe-command.
+      - id: metadata/path/directory::test-directory-component
