@@ -16,3 +16,37 @@ traits:
       pattern: >-
         48 8D 6C 24 30 89 DF BE 04 57 04 80 31 C0 48 89 EA
         C7 44 24 30 01 00 00 00 E8 [4]
+
+  # ARM literal-pool build: r2 points to the same stack word to which r3=1
+  # is stored. The call's r1 literal is WDIOC_SETOPTIONS. Keep this a code
+  # pattern observation; device paths or a request constant alone do not
+  # establish that a watchdog was disabled at runtime.
+  - id: arm-watchdog-disable-call
+    desc: ARM watchdog-disable ioctl call pattern
+    arch: [arm]
+    conf: 0.95
+    if:
+      # Literal-pool addressing cannot be bound by a proximity-only matcher.
+      type: yara
+      source: |
+        import "elf"
+        rule arm_watchdog_disable_call {
+          strings:
+            $call = {
+              01 30 A0 E3 02 CA 8D E2 87 2D 8D E2 04 00 A0 E1
+              ?? 1? 9F E5 04 20 82 E2 C4 31 8C E5 ?? ?? ?? EB
+            }
+          condition:
+            elf.machine == elf.EM_ARM and $call and
+            for any s in elf.sections : (
+              s.name == ".text" and
+              for any c in (1..#call) : (
+                @call[c] >= s.offset and
+                @call[c] + !call[c] <= s.offset + s.size and
+                with literal = @call[c] + 24 + (uint32(@call[c]+16) & 0xfff) : (
+                  literal >= s.offset and literal + 4 <= s.offset + s.size and
+                  uint32(literal) == 0x80045704
+                )
+              )
+            )
+        }
