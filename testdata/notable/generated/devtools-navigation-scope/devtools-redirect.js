@@ -1,0 +1,1 @@
+var d=new DevtoolsDetector();d.ondevtoolopen=function(o){o&&(window.location.href="https://example.invalid/bye")};

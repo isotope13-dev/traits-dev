@@ -1,0 +1,1 @@
+function inspectPill(e){return button("Inspect in game",()=>{window.location.href=e.inspect})}
