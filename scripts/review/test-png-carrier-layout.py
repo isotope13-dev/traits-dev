@@ -80,7 +80,7 @@ def main():
     pe[0x40:0x44] = b'PE\0\0'
     add('executable-trailer-forged-iend.png', normal + pe + chunk(b'IEND'),
         [TRAIL, TAIL_EXECUTABLE, TAIL_ENDING, TRAILER_PROGRAM], [UNUSED, EXTRA_ENDINGS, OPAQUE_TRAILER], max_crit=4)
-    add('large-opaque-external-trailer.png', normal + hashlib.shake_256(b'opaque external PNG data').digest(500000),
+    add('large-opaque-external-trailer.png', normal + hashlib.shake_256(b'opaque external PNG data').digest(499488),
         [TRAIL, OPAQUE_TRAILER], [UNUSED, LARGE, OPAQUE], max_crit=4)
     # A program header in PNG metadata is not a program in its text trailer.
     metadata_program = normal[:33] + chunk(b'tEXt', b'Comment\0' + bytes(pe)) + normal[33:]

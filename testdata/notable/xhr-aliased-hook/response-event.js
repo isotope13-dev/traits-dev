@@ -1,0 +1,1 @@
+let p = XMLHttpRequest.prototype, original = p.send; p.send=function() { this.addEventListener('load', () => { self.dispatchEvent(new CustomEvent('observed', {detail: this.responseText})); }); return original.apply(this, arguments); };
