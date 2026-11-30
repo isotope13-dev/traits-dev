@@ -793,7 +793,9 @@ metadata. A dependency on a crypto provider indicates crypto capability.
   [installer](metadata/installer/) records builder and plugin marks in an
   installer. A builder's own executable can earn a separate known-tool identity.
 - [package](metadata/package/) records package properties such as version ranges
-  and manifest structure. Interpret the contents of a field. A command in a
+  and manifest structure. Under `package/dependencies/source`, use source code that declares
+  dependency lists; under `package/dependencies/declaration`, keep parsed
+  manifest fields with their package format. Interpret the contents of a field. A command in a
   lifecycle hook can identify an operation or suggest an attack objective.
 - [registry](metadata/registry/) records package-registry facts such as release
   history or custody. Windows registry operations belong in
