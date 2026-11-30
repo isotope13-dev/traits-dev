@@ -849,6 +849,10 @@ metadata. A dependency on a crypto provider indicates crypto capability.
   version range, disagreement between two records, and size of the dependency
   set are different facts. A required crypto provider still identifies a
   capability even when a manifest supplies the evidence.
+  Under `package/dependencies/declaration`, `manifest-entry` groups rules that
+  identify declared dependency entries; `resolution` groups rules that establish
+  whether a declared dependency resolves or can be fetched. Keep ecosystem
+  distinctions in YAML filenames, such as `python.yaml`.
 - Under `signature/claim`, choose `signer`, `subject`, `issuer`, or `id` for a
   signer-chosen name. Under `signature/certificate/issuer`, `microsoft` and
   `attestation` require the corresponding chain evidence, and `chain` measures
