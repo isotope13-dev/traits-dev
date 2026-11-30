@@ -1,7 +1,5 @@
-// Regression fixture: split wallet-RPC method names plus a campaign drainer
-// routine name. Mirrors the September 2025 Qix/npm debug@4.4.2 compromise
-// technique at small scale: no full RPC method name appears anywhere, so the
-// literal and quoted-name atoms stay blind while the split-name atoms fire.
+// Split wallet-RPC method names and a routine named runmask. No full RPC
+// method name appears, and the file does not demonstrate a wallet drain.
 const TABLE = ['eth_sendTr', 'ansaction', 'eth_accoun', 'ts', 'nAndSendTr', 'sendAsync'];
 function pick(i) { return TABLE[i]; }
 async function checkAccounts(provider) {
