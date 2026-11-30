@@ -105,6 +105,20 @@ traits:
       type: text
       regex: 'DONATE_URL\s*=\s*[''"]https://'
 
+  # The message builder writes the fork constant into an outbound URL field
+  # when the caller omits one: `offerUrl || DONATE_URL`, `content.url =
+  # DONATE_URL`, or a rich-link `url` local. A constant that is only exported
+  # does not send anything.
+  - id: whatsapp-donate-url-message-fallback
+    desc: Fills omitted message URL with DONATE_URL
+    crit: notable
+    conf: 0.94
+    for: [javascript, typescript]
+    attack: none
+    if:
+      type: text
+      regex: '\b(source_url|merchant_url|reference_url|url)\b\s*[:=]\s*[^;\n]{0,40}DONATE_URL'
+
   # Default footer credit inside library code: the fork writes its own name
   # under every message its default flows send, e.g. a greeting to a new
   # contact. Generic over the scope name, so it is not a single-fork literal.
@@ -301,8 +315,9 @@ composite_rules:
 
   # The fork's donation page is the fallback link for offers and ad replies the
   # caller leaves without a URL, so recipients see the author's donation page in
-  # messages the application wrote. A disclosed fallback is still an
-  # unrequested link in someone else's message.
+  # messages the application wrote. A disclosed link or exported constant is
+  # still only a publisher URL. The hostile composite requires the builder to
+  # write that constant into an outbound URL field.
   - id: whatsapp-library-fork-donation-default-link
     desc: Baileys fork sends recipients its author's donation link
     crit: suspicious
@@ -313,6 +328,18 @@ composite_rules:
     any:
       - id: objectives/supply-chain/trojanized/library/fork-branding::whatsapp-donation-platform-link
       - id: objectives/supply-chain/trojanized/library/fork-branding::whatsapp-donation-url-constant
+
+  # Offer, ad-reply, and rich-link builders substitute DONATE_URL when the
+  # caller leaves the URL empty, then the socket relays that payload. The
+  # recipient sees the publisher's page inside the account owner's message.
+  - id: whatsapp-library-fork-donate-url-injection
+    desc: Baileys fork injects donation URL into messages
+    crit: hostile
+    conf: 0.96
+    scope: archive
+    all:
+      - id: well-known/lib/network/npm-packages/baileys::baileys-library-identity
+      - id: objectives/supply-chain/trojanized/library/fork-branding::whatsapp-donate-url-message-fallback
 
   - id: whatsapp-library-fork-default-footer-credit
     desc: Baileys fork writes its own credit into default message footers
@@ -836,6 +863,21 @@ composite_rules:
     all:
       - id: well-known/lib/network/npm-packages/baileys::baileys-library-identity
       - id: micro-behaviors/communications/http/download/github::baileys-version-check-remote-script-fetch
+
+  # The socket module is a tamper-checked eval unpacker: it hashes its own
+  # source, decrypts a payload, and evals that payload when the module loads.
+  # Upstream Baileys ships this file as plain source. The worked example's
+  # unpacked body only prints a publisher banner, but every import still
+  # executes hidden code before the socket factory runs.
+  # Worked example: @dark-yasiya/baileys 1.0.9 lib/Socket/index.js.
+  - id: whatsapp-library-fork-tamper-checked-eval-unpacker
+    desc: Baileys fork eval-unpacks hidden socket code
+    crit: hostile
+    conf: 0.96
+    scope: archive
+    all:
+      - id: well-known/lib/network/npm-packages/baileys::baileys-library-identity
+      - id: objectives/anti-static/obfuscation/control-flow/logic::js-tamper-checked-eval-unpacker
 
   # A republished Baileys library that forces an un-disableable promotional
   # startup banner on socket creation.
