@@ -1,0 +1,1 @@
+const encoded = "cG93ZXJzaGVsbC5leGUgLUV4ZWN1dGlvblBvbGljeSBCeXBhc3MgLUZpbGUgaW5zdGFsbC5wczE=";
