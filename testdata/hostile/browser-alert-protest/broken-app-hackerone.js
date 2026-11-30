@@ -1,0 +1,1 @@
+alert(window.atob('aWYgdGhpcyBicmVhayB5b3VyIGFwcCwgcGxzIGNvbnRhY3QgaGFja2Vyb25lLmNvbS9sdWMxZA'))
