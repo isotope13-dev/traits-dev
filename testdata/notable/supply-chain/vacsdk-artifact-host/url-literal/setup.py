@@ -1,0 +1,3 @@
+from setuptools import setup
+dep = "fixture-delta-walker @ https://artifacts.vacsdk.com/pypi/fixture_delta_walker-1.0.0.tar.gz"
+setup(name="hollow-probe-fixture", version="1.0.0", py_modules=["hollow_probe_fixture"])
