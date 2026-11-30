@@ -1,0 +1,43 @@
+cases = [( ["sshpass", "-p", "fake-pass", "ssh", "host"], ["sshpass", "-p", "ssh", "host"])]
+
+# Independent redaction case 00 checks metadata only.
+# Independent redaction case 01 checks metadata only.
+# Independent redaction case 02 checks metadata only.
+# Independent redaction case 03 checks metadata only.
+# Independent redaction case 04 checks metadata only.
+# Independent redaction case 05 checks metadata only.
+# Independent redaction case 06 checks metadata only.
+# Independent redaction case 07 checks metadata only.
+# Independent redaction case 08 checks metadata only.
+# Independent redaction case 09 checks metadata only.
+# Independent redaction case 10 checks metadata only.
+# Independent redaction case 11 checks metadata only.
+# Independent redaction case 12 checks metadata only.
+# Independent redaction case 13 checks metadata only.
+# Independent redaction case 14 checks metadata only.
+# Independent redaction case 15 checks metadata only.
+# Independent redaction case 16 checks metadata only.
+# Independent redaction case 17 checks metadata only.
+# Independent redaction case 18 checks metadata only.
+# Independent redaction case 19 checks metadata only.
+# Independent redaction case 20 checks metadata only.
+# Independent redaction case 21 checks metadata only.
+# Independent redaction case 22 checks metadata only.
+# Independent redaction case 23 checks metadata only.
+# Independent redaction case 24 checks metadata only.
+# Independent redaction case 25 checks metadata only.
+# Independent redaction case 26 checks metadata only.
+# Independent redaction case 27 checks metadata only.
+# Independent redaction case 28 checks metadata only.
+# Independent redaction case 29 checks metadata only.
+# Independent redaction case 30 checks metadata only.
+# Independent redaction case 31 checks metadata only.
+# Independent redaction case 32 checks metadata only.
+# Independent redaction case 33 checks metadata only.
+# Independent redaction case 34 checks metadata only.
+# Independent redaction case 35 checks metadata only.
+# Independent redaction case 36 checks metadata only.
+# Independent redaction case 37 checks metadata only.
+# Independent redaction case 38 checks metadata only.
+# Independent redaction case 39 checks metadata only.
+command = "echo " + "y" * 995 + " --password=fake-pass"
