@@ -1,0 +1,58 @@
+defaults:
+  platforms: [unix]
+  for: [shell]
+  attack: T1561.002
+traits:
+  - id: shell-reformat-and-reactivate-swap
+    desc: Reformats and reactivates selected swap
+    crit: notable
+    unless:
+      - type: symbol
+        kind: function
+        exact: mkswap
+      - type: symbol
+        kind: function
+        exact: swapon
+    if:
+      type: tree-sitter
+      language: shell
+      query: |
+        ((if_statement
+          (command name: (command_name (word) @dd)
+            argument: (concatenation (word) @prefix (simple_expansion (variable_name) @output)))
+          . (command name: (command_name (word) @format)
+            argument: (string (simple_expansion (variable_name) @formatted)))
+          . (command name: (command_name (word) @activate)
+            argument: (string (simple_expansion (variable_name) @activated))))
+         (#eq? @dd "dd") (#eq? @prefix "of=") (#eq? @format "mkswap")
+         (#eq? @activate "swapon") (#eq? @output @formatted) (#eq? @output @activated))
+  - id: shell-disable-and-zero-fstab-swap
+    desc: Disables swap and zeroes fstab swap device
+    crit: suspicious
+    conf: 0.96
+    unless:
+      - id: shell-reformat-and-reactivate-swap
+      - type: symbol
+        kind: function
+        exact: dd
+      - id: metadata/lang/source/naming/action/function-name::shell-declares-awk-function
+      - id: metadata/lang/source/naming/action/function-name::shell-declares-swapoff-function
+    if:
+      type: tree-sitter
+      language: shell
+      query: |
+        ((program
+          (variable_assignment name: (variable_name) @assigned
+            value: (command_substitution
+              (command name: (command_name (word) @awk)
+                argument: (raw_string) @filter argument: (word) @table)))
+          . (if_statement
+            (command name: (command_name (word) @swapoff) argument: (word) @all)
+            . (command name: (command_name (word) @dd)
+              . argument: (word) @input
+              . argument: (concatenation . (word) @prefix .
+                [(simple_expansion (variable_name) @output) (expansion (variable_name) @output)] .)) @write))
+         (#eq? @awk "awk") (#match? @filter "swap") (#eq? @table "/etc/fstab")
+         (#eq? @swapoff "swapoff") (#eq? @all "-a") (#eq? @dd "dd")
+         (#eq? @input "if=/dev/zero") (#eq? @prefix "of=") (#eq? @assigned @output)
+         (#match? @write "^dd[ \\t]+if=/dev/zero[ \\t]+of=[^ \\t]+([ \\t]+(bs|count|seek)=[1-9][0-9]*[bBkKmMgG]?){0,3}[ \\t]*$"))

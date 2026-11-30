@@ -62,6 +62,55 @@ traits:
           (#eq? @slot @written)
           (#eq? @code @replacement))
 
+  # Redirecting the scanner slot is itself an evasion attempt, even when
+  # a separate write of replacement code targets the wrong address.
+  - id: csharp-com-vtable-slot-redirection
+    desc: Redirects AMSI COM scanner slot
+    crit: suspicious
+    conf: 0.99
+    if:
+      type: tree-sitter
+      query: |
+        (method_declaration body: (block
+          (local_declaration_statement (variable_declaration
+            (variable_declarator name: (identifier) @scanner
+              (invocation_expression) @factory)))
+          (local_declaration_statement (variable_declaration
+            (variable_declarator name: (identifier) @unknown
+              (invocation_expression function: (member_access_expression) @getunknown
+                arguments: (argument_list (argument (identifier) @object))))))
+          (local_declaration_statement (variable_declaration
+            (variable_declarator name: (identifier) @table
+              (invocation_expression function: (member_access_expression) @read
+                arguments: (argument_list (argument (identifier) @unknownarg))))))
+          (local_declaration_statement (variable_declaration
+            (variable_declarator name: (identifier) @slot
+              (invocation_expression function: (member_access_expression) @add
+                arguments: (argument_list (argument (identifier) @tablearg)
+                  (argument (integer_literal) @offset))))))
+          (expression_statement (invocation_expression function: (identifier) @protect
+            arguments: (argument_list (argument (identifier) @protected)
+              (argument (_)) (argument (integer_literal) @writable) (argument (_)))))
+          (expression_statement (invocation_expression
+            function: (member_access_expression) @write
+            arguments: (argument_list (argument (identifier) @written)
+              (argument (identifier) @replacement)))) @evidence
+          )
+          (#match? @factory "^Activator\\.CreateInstance\\(Type\\.GetTypeFromCLSID\\(")
+          (#match? @factory "(?i)fdb00e52-a214-4aa1-8fba-4357bb0072ec")
+          (#eq? @getunknown "Marshal.GetIUnknownForObject")
+          (#eq? @scanner @object)
+          (#eq? @read "Marshal.ReadIntPtr")
+          (#eq? @unknown @unknownarg)
+          (#eq? @add "IntPtr.Add")
+          (#eq? @table @tablearg)
+          (#match? @offset "^(0[xX]18|24)$")
+          (#eq? @protect "VirtualProtect")
+          (#match? @writable "^(0[xX]0?4|4)$")
+          (#eq? @slot @protected)
+          (#eq? @write "Marshal.WriteIntPtr")
+          (#eq? @slot @written))
+
 composite_rules:
   - id: csharp-com-vtable-return-zero-patch
     desc: AMSI slot replacement with return-zero stub
@@ -70,3 +119,11 @@ composite_rules:
     all:
       - id: csharp-com-vtable-code-replacement
       - id: metadata/lang/source/literal/hex::hex-return-zero-byte-sequence
+
+  - id: csharp-com-scanner-slot-redirection
+    desc: Redirects AMSI COM scanner slot
+    crit: hostile
+    conf: 0.98
+    all:
+      - id: csharp-com-vtable-slot-redirection
+      - id: micro-behaviors/os/security/amsi::antimalware-com-clsid
