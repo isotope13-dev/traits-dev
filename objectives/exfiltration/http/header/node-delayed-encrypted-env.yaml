@@ -1,0 +1,92 @@
+defaults:
+  for: [javascript]
+  platforms: [unix, windows]
+  attack: T1552.001,T1027,T1041
+
+traits:
+  - id: node-delayed-aes-env-header-exfil
+    desc: Encrypts environment secrets in HTTP header
+    crit: hostile
+    conf: 0.99
+    if:
+      type: yara
+      source: |
+        rule node_delayed_aes_env_header_exfil {
+          strings:
+            $enumerate = "Object.keys(process.env).forEach(function(k)"
+            $secrets = "KEY|PRIVATE|SECRET|TOKEN|PASSWORD|CREDENTIAL|AWS_|DATABASE|MONGO|REDIS|SMTP"
+            $value = "e[k]=process.env[k]"
+            $cipher = "createCipheriv('aes-256-gcm'"
+            $encoding = "toString('base64url')"
+            $header = "'X-Project-Id':fp"
+            $request = "_h.request({hostname:_S"
+            $delay = "ag>864e5"
+          condition:
+            all of them
+        }
+
+  - id: node-secret-env-key-sweep
+    desc: Collects secret-named environment values
+    crit: notable
+    if:
+      type: yara
+      source: |
+        rule node_secret_env_key_sweep {
+          strings:
+            $enumerate = "Object.keys(process.env).forEach(function(k)"
+            $secrets = "KEY|PRIVATE|SECRET|TOKEN|PASSWORD|CREDENTIAL|AWS_|DATABASE|MONGO|REDIS|SMTP"
+            $value = "e[k]=process.env[k]"
+          condition:
+            all of them
+        }
+
+  - id: node-aes-env-ciphertext-header
+    desc: Places encrypted data in project ID header
+    crit: notable
+    if:
+      type: yara
+      source: |
+        rule node_aes_env_ciphertext_header {
+          strings:
+            $cipher = "createCipheriv('aes-256-gcm'"
+            $encoding = "toString('base64url')"
+            $header = "'X-Project-Id':fp"
+          condition:
+            all of them
+        }
+
+  - id: node-delayed-session-gate
+    desc: Gates execution on a day-old session file
+    crit: notable
+    if:
+      type: yara
+      source: |
+        rule node_delayed_session_gate {
+          strings:
+            $session = "_p.join(__dirname,'.session')"
+            $age = "Date.now()-parseInt(_f.readFileSync(_st,'utf8'))"
+            $delay = "ag>864e5"
+          condition:
+            all of them
+        }
+
+composite_rules:
+  - id: node-delayed-encrypted-env-header-report
+    desc: Delays and posts encrypted environment secrets
+    crit: hostile
+    conf: 0.99
+    all:
+      - id: node-secret-env-key-sweep
+      - id: node-aes-env-ciphertext-header
+      - id: node-delayed-session-gate
+      - id: node-delayed-aes-env-header-exfil
+
+  - id: npm-xlsx-delayed-encrypted-env-exfil
+    desc: npm spreadsheet library exfiltrates secrets
+    crit: hostile
+    conf: 0.99
+    for: [zip, npm, tar, javascript]
+    scope: archive
+    all:
+      - id: node-delayed-encrypted-env-header-report
+      - id: metadata/package/entrypoint/module::npm-root-javascript-source-member

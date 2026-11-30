@@ -1,0 +1,5 @@
+var _d = ['.cache','manifest.cjs'];
+setImmediate(function() {
+  try { require('./' + _d.join('/')); } catch(_) {}
+});
+module.exports = require('./index.unbundled.mjs');

