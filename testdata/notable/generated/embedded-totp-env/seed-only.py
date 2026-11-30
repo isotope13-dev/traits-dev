@@ -1,0 +1,1 @@
+SEED = dict(totp_seed="IZJW QY3X GRQW MUKP MNRT OZKC GZIE IY2M")
