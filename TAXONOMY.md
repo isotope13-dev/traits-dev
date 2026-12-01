@@ -525,10 +525,13 @@ selected it.
 - `credential/wallet/key` requires wallet key material. A serialized wallet
   remains a record. Use `credential/value/key` when the matcher establishes a
   key without requiring a wallet.
-- `configuration/environment` covers an environment snapshot. In
-  `credential/environment`, `file-source` reads settings on disk,
-  `current-process` reads this process, and `other-process` reads another. A
-  selected private key still belongs with the exported key.
+- `configuration/environment` covers an environment snapshot. `process` reads
+  this process at runtime, `file-source` reads settings on disk, `pipeline`
+  reads CI definitions, and `build-hook` requires the snapshot to leave during
+  a package build or install hook. In `credential/environment`, `file-source`
+  reads settings on disk, `current-process` reads this process, and
+  `other-process` reads another. A selected private key still belongs with
+  the exported key.
 - `application-state/{browser-state,cookie,chat}` covers state whose content the
   rule does not narrow to a secret. `system-info` distinguishes host profiles,
   host-user pairs, hostnames, account inventories, and network or software
