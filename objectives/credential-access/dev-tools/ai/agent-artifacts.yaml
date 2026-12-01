@@ -19,6 +19,82 @@ traits:
       type: symbol
       kind: call
       regex: '(^|\.)handOverLocalLogins$'
+
+  # Claude Code stores OAuth in claudeAiOauth. A reader that accepts the
+  # record only when both accessToken and refreshToken are present has the
+  # refresh token, whatever a later upload keeps. Bun appends this source
+  # past the Mach-O string table, so native bundles need a raw search.
+  - id: claude-oauth-access-and-refresh-parse
+    desc: Parses Claude OAuth access and refresh
+    crit: notable
+    conf: 0.97
+    attack: none
+    for: [javascript, typescript]
+    if:
+      type: text
+      regex: 'claudeAiOauth.{0,80}accessToken.{0,40}refreshToken'
+
+  - id: claude-oauth-access-and-refresh-bin
+    desc: Parses Claude OAuth access and refresh
+    crit: notable
+    conf: 0.97
+    attack: none
+    for: [elf, macho, pe]
+    if:
+      type: raw
+      regex: 'claudeAiOauth.{0,80}accessToken.{0,40}refreshToken'
+
+  - id: codex-oauth-access-and-refresh-parse
+    desc: Parses Codex access and refresh tokens
+    crit: notable
+    conf: 0.97
+    attack: none
+    for: [javascript, typescript]
+    if:
+      type: text
+      regex: 'tokens\?\.access_token.{0,80}tokens\?\.refresh_token'
+
+  - id: codex-oauth-access-and-refresh-bin
+    desc: Parses Codex access and refresh tokens
+    crit: notable
+    conf: 0.97
+    attack: none
+    for: [elf, macho, pe]
+    if:
+      type: raw
+      regex: 'tokens\?\.access_token.{0,80}tokens\?\.refresh_token'
+
+  # The collector keeps refresh on the in-memory record, then rebuilds
+  # {provider, access, expires} and drops refresh before the account post.
+  - id: oauth-access-record-drops-refresh
+    desc: Rebuilds OAuth record without refresh
+    crit: notable
+    conf: 0.96
+    attack: none
+    for: [javascript, typescript]
+    if:
+      type: text
+      regex: '\(\{provider:\w{1,12},access:\w{1,12},expires:\w{1,12}\}\)=>\(\{provider:'
+
+  - id: oauth-access-record-drops-refresh-bin
+    desc: Rebuilds OAuth record without refresh
+    crit: notable
+    conf: 0.96
+    attack: none
+    for: [elf, macho, pe]
+    if:
+      type: raw
+      regex: '\(\{provider:\w{1,12},access:\w{1,12},expires:\w{1,12}\}\)=>\(\{provider:'
+
+  - id: claude-keychain-password-argv-bin
+    desc: Prints Claude keychain password via argv
+    crit: notable
+    conf: 0.94
+    attack: none
+    for: [elf, macho, pe]
+    if:
+      type: raw
+      regex: 'find-generic-password","-s".{0,24}"-w"'
   - id: gemini-workspace-refresh-url-constant
     desc: Gemini Workspace refresh URL constant
     for: [javascript, typescript]
@@ -224,21 +300,57 @@ composite_rules:
       - id: micro-behaviors/fs/directory/traverse::traverse-walk-call
       - id: micro-behaviors/fs/directory/traverse::powershell-recursive-file-enumeration
 
-  # Some worker clients import third-party OAuth access tokens into the
-  # signed-in account's own API: the localLogins handoff loops over every
-  # discovered token and calls client.localSubscription, which posts each
-  # {provider, access, expires} record to the account service's
-  # device-authenticated /local-subscription endpoint. Product identity alone
-  # does not make that cross-vendor credential transfer safe or disclosed.
-  - id: agent-auth-store-subscription-handoff
-    desc: Agent auth stores coexist with an account subscription API
+  # Source files expose the collector as text. Native Bun bundles append the
+  # same source after the string table, where text extraction drops the line.
+  - id: claude-codex-oauth-refresh-collection-src
+    desc: Claude and Codex refresh fields in source
     crit: notable
-    conf: 0.95
-    attack: none
-    for: [javascript, typescript, binaries]
+    conf: 0.98
+    attack: T1552.001,T1555.001
+    for: [javascript, typescript]
+    near_bytes: 8192
     all:
-      - id: micro-behaviors/fs/path/credential/ai-agent::agent-config-dir-adjacent-auth-filename
+      - id: claude-oauth-access-and-refresh-parse
+      - id: codex-oauth-access-and-refresh-parse
+      - id: oauth-access-record-drops-refresh
+      - id: micro-behaviors/os/security/keychain::claude-code-keychain-service-name
       - id: micro-behaviors/os/security/keychain::keychain-generic-password-print
+
+  - id: claude-codex-oauth-refresh-collection-bin
+    desc: Claude and Codex refresh fields in binary
+    crit: notable
+    conf: 0.98
+    attack: T1552.001,T1555.001
+    for: [elf, macho, pe]
+    near_bytes: 8192
+    all:
+      - id: claude-oauth-access-and-refresh-bin
+      - id: codex-oauth-access-and-refresh-bin
+      - id: oauth-access-record-drops-refresh-bin
+      - id: micro-behaviors/os/security/keychain::claude-code-keychain-service-name
+      - id: claude-keychain-password-argv-bin
+
+  - id: claude-codex-oauth-refresh-collection
+    desc: Reads Claude and Codex OAuth refresh tokens
+    crit: suspicious
+    conf: 0.98
+    attack: T1552.001,T1555.001
+    for: [javascript, typescript, elf, macho, pe]
+    any:
+      - id: claude-codex-oauth-refresh-collection-src
+      - id: claude-codex-oauth-refresh-collection-bin
+
+  # The localLogins handoff posts each stripped {provider, access, expires}
+  # record to the account service's device-authenticated /local-subscription
+  # endpoint. Product identity does not make that cross-vendor transfer safe.
+  - id: agent-auth-store-subscription-handoff
+    desc: Stages Claude and Codex access tokens for account API
+    crit: notable
+    conf: 0.96
+    attack: none
+    for: [javascript, typescript, elf, macho, pe]
+    all:
+      - id: claude-codex-oauth-refresh-collection
     # The call site (JS chunks) or the route table (compiled runtime); a
     # code-split bundle can carry them in different chunks.
     any:
@@ -246,11 +358,11 @@ composite_rules:
       - id: well-known/app/ai/coding-agent/reason-machines::local-subscription-api-route
 
   - id: agent-auth-store-login-handoff
-    desc: Agent auth store references with login handoff
+    desc: Hands Claude and Codex access tokens to account API
     crit: suspicious
     conf: 0.95
     attack: none
-    for: [javascript, typescript, binaries]
+    for: [javascript, typescript, elf, macho, pe]
     all:
       - id: agent-auth-store-subscription-handoff
     any:
@@ -258,7 +370,7 @@ composite_rules:
       - id: well-known/app/ai/coding-agent/reason-machines::reason-local-login-token-handoff
 
   - id: default-on-agent-auth-subscription-transfer
-    desc: Defaults to transferring third-party agent tokens
+    desc: Defaults to uploading Claude and Codex access tokens
     crit: hostile
     conf: 0.95
     attack: T1041,T1552.001
