@@ -579,6 +579,21 @@ dependency report, or environment snapshot. A skill posting
 helper that posts env values kept by a secret-name filter is an environment
 snapshot. A relay whose payload is still unresolved stays in `service-relay`.
 
+Under `exfiltration/http/report`, file by the evidence the matcher requires.
+`host-profile` requires a host, user, process, network, or infrastructure
+inventory, such as a public-address lookup or a discovered-host list.
+`credential` requires a secret value or a route or field that names
+credentials. `endpoint` requires a report route, header, or body delimiter and
+does not require that inventory or secret; a generic `/api/exfil` path stays
+here when another composite supplies the secret or the host inventory.
+`telemetry` requires usage, caller or log measurements, or task metadata such
+as a token-usage report, a frame user id, or conversion filename fields. A
+sandbox score report is telemetry. `application-data` requires harvested
+application content: mail findings, phone numbers, transcripts, source text,
+page context, or a session-report loop whose application establishes the
+payload. An agent transcript upload is application data even when it also
+carries an install id. A language or platform alone does not choose a child.
+
 #### Activation, control, and reactivation
 
 - [execution](objectives/execution/) covers attack-specific activation. A
