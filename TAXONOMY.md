@@ -526,7 +526,11 @@ selected it.
   remains a record. Use `credential/value/key` when the matcher establishes a
   key without requiring a wallet.
 - `configuration/environment` covers an environment snapshot. `process` reads
-  this process at runtime, `file-source` reads settings on disk, `pipeline`
+  this process at runtime and sends it to an endpoint. `concealed` and
+  `service-sink` also read this process: `concealed` requires the snapshot to be
+  encoded or obfuscated before it leaves, and `service-sink` requires a named
+  service, webhook, or collector as the destination. `file-source` reads
+  settings on disk, `pipeline`
   reads CI definitions, and `build-hook` requires the snapshot to leave during
   a package build or install hook. In `credential/environment`, `file-source`
   reads settings on disk, `current-process` reads this process, and
