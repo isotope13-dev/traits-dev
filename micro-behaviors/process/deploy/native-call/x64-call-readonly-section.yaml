@@ -1,0 +1,38 @@
+defaults:
+  platforms: [windows]
+  for: [pe]
+  arch: [x86-64]
+
+traits:
+  - id: x64-call-readonly-section-entry
+    desc: Direct call to read-only PE section
+    crit: notable
+    conf: 0.95
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule x64_call_readonly_section_entry {
+          strings:
+            // Fifth and sixth ABI arguments on the stack before a direct call.
+            $call = { (48|4C) 89 ?? 24 20 (48|4C) 89 ?? 24 28 E8 ?? ?? ?? ?? }
+          condition:
+            pe.machine == pe.MACHINE_AMD64 and
+            for any i in (1..#call) : (
+              // MOV [rsp+disp8], r64 has mod=01 and r/m=100 (SIB).
+              uint8(@call[i] + 2) & 0xc7 == 0x44 and
+              uint8(@call[i] + 7) & 0xc7 == 0x44 and
+              for any code in pe.sections : (
+                code.characteristics & pe.SECTION_MEM_EXECUTE != 0 and
+                @call[i] >= code.raw_data_offset and
+                @call[i] + !call[i] <= code.raw_data_offset + code.raw_data_size and
+                with target = code.virtual_address + @call[i] + !call[i] -
+                     code.raw_data_offset + int32(@call[i] + !call[i] - 4) : (
+                  for any data in pe.sections : (
+                    data.virtual_address == target and data.raw_data_size != 0 and
+                    data.characteristics & 0xe0000040 == 0x40000040
+                  )
+                )
+              )
+            )
+        }

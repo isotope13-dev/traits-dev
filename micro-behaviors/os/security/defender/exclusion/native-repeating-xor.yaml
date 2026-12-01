@@ -1,0 +1,50 @@
+defaults:
+  platforms: [windows]
+  for: [pe]
+  arch: [x86-64]
+
+traits:
+  - id: repeating-xor-exclusion-command
+    desc: XOR-masked Defender path exclusion command
+    crit: notable
+    conf: 0.95
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule native_repeating_xor_defender_exclusion {
+          strings:
+            // RIP-relative buffer and its length passed to a local helper.
+            $arg = { 48 8D 0D ?? ?? ?? ?? BA ?? ?? 00 00 41 B8 ?? ?? 00 00
+                     (45 31 C9 | 45 33 C9 | 41 B9 ?? ?? ?? ??) E8 ?? ?? ?? ?? }
+          condition:
+            pe.is_64bit() and
+            for any i in (1..#arg) : (
+              with length = uint32(@arg[i] + 8) : (
+                length >= 32 and length <= 1024 and
+                for any code in pe.sections : (
+                  code.characteristics & pe.SECTION_MEM_EXECUTE != 0 and
+                  @arg[i] >= code.raw_data_offset and
+                  @arg[i] + !arg[i] <= code.raw_data_offset + code.raw_data_size and
+                  with buffer = pe.rva_to_offset(code.virtual_address +
+                       @arg[i] - code.raw_data_offset + 7 + int32(@arg[i] + 3)) : (
+                    for any data in pe.sections : (
+                      data.characteristics & pe.SECTION_MEM_EXECUTE == 0 and
+                      buffer >= data.raw_data_offset and
+                      buffer + length <= data.raw_data_offset + data.raw_data_size and
+                      for any p in (buffer..buffer + length - 32) : (
+                        // XOR between the two 16-byte blocks cancels the key.
+                        // Expected plaintext: "Add-MpPreference -ExclusionPath ".
+                        uint32(p) ^ uint32(p + 16) == 0x55214961 and
+                        uint32(p + 4) ^ uint32(p + 20) == 0x01251c2e and
+                        uint32(p + 8) ^ uint32(p + 24) == 0x220b090c and
+                        uint32(p + 12) ^ uint32(p + 28) == 0x450b1a04 and
+                        (uint32(p) != 0x2d646441 or uint32(p + 4) != 0x7250704d or
+                         uint32(p + 8) != 0x72656665 or uint32(p + 12) != 0x65636e65)
+                      )
+                    )
+                  )
+                )
+              )
+            )
+        }

@@ -1,0 +1,34 @@
+defaults:
+  platforms: [windows]
+  for: [pe]
+  arch: [x86-64]
+
+traits:
+  - id: x64-xor-buffer-rx
+    desc: XORs buffer and requests executable protection
+    crit: notable
+    conf: 0.95
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule x64_xor_buffer_rx {
+          strings:
+            $patch = { 48 8B 4C 24 ?? 8B 54 24 ?? 44 0F B6 04 11 41 31 C0 44 88 04 11
+                       [0-16] 8B 54 24 ?? 48 8B 4C 24 ?? 4C 8D 4C 24 ??
+                       41 B8 20 00 00 00 FF 15 ?? ?? ?? ?? }
+          condition:
+            pe.machine == pe.MACHINE_AMD64 and
+            for any i in (1..#patch) : (
+              with end = @patch[i] + !patch[i] : (
+                // Both operations take the buffer pointer from the same stack slot.
+                uint8(@patch[i] + 4) == uint8(end - 18) and
+                for any code in pe.sections : (
+                  code.characteristics & pe.SECTION_MEM_EXECUTE != 0 and
+                  @patch[i] >= code.raw_data_offset and end <= code.raw_data_offset + code.raw_data_size and
+                  code.virtual_address + end - code.raw_data_offset + int32(end - 4) ==
+                    pe.import_rva("kernel32.dll", "VirtualProtect")
+                )
+              )
+            )
+        }

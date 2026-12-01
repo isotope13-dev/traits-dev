@@ -5,9 +5,9 @@ traits:
   # Reverse-engineered native OSA host sequence: AECreateDesc(buffer,length),
   # OSALoad(descriptor,&scriptID), AEDisposeDesc, wipe buffer, then OSAExecute
   # (scriptID,&resultID). Match the complete ABI sequence, not hashed API IDs.
-  # The long wipe and descriptor-to-ID handoff distinguish a bare call table.
+  # The wipe and descriptor-to-ID handoff distinguish a bare call table.
   - id: native-osa-load-wipe-execute
-    desc: Native script load, wipe, execute sequence
+    desc: Loads OSA script, wipes source, then executes
     crit: notable
     conf: 0.96
     if:
@@ -15,7 +15,46 @@ traits:
       source: |
         rule native_osa_load_wipe_execute {
           strings:
-            $sequence = { 48 8D 8D ?? ?? ?? ?? 89 C7 48 89 DE 4C 89 F2 41 FF D4 66 85 C0 74 ?? [0-40] C7 45 ?? 00 00 00 00 [0-32] 4C 89 FF 4C 89 EE 31 D2 FF 15 ?? ?? ?? ?? [0-8] 4C 89 EF FF 15 ?? ?? ?? ?? [0-48] 42 C6 04 23 00 42 C6 44 23 01 00 [0-160] 8B 75 ?? 4C 8D 85 ?? ?? ?? ?? 4C 89 FF 31 D2 31 C9 FF 15 ?? ?? ?? ?? }
+            $x64 = { 48 8D 8D ?? ?? ?? ?? 89 C7 48 89 DE 4C 89 F2 41 FF D4 66 85 C0 74 ?? [0-40] C7 45 ?? 00 00 00 00 [0-32] 4C 89 FF 4C 89 EE 31 D2 FF 15 ?? ?? ?? ?? [0-8] 4C 89 EF FF 15 ?? ?? ?? ?? [0-48] 42 C6 04 23 00 42 C6 44 23 01 00 [0-160] 8B 75 ?? 4C 8D 85 ?? ?? ?? ?? 4C 89 FF 31 D2 31 C9 FF 15 ?? ?? ?? ?? }
+            // ARM64 loads into a local script ID, disposes the descriptor,
+            // and wipes the input before branching on the load result.
+            $arm_load = { BF ?? 1? B8 ?? ?? ?? (90 | B0 | D0 | F0) 08 ?? 4? F9 E1 ?? ?? 91 A3 ?? ?? D1 E0 03 15 AA 02 00 80 52 00 01 3F D6 F6 03 00 AA E8 ?? 4? F9 E0 ?? ?? 91 00 01 3F D6 9F 16 00 38 73 06 00 F1 C1 FF FF 54 ?? ?? ?? (90 | B0 | D0 | F0) ?6 ?? ?? 34 }
+            $arm_execute = { FF ?? 00 B9 68 ?? 4? F9 A1 ?? 5? B8 E4 ?? ?? 91 E0 03 15 AA 02 00 80 52 03 00 80 52 00 01 3F D6 F3 03 00 AA E1 ?? 40 B9 81 00 00 34 }
           condition:
-            $sequence
+            $x64 or for any i in (1..#arm_load) : (
+              // Decode the forward CBZ imm19 at the end of the load block.
+              (uint8(@arm_load[i] + 64) & 31) == 22 and
+              $arm_execute at (@arm_load[i] + 64 + ((uint32(@arm_load[i] + 64) >> 5) & 0x7ffff) * 4)
+            )
         }
+
+  - id: native-osa-load-import
+    desc: Imports an OSA loader or compiler
+    crit: component
+    conf: 0.95
+    if:
+      type: import
+      regex: '^OSA(Load(File)?|Compile)$'
+  - id: native-osa-execute-import
+    desc: Imports a native OSA script executor
+    crit: component
+    conf: 0.95
+    if:
+      type: import
+      regex: '^OSAExecute(Event)?$'
+  - id: native-osa-compile-execute-import
+    desc: Imports a native OSA compile-and-run function
+    crit: notable
+    conf: 0.95
+    if:
+      type: import
+      regex: '^OSA(CompileExecute|DoScript)$'
+
+composite_rules:
+  - id: native-osa-load-execute-imports
+    desc: Imports native OSA script loading and execution
+    crit: notable
+    conf: 0.95
+    all:
+      - id: native-osa-load-import
+      - id: native-osa-execute-import
