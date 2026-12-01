@@ -565,6 +565,20 @@ workspace data, `credential-usage-export` for credential or usage reporting,
 `instruction` for agent context, and `service-relay` for a service-specific
 relay whose payload is unresolved.
 
+Under `credential-usage-export`, choose the child by what the matcher
+requires. `publisher-relay` requires a publisher origin literal together
+with a credential sent to that origin. MotionRender's gateway host and an
+OpenAI key used as its bearer decide this child; a configurable base URL
+without that literal does not. `secret-transfer` places credential material
+on an outbound request whose destination is a route, body, or network
+pattern. A console vault posting `ref` and `value` decides it. Hardhat's
+encrypted signing-config post belongs here because its host is unrestricted.
+`usage-report` requires an uploaded usage record, telemetry event,
+dependency report, or environment snapshot. A skill posting
+`~/.claude/usage-data/report.html` with a GitHub token decides it. A deploy
+helper that posts env values kept by a secret-name filter is an environment
+snapshot. A relay whose payload is still unresolved stays in `service-relay`.
+
 #### Activation, control, and reactivation
 
 - [execution](objectives/execution/) covers attack-specific activation. A
