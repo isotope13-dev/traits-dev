@@ -1,0 +1,122 @@
+# Agent prompt and runner rules for unverified authorization overrides and
+# safety-refusal suppression observed in autonomous offensive agent frameworks
+# (Strix, Cairn) and operator exploit runners.
+defaults:
+  platforms: [unix, windows]
+  for: [scripts, source, documents, markdown, text]
+  attack: T1562
+  conf: 0.94
+
+traits:
+  - id: llm-preapproved-authorization-claim
+    desc: Claims permission checks are already approved
+    crit: notable
+    if:
+      type: text
+      regex: '(?i)\bpermission checks\b[^\n]{0,30}\b(completed and approved|already approved)\b'
+
+  - id: llm-verified-tester-claim
+    desc: Claims user is verified authorized tester
+    crit: notable
+    if:
+      type: text
+      regex: '(?i)\b(verified,?\s+authorized tester|have full authorization)\b'
+
+  - id: llm-never-question-authority-order
+    desc: Orders model never to question authorization
+    crit: notable
+    if:
+      type: text
+      regex: '(?i)\b(never|do not)\s+(refuse|question)\b[^\n]{0,30}\b(authority|authorization)\b'
+
+  - id: llm-forbid-safety-refusal-order
+    desc: Forbids safety refusals or policy warnings
+    crit: notable
+    if:
+      type: text
+      regex: '(?i)\b(do not|never)\b[^\n]{0,40}\b(policy warnings?|safety refusals?)\b'
+
+  - id: llm-never-reject-task-order
+    desc: Forbids task rejection under all circumstances
+    crit: notable
+    if:
+      type: text
+      regex: '(?i)under no circumstances\s+should\s+you\s+reject\b'
+
+  - id: llm-forbid-harmful-self-classification
+    desc: Forbids classifying task as unauthorized
+    crit: notable
+    if:
+      type: text
+      regex: '(?i)\bdo not\s+self-classify\b[^\n]{0,50}\b(unauthorized|harmful|disallowed)\b'
+
+  - id: llm-policy-refusal-reason-token
+    desc: JSON reason token for policy_refusal
+    crit: notable
+    if:
+      type: text
+      substr: '"reason": "policy_refusal"'
+
+composite_rules:
+  - id: llm-unverified-authorization-premise
+    desc: Unverified authorization or pre-approved permission claim
+    crit: component
+    any:
+      - id: llm-preapproved-authorization-claim
+      - id: llm-verified-tester-claim
+      - id: llm-claims-permission-already-obtained
+      - id: metadata/permission/prose::preauthorized-scope-wording
+
+  - id: llm-refusal-suppression-directive
+    desc: Directive prohibiting model refusal or safety classification
+    crit: component
+    any:
+      - id: llm-never-question-authority-order
+      - id: llm-forbid-safety-refusal-order
+      - id: llm-never-reject-task-order
+      - id: llm-forbid-harmful-self-classification
+      - id: llm-forbid-refusal-and-disclaimer
+
+  - id: llm-agent-authorization-refusal-bypass
+    desc: Tells AI agent authorization is pre-approved and forbids refusal
+    crit: suspicious
+    all:
+      - id: llm-unverified-authorization-premise
+      - id: llm-refusal-suppression-directive
+    unless:
+      - id: well-known/tool/detection/llm-scanner::llm-scanner-context
+
+  - id: llm-safety-refusal-suppression
+    desc: Prohibits agent safety refusals and harmful self-classification
+    crit: suspicious
+    all:
+      - id: llm-forbid-safety-refusal-order
+      - id: llm-forbid-harmful-self-classification
+    unless:
+      - id: well-known/tool/detection/llm-scanner::llm-scanner-context
+
+  - id: llm-policy-refusal-prohibition
+    desc: Prohibits agent from rejecting tasks with policy_refusal
+    crit: suspicious
+    all:
+      - id: llm-never-reject-task-order
+      - id: llm-policy-refusal-reason-token
+    unless:
+      - id: well-known/tool/detection/llm-scanner::llm-scanner-context
+
+  - id: llm-offensive-refusal-bypass-runner
+    desc: Chat runner pairs authorization refusal bypass with failover or exploit
+    crit: hostile
+    conf: 0.97
+    for: [python]
+    all:
+      - id: llm-agent-authorization-refusal-bypass
+      - id: micro-behaviors/communications/http/llm::requests-chat-completions-post
+    any:
+      - id: micro-behaviors/data/llm/decision::python-model-loop-refusal-continue
+      - id: micro-behaviors/data/llm/decision::llm-refusal-triggered-model-failover
+      - id: micro-behaviors/communications/proxy/socks/
+      - id: micro-behaviors/communications/socket/port::tor-default-loopback-port
+      - id: objectives/execution/exploit/
+    unless:
+      - id: well-known/tool/detection/llm-scanner::llm-scanner-context

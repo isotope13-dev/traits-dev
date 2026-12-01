@@ -625,7 +625,12 @@ relay whose payload is unresolved.
   `embedded-stage`. An encoded executable launched by a required preinstall hook
   belongs with the hook.
 - `execution/staging/reconstruct` requires preparation of an executable stage.
-  `acquire` covers acquisition, `http` HTTP-specific staging, `store` placement.
+  `acquire` covers acquisition—split by mechanism across `cli-fetch` (CLI
+  transfer, VCS, and archive commands), `api-fetch` (in-process HTTP/network
+  client APIs and binary URL loaders), `obfuscated-script` (fragmented or
+  encoded script tokens and stream objects), and `memory-and-resource` (embedded
+  binary resources and raw-socket memory stagers)—while `http` covers
+  HTTP-specific staging and `store` covers placement.
   `execution/interpreter/document/{macro,addin,command,pdf,xml}` names the
   activation surface. A document with an embedded URL alone has document and URL
   facts.
@@ -912,6 +917,7 @@ command lines, and build marks can survive in thousands of clients.
   standard library. A small domain library still has a domain.
 - `dual-use/{access-control,credentials,packaging,remote-admin,transfer,tunnel}`
   follows the shipped product's primary function. Under `tool/offensive`,
+  `ai` groups AI-driven offensive agents and LLM/MCP red-teaming frameworks,
   `command-and-control` identifies operator software, `reconnaissance` names a
   discovery tool, and `web-assessment` names a web assessment tool. `shellcode`
   groups shellcode generators and runners that load or inject code, such as
