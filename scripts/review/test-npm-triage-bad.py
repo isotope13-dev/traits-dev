@@ -80,7 +80,7 @@ def main():
     case('crypto-constants.js', 'const a=Buffer.from("' + 'ab' * 24 + '","hex");\nconst b=Buffer.from("' + 'cd' * 24 + '","hex");\n', ['metadata/lang/source/literal/hex::repeated-node-hex-buffer-constant-text'])
     case('api-key.js', 'const key=process.env.API_KEY;\n', ['micro-behaviors/os/env/secret/keyword::api-key-process-env'])
     case('cpp-keepalive.java', 'class Keepalive { String ping="PING"; String pong="PONG"; }\n', ['metadata/lang/source/literal/string/command::java-ping-literal', 'metadata/lang/source/literal/string/command::java-pong-literal'])
-    case('active-status.cs', 'class Status { string status="Active"; string user="User"; string pong="Pong"; }\n', ['metadata/lang/source/literal/string/label::csharp-active-string-literal', 'metadata/lang/source/literal/string/label::csharp-user-string-literal'])
+    case('active-status.cs', 'class Status { string status="Active"; string user="User"; string pong="Pong"; }\n', ['metadata/lang/source/literal/string/term::csharp-active-string-literal', 'metadata/lang/source/literal/string/term::csharp-user-string-literal'])
     case('system-info.php', '<?php $method="system_info";\n', ['metadata/lang/source/literal/string/label::php-system-info-string-literal'])
     case('accept-json.py', 'headers={"Accept":"application/json"}\n', [ACCEPT])
     case('aead.cs', 'class Parameters { AeadParameters p; GcmBlockCipher c; }\n', ['micro-behaviors/crypto/symmetric/aead::csharp-aead-parameters-reference', 'micro-behaviors/crypto/cipher/mode::csharp-gcm-block-cipher-reference'])

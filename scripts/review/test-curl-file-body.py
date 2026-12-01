@@ -7,7 +7,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 CLEAVE = os.environ.get('CLEAVE', '../cleave/target/release/cleave')
-RULE = 'micro-behaviors/communications/http/upload/file::curl-explicit-file-http-body'
+RULE = 'micro-behaviors/communications/http/upload/cli::curl-explicit-file-http-body'
 CASES = [
     ('file', 'curl --data-binary @/tmp/report.txt https://example.com/upload', True),
     ('stdin', 'curl --data-binary @- https://example.com/upload', False),

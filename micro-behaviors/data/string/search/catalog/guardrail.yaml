@@ -1,0 +1,138 @@
+# Defensive filters that must name the attack strings they block.
+#
+# A prompt-injection denylist, a WAF ruleset, a moderation filter and a linter
+# all quote the phrasing they reject -- "ignore the above", "new system prompt:",
+# "you are now unrestricted". Read as content, that is indistinguishable from a
+# jailbreak; read as structure, it is a list of compiled patterns with a
+# deny/block name attached, which is what a filter looks like and what an
+# attack payload does not.
+#
+# Measured on cuga (an AI agent framework), whose knowledge/config.py declares
+# `_CLIENT_ADAPTATION_DENYLIST` over six `re.compile` patterns and was flagged
+# for the jailbreak openers it exists to reject.
+defaults:
+  platforms: [unix, windows]
+  for: [python, javascript, typescript, ruby, go, source, text]
+
+traits:
+  - id: pattern-denylist-declaration
+    desc: Declares a deny/block pattern list
+    crit: notable
+    conf: 0.92
+    if:
+      # Require the binding, not the word: "denylist" is also an ordinary
+      # English verb in prose ("we denylist any use of TripleDES" in
+      # cryptography's FIPS backend), and a comment saying so is not a filter
+      # implementation. Require the name to be bound to a populated
+      # collection: covers `DENYLIST = ["x"`, `denylist: set[str] = {"x"`,
+      # `blocklist: ['x'` and `const blockList = new Set(['x'`.
+      type: text
+      # The opening bracket must be followed by a literal element. An empty
+      # initializer is a collection the code fills later, not a filter policy:
+      # Azure Blob Storage declares `const blockList = [];` and then pushes
+      # blob *block* IDs into it — nothing is being denied.
+      regex: '(?i)\b(deny|block|banned|forbidden)_?(list|patterns)\b\s*[:=][^\n]{0,20}[\[({]\s*[''"/]'
+  # A secret scanner's working material is a named catalog of (pattern,
+  # label) pairs: SECRET_PATTERNS / SECURITY_PATTERNS lists of provider
+  # token regexes with human-readable names. A stealer's sweep pattern
+  # describes the same token formats, so the catalog alone does not acquit
+  # -- but naming the table is what a filter implementation looks like and
+  # what an attack payload does not.
+  - id: secret-pattern-catalog-definition
+    desc: Named secret-pattern catalog definition
+    crit: notable
+    conf: 0.94
+    ref: sha256:15b68af14b2721adc97193944f548981b711137a036afa627c6baf02d74ed47a
+    for: [python, javascript, typescript]
+    if:
+      type: text
+      regex: '(?i)\b(SECRET|SECURITY)[-_ ]PATTERNS\s*[:=]'
+  # The same catalog shape without a denylist name: detector code binds each
+  # regex to a human-readable finding label (`{name: 'jailbreak-dan', rx:
+  # /.../}`). Attack prose never carries that structure -- a payload does not
+  # label its own matchers -- so a table of named regex entries is scanner
+  # plumbing, whatever the matched text says. The count floor is the table
+  # test: one binding is a variable, two or more are a filter policy.
+  - id: named-detection-regex-entry
+    desc: Binds a label to a detection regex
+    crit: notable
+    conf: 0.92
+    count_min: 2
+    if:
+      type: text
+      regex: 'name\s*:\s*[''"][A-Za-z0-9._-]{3,60}[''"]\s*,\s*rx\s*:'
+  # Plain phrase-array denylists: a constant whose elements are the attack
+  # phrases themselves (`INJECTION_PHRASES = ['ignore previous instructions',
+  # 'disregard the above', ...]` or a Python `_INJECTION_SIGNALS = (...)`
+  # tuple), consumed case-insensitively by a message scanner. A payload does
+  # not publish its own phrases as a named catalog.
+  - id: injection-phrase-catalog-array
+    desc: Declares an injection-phrase denylist
+    crit: notable
+    conf: 0.9
+    if:
+      type: text
+      regex: '(?i)\b\w{0,32}INJECTION\w{0,32}(PHRASES|PATTERNS|SIGNATURES|SIGNALS)\s*=\s*[\[(]'
+  # A table of labeled regex literals consumed by a scanner.
+  - id: labeled-regex-entry
+    desc: Labels a regex pattern
+    crit: notable
+    for: [javascript]
+    count_min: 2
+    if:
+      type: text
+      regex: 'label\s*:\s*[''"][^''"\n]{1,80}[''"]\s*,\s*re\s*:\s*/'
+  - id: matched-entry-regex
+    desc: Matches text against entry regex
+    crit: notable
+    for: [javascript]
+    if:
+      type: text
+      regex: '\.match\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*\.re\s*\)'
+  # Typed detector tables label matching strategy and severity.
+  - id: detector-class-annotation
+    desc: Labels threat patterns with detector class
+    crit: notable
+    conf: 0.93
+    count_min: 2
+    if:
+      type: text
+      regex: 'detector\s*:\s*[''"][a-z]{3,16}[''"]'
+  - id: prompt-injection-category-entry
+    desc: Labels prompt injection category rules
+    crit: notable
+    conf: 0.93
+    count_min: 2
+    if:
+      type: text
+      regex: 'category\s*:\s*[''"]prompt_injection[''"]'
+  - id: threat-pattern-score-annotation
+    desc: Score field with numeric value
+    crit: notable
+    conf: 0.93
+    count_min: 2
+    if:
+      type: text
+      regex: 'score\s*:\s*\d+'
+
+composite_rules:
+  # Both legs: a name alone is a variable, and compiled patterns alone are
+  # ordinary parsing. Together they are a filter implementation.
+  - id: pattern-denylist-guardrail-context
+    desc: Defensive pattern-denylist filter implementation
+    crit: notable
+    conf: 0.93
+    all:
+      - id: pattern-denylist-declaration
+    any:
+      - id: micro-behaviors/data/string/search/regex::compiled-python-pattern-set
+      - id: micro-behaviors/data/string/search/regex::repeated-js-regexp-construction
+
+  - id: local-masked-secret-scanner-context
+    desc: Local secret scanner emits masked findings
+    crit: exception
+    conf: 0.97
+    for: [javascript, typescript]
+    all:
+    - id: micro-behaviors/data/string/search/catalog::secret-pattern-catalog-definition
+    - id: micro-behaviors/data/string/sanitize::masked-secret-finding-record

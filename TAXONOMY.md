@@ -878,8 +878,13 @@ metadata. A dependency on a crypto provider indicates crypto capability.
   for an identifier, and `literal` for a value. Within `syntax/assignment`, a
   member target, call on the right, assigned name, and assigned value have
   separate homes. `literal/fragment/{single,sequence}` distinguishes one
-  fragment from a required sequence. A required call to a decoder still belongs
-  with decoding.
+  fragment from a required sequence. Under `literal/string`, `word` holds one
+  ordinary word, acronym, or bare extension (`camera`, `.md`), and `label` a
+  coined token of fused or joined words, digits, or punctuation (`steveJoe`,
+  `scanstarted`, `EXFIL:`). A record field or configuration key goes to
+  `property`. A literal that names an operation, such as an HTTP method, goes
+  with that capability. A required call to a decoder still belongs with
+  decoding.
 - `package/name` records package identity fields. `package/description` records
   what the publisher says the package does. A claim in accompanying
   documentation belongs under `package/documentation/claims`. In

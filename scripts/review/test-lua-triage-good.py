@@ -116,7 +116,7 @@ def main():
         assert 'metadata/lang/source/syntax/assignment/name::lua-batch-tasks-field' in font_ids
         assert not any(t.startswith('objectives/') for t in font_ids), font_ids
         decoder_ids = {t['id'] for t in files['decoder-harness.lua'].get('traits', [])}
-        assert 'metadata/lang/natural/vocabulary/security::lua-shellcode-term' in decoder_ids
+        assert 'metadata/lang/natural/vocabulary/payload::lua-shellcode-term' in decoder_ids
         assert not any(t.startswith('objectives/') for t in decoder_ids), decoder_ids
         assert 'micro-behaviors/metaprogramming/reflection/modify/environment::lua-setfenv-reference' in decoder_ids
         assert 'micro-behaviors/communications/http/client/exchange::http-request-markers-or-response-stream' not in decoder_ids

