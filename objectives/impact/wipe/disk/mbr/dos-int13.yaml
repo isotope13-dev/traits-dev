@@ -6,6 +6,20 @@ defaults:
   size_max: 65536
 
 traits:
+  # In this small COM layout, BX points at a sector buffer at 0128h and the
+  # immediate word store at 0326h clears byte offsets 1FEh-1FFh in that buffer.
+  # This removes the MBR boot signature when the buffer came from sector 0/0/1.
+  - id: dos-buffer-boot-signature-zero-store
+    desc: DOS clears boot signature in sector buffer
+    crit: notable
+    conf: 0.97
+    for: [dos_com]
+    size_max: 512
+    if:
+      type: hex
+      pattern: "BB 28 01 [0-16] C7 06 26 03 00 00"
+      offset_range: [0, 512]
+
   # Reads a sector via INT 13h, zeroes a word in the buffer (such as the 55AAh
   # boot signature), then writes the corrupted sector back via INT 13h.
   - id: dos-mbr-zero-and-writeback
@@ -179,6 +193,21 @@ traits:
       - id: well-known/tool/reverse-engineering/pedump::pedump-packer-marker
 
 composite_rules:
+  # Clearing the boot-signature word in a buffer read from and written back to
+  # the fixed disk's first sector destroys the MBR even when the program asks
+  # the user first. The specific buffer/offset relationship avoids treating
+  # unrelated stores or floppy-sector writes as an MBR wipe.
+  - id: dos-clears-hard-disk-mbr-signature
+    desc: DOS clears hard-disk MBR signature
+    crit: hostile
+    conf: 0.99
+    for: [dos_com]
+    all:
+      - id: dos-buffer-boot-signature-zero-store
+      - id: dos-mbr-zero-and-writeback
+      - id: micro-behaviors/os/msdos/disk::dos-int13-fixed-disk-write
+      - id: micro-behaviors/os/msdos/disk::dos-int13-mbr-sector-target
+
   - id: dos-boot-unprompted-fixed-drive-overwrite
     desc: Boot sector overwrites fixed-disk tracks and halts
     crit: hostile
@@ -206,6 +235,19 @@ composite_rules:
     unless:
       - id: micro-behaviors/ui/terminal::dos-console-key-input
       - id: well-known/tool/reverse-engineering/pedump::pedump-packer-marker
+
+  # A keyboard wait only gates this destructive action; it does not make the
+  # MBR corruption a user-authorized operation or preserve the original data.
+  - id: dos-key-triggered-mbr-scrambler
+    desc: DOS keypress triggers fixed-disk MBR scramble
+    crit: hostile
+    conf: 0.99
+    for: [dos_com, data, ole]
+    attack: T1561.002
+    all:
+      - id: dos-mbr-read-transform-writeback
+      - id: micro-behaviors/os/msdos/disk::dos-int13-fixed-disk-mbr-write
+      - id: micro-behaviors/os/msdos/console::bios-int16-keystroke-wait
 
   - id: dos-exec-virus-weekday-disk-overwrite
     desc: DOS infector overwrites C drive sectors through cylinder 40
