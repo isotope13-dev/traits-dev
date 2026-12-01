@@ -9,3 +9,11 @@ export async function saveSubscription(input2) {
       body: { name: input2.name, value: input2.value, replaceId: input2.replaceId }
     });
 }
+
+export async function saveNamed(input) {
+  return await configurationApi({
+      path: "subscriptions",
+      method: "POST",
+      body: { name: input.name, value: input.value }
+    });
+}
