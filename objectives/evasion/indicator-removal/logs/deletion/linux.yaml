@@ -28,74 +28,6 @@ traits:
     if:
       type: text
       regex: '(?m)^[ \t]*(:[ \t]*)?>\s*/var/log/(auth|secure|syslog|messages)\b'
-  - id: history-c
-    desc: history -c clear history command
-    crit: suspicious
-    conf: 0.85
-    mbc: F0005
-    attack: T1070.003
-    if:
-      type: string_literal
-      substr: history -c
-    unless:
-      - id: well-known/app/utility/cmdchamp/
-      - id: well-known/app/utility/ble-sh::ble-sh-context
-      - id: metadata/build/package/maintainer-scripts::cloud-marketplace-cleanup-script
-      - id: metadata/package/testing/corpus/parsing::shell-corpus-data-file
-  - id: history-clear-call
-    desc: Shell clears command history
-    crit: suspicious
-    conf: 0.94
-    mbc: F0005
-    attack: T1070.003
-    if:
-      type: symbol
-      kind: call
-      exact: history
-      arg:
-        kind: identifier
-        name: -c
-    unless:
-      - id: metadata/path/directory::test-directory-component
-      - id: well-known/app/utility/ble-sh::ble-sh-context
-      - id: metadata/build/package/maintainer-scripts::cloud-marketplace-cleanup-script
-      - id: metadata/package/testing/harness/fixture::shell-spec-case-file-context
-      - id: metadata/package/testing/corpus/parsing::shell-corpus-data-file
-      # `history -c` immediately re-seeded with `history -s <value>` (readline
-      # prompt suggestion) or reloaded with `history -r` (switch HISTFILE and
-      # reload from disk) does not remove evidence. Disk-wiping forgers pair
-      # `history -c && history -w`, which does not match this pattern and
-      # stays covered by rust-panos-history-clear.
-      - type: text
-        regex: 'history\s+-c[\s\S]{0,16}history\s+-[sr]\b'
-      # Image-prep scripts run cloud-init clean and then drop the build
-      # shell's history so a clone does not inherit it. That is template
-      # hygiene, not removal of intrusion evidence.
-      - type: text
-        regex: 'cloud-init\s+clean[\s\S]{0,600}history\s+-c'
-    downgrade:
-      any:
-        # Vagrant VM provisioning clears the build shell's history after
-        # package updates so the box image does not inherit it.
-        - type: path
-          regex: 'scripts/vagrant/'
-  # `history -r` used to sit beside these as a suspicious indicator-removal
-  # trait. It REMOVES nothing — it reads the history file back into the
-  # session — and its own description said "reload history command". What it
-  # actually matches is the standard share-history-across-terminals idiom,
-  # `PROMPT_COMMAND="history -a;history -r"`, used by byobu, oh-my-bash,
-  # bash-it and countless dotfiles; byobu's autolaunch snippet scored
-  # anti-forensics on it. Every real form of history destruction is still
-  # covered here by history-c and unset-histfile.
-  - id: unset-histfile
-    desc: unset HISTFILE command
-    crit: suspicious
-    conf: 0.85
-    mbc: F0005
-    attack: T1070.003
-    if:
-      type: string_literal
-      substr: unset HISTFILE
   - id: truncate-var-log
     desc: Truncate system authentication or audit log
     crit: suspicious
@@ -119,15 +51,6 @@ traits:
       - id: app-owned-log-directory-truncate
       # Test harnesses empty the log they are about to assert on.
       - id: objectives/evasion/indicator-removal/log-removal::image-login-accounting-scrub
-  - id: audit-account-gid-suppression-source
-    desc: Suppresses audit events for a selected GID
-    crit: suspicious
-    conf: 0.99
-    attack: T1070.002
-    for: [c, cpp]
-    if:
-      type: text
-      regex: 'audit_log_acct_message[\s\S]{0,500}SYS_GETGID[\s\S]{0,60}return\s+0'
   # The second half of an app that manages a log it owns: having created the
   # `/var/log/<app>/` directory, it later empties a file inside one.
   - id: var-log-subdir-truncated
@@ -166,8 +89,8 @@ composite_rules:
     any:
       - id: redirect-var-log
       - id: empty-echo-truncate-var-log
-      - id: history-c
-      - id: unset-histfile
+      - id: objectives/evasion/indicator-removal/history::history-c
+      - id: objectives/evasion/indicator-removal/history::unset-histfile
       - id: truncate-var-log
     unless:
       - id: well-known/app/utility/cmdchamp/
@@ -191,23 +114,3 @@ composite_rules:
       - id: micro-behaviors/fs/path/log/system::authentication-log-path-prefix
       - id: micro-behaviors/fs/path/log/system::log-var
       - id: micro-behaviors/fs/path/log/system::cron-log-path-prefix
-
-  - id: downloaded-payload-history-clear
-    desc: Downloaded payload clears shell history
-    crit: hostile
-    conf: 0.995
-    attack: "T1105,T1070.003"
-    near_bytes: 256
-    all:
-      - id: objectives/execution/payload/file-exec/command/chmod::raw-ip-redirected-download-chmod-exec
-      - id: history-clear-call
-
-  - id: audit-account-event-suppression-hook
-    desc: Interposed libaudit hook drops account events for a selected GID
-    crit: hostile
-    conf: 0.995
-    attack: T1070.002
-    for: [c, cpp]
-    all:
-      - id: audit-account-gid-suppression-source
-      - id: micro-behaviors/dylib/lookup::rtld-next-source
