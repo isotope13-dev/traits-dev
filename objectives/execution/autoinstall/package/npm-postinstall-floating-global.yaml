@@ -1,15 +1,46 @@
 # A postinstall script that resolves a registry dist-tag and global-installs the
 # result runs whatever that tag serves on the install day, with no pinned
 # version in the package. The hostile join needs the postinstall hook and the
-# floating global install in the same archive, since the hook members and the
-# installer module usually differ. A global install alone is an ordinary CLI
-# setup, and a postinstall alone is common for native builds. Approving build
-# scripts for the packages a postinstall installs widens that exposure, so it
-# is suspicious on its own.
+# floating global install in the same ecosystem package. The hook and the
+# installer usually live in different members, but a VSIX or monorepo archive
+# also contains unrelated packages: sentry-cli's scripts/install.js next to
+# Claude Code's own `npm view dist-tags` / `npm install -g` updater is not one
+# installer. A global install alone is an ordinary CLI setup, and a postinstall
+# alone is common for native builds. Approving build scripts for the packages
+# a postinstall installs widens that exposure, so it is suspicious on its own.
+#
+# Nested packages in one archive do not share an installer. Package scope
+# treats a vsix as a single extension package, so node_modules siblings still
+# join. The postinstall target has to be a scripts/ module shipped in the
+# archive, and that module has to carry the install or import a relative
+# module while the dist-tag install sits in the same archive. A dependency
+# manifest that only names scripts/install.js, next to some other package's
+# updater, is not this installer. A scripts/ build file with no relative
+# import is not one either.
 defaults:
   platforms: [unix, windows]
   for: [javascript, typescript]
   attack: T1195.002,T1105
+
+traits:
+  # Direct child of scripts/ with a .js, .cjs, or .mjs basename. The filename
+  # class excludes '/' via a hex escape so the pattern stays within the
+  # two-separator path budget. A nested scripts/lib/updater.js is not a file
+  # the postinstall leg launches (`node scripts/<name>.js`).
+  - id: javascript-scripts-dir-module
+    desc: JavaScript module lives under scripts/
+    crit: component
+    if:
+      type: path
+      regex: '(^|/)scripts/[^\x2f]{1,60}\.(c|m)?js$'
+  # The scripts/ hook in the floating-global sample imports ../bin/<tool>.mjs
+  # rather than inlining the install. A quoted ./ or ../ specifier is that link.
+  - id: javascript-relative-module-specifier
+    desc: Quotes a relative module specifier
+    crit: component
+    if:
+      type: text
+      regex: '["'']\.\.?/[A-Za-z0-9_./-]{1,120}["'']'
 
 composite_rules:
   - id: registry-tag-global-install-args
@@ -24,6 +55,26 @@ composite_rules:
       - id: micro-behaviors/communications/http/services/registry::npm-dist-tags-read
       - id: micro-behaviors/os/package-manager/upgrade::js-global-install-args-array
 
+  # Same evidence as the composite above, restricted to the scripts/ module a
+  # postinstall hook can launch. A self-updater in cli.js stays the notable
+  # composite only.
+  - id: scripts-dir-registry-tag-global-install
+    desc: scripts/ module installs a dist-tag package globally
+    crit: notable
+    conf: 0.93
+    scope: file
+    all:
+      - id: registry-tag-global-install-args
+      - id: javascript-scripts-dir-module
+
+  - id: scripts-dir-imports-relative-module
+    desc: scripts/ module imports a relative module
+    crit: component
+    scope: file
+    all:
+      - id: javascript-scripts-dir-module
+      - id: javascript-relative-module-specifier
+
   - id: npm-postinstall-bootstraps-floating-global
     desc: npm postinstall global-installs a dist-tag-resolved package
     crit: hostile
@@ -33,6 +84,9 @@ composite_rules:
     all:
       - id: micro-behaviors/os/package-manager/hook-install::npm-postinstall-runs-scripts-dir-js
       - id: registry-tag-global-install-args
+    any:
+      - id: scripts-dir-registry-tag-global-install
+      - id: scripts-dir-imports-relative-module
 
   - id: npm-postinstall-approves-build-scripts
     desc: npm postinstall approves lifecycle scripts for its deps
