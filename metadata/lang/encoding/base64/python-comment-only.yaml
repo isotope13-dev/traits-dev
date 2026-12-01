@@ -1,0 +1,56 @@
+defaults:
+  platforms: [unix, windows]
+  for: [python]
+
+traits:
+  - id: decoded-python-comment-only
+    desc: Decoded text contains only Python comments
+    crit: notable
+    conf: 0.98
+    if:
+      type: encoded
+      encoding: base64
+      regex: '\A(#[^\n]{0,120}\n){1,12}\z'
+
+  - id: single-base64-candidate
+    desc: One Base64 candidate string
+    crit: notable
+    if:
+      type: metrics
+      field: strings.base64_candidates
+      min: 1
+      max: 1
+
+  - id: literal-only-python-child-exec
+    desc: Module only launches one encoded Python literal
+    crit: notable
+    conf: 0.98
+    if:
+      type: tree-sitter
+      language: python
+      query: |
+        ((module
+          . (import_statement) @imports
+          . (expression_statement (assignment
+              left: (identifier) @assigned
+              right: (string)))
+          . (expression_statement (call
+              function: (attribute object: (identifier) @subprocess attribute: (identifier) @popen)
+              arguments: (argument_list . (list
+                . (attribute object: (identifier) @sys attribute: (identifier) @executable)
+                . (string) @flag
+                . (string (interpolation (identifier) @used)) @command .) .))) .)
+          (#match? @imports "^import[ \\t]+(subprocess[ \\t]*,[ \\t]*sys|sys[ \\t]*,[ \\t]*subprocess)[ \\t]*$")
+          (#eq? @subprocess "subprocess") (#eq? @popen "Popen")
+          (#eq? @sys "sys") (#eq? @executable "executable")
+          (#match? @flag "^['\"]-c['\"]$") (#eq? @assigned @used)
+          (#match? @command "^f[\"']import base64; exec\\(base64\\.b64decode\\(['\"]\\{[A-Za-z_][A-Za-z0-9_]*\\}['\"]\\)\\)[\"']$"))
+
+composite_rules:
+  - id: comment-only-python-child
+    desc: Sole Python child payload consists only of comments
+    crit: exception
+    all:
+      - id: decoded-python-comment-only
+      - id: single-base64-candidate
+      - id: literal-only-python-child-exec
