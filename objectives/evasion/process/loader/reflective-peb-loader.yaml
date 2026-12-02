@@ -1,0 +1,174 @@
+# Reflective and obfuscated PE loader behaviors observed in multi-stage
+# Windows loaders: importless PEB->ImageBaseAddress masquerading, hardware
+# breakpoint ETW blinding, parent-PID spoofed process creation, and
+# MBA-obfuscated manual PE mapping.
+defaults:
+  platforms: [windows]
+  attack: T1620
+  mbc: B0032
+
+traits:
+  - id: teb-gs30-read-repeated-x64
+    desc: Repeated x64 TEB gs:[0x30] reads
+    crit: notable
+    conf: 0.9
+    for: [pe, dll]
+    arch: [x86-64]
+    count_min: 3
+    if:
+      type: hex
+      section: .text
+      pattern: '65 (48|4C) 8B ?? 25 30 00 00 00'
+
+  - id: browser-spoofed-host-target-name
+    desc: Targets smartscreen or ctfmon host process
+    crit: notable
+    conf: 0.9
+    for: [c, cpp, pe, dll]
+    if:
+      type: text
+      case_insensitive: true
+      regex: '\b(smartscreen|ctfmon)\.exe\b'
+
+  - id: explorer-parent-process-name
+    desc: References explorer.exe process name
+    crit: notable
+    conf: 0.8
+    for: [c, cpp, csharp, go, rust]
+    if:
+      type: text
+      case_insensitive: true
+      substr: explorer.exe
+
+  - id: zw-create-user-process-source
+    desc: References Nt/ZwCreateUserProcess in source
+    crit: notable
+    conf: 0.95
+    for: [c, cpp]
+    if:
+      type: text
+      regex: '\b(Nt|Zw)CreateUserProcess\b'
+
+composite_rules:
+  - id: importless-peb-imagebase-reflective-loader
+    desc: Importless reflective DLL walks PEB and sets ImageBase
+    crit: hostile
+    conf: 0.98
+    for: [pe, dll]
+    arch: [x86-64]
+    attack: T1620,T1036
+    all:
+      - id: metadata/binary/header/characteristics::pe-dll-characteristics
+      - id: metadata/binary/symbols/count::no-imports
+      - id: micro-behaviors/os/api-resolution/manual::gs-peb-ldr-access-x64
+      - id: micro-behaviors/mem/write/arbitrary::x64-peb-imagebase-store
+      - id: micro-behaviors/data/format/pe-parser::inline-pe-signature-check
+      - id: micro-behaviors/data/parse/portable-executable::pe-mz-compare-x64
+    any:
+      - id: metadata/binary/header/characteristics::pe-zero-entry-point
+      - id: metadata/binary/layout/embedded::embedded-pe-image
+
+  - id: mba-obfuscated-teb-pe-loader
+    desc: MBA-obfuscated GUI stub with manual PE parsing and TEB reads
+    crit: hostile
+    conf: 0.96
+    for: [pe]
+    arch: [x86-64]
+    attack: T1027.002,T1620
+    all:
+      - id: metadata/signature/absent::unsigned-missing-signature-record
+      - id: metadata/binary/header/characteristics::pe-windows-gui-subsystem
+      - id: metadata/binary/symbols/count::imported-functions-under-80
+      - id: metadata/binary/instruction/sequence/control-flow::x64-multiply-shift-xor-branch
+      - id: teb-gs30-read-repeated-x64
+      - id: micro-behaviors/data/format/pe-parser::pe-header-compare-immediate-multiple
+      - id: micro-behaviors/mem/protect/modify/api-reference::virtual-protect-import
+    any:
+      - id: micro-behaviors/process/debug/detect::is-debugger-present-import
+      - id: micro-behaviors/time/query::rdtsc-instruction
+    unless:
+      - id: metadata/installer/product/
+      - id: metadata/signature/verified/
+
+  - id: hwbp-etw-blinding-context-loader
+    desc: Blinds ETW via hardware breakpoint and VEH context control
+    crit: hostile
+    conf: 0.98
+    for: [c, cpp, pe, dll]
+    attack: T1562.006,T1622
+    mbc: B0030
+    all:
+      - id: micro-behaviors/os/telemetry/logging/etw::etw-event-write-str
+    any:
+      - id: micro-behaviors/os/exception/error-handling::add-vectored-exception-handler
+      - id: micro-behaviors/os/exception/error-handling::add-vectored-exception-handler-source
+      - id: micro-behaviors/os/exception/error-handling::vectored-exception-handler-api-reference
+    # Require both reading and writing thread context (direct or Zw/Nt).
+    # Two separate composites keep each role distinct.
+  - id: thread-context-read-api-any
+    desc: Reads thread context via Win32 or NT API
+    crit: component
+    conf: 0.92
+    for: [c, cpp, pe, dll]
+    any:
+      - id: micro-behaviors/process/info/thread::get-thread-context
+      - id: micro-behaviors/process/info/thread::get-thread-context-import
+      - id: micro-behaviors/process/info/thread::nt-get-context-name-source
+      - id: micro-behaviors/process/control/thread::native-get-thread-context-name
+      - id: micro-behaviors/process/info/thread::native-get-thread-context-import
+
+  - id: thread-context-write-api-any
+    desc: Modifies thread context via Win32 or NT API
+    crit: component
+    conf: 0.92
+    for: [c, cpp, pe, dll]
+    any:
+      - id: micro-behaviors/process/thread/config::set-thread-context
+      - id: micro-behaviors/process/info/thread::set-thread-context-import
+      - id: micro-behaviors/process/thread/config::nt-set-context-name-source
+      - id: micro-behaviors/process/control/thread::native-set-thread-context-name
+      - id: micro-behaviors/process/info/thread::native-set-thread-context-import
+
+  - id: etw-hwbp-veh-context-blinding
+    desc: Blinds EtwEventWrite via VEH and thread-context registers
+    crit: hostile
+    conf: 0.99
+    for: [c, cpp, pe, dll]
+    attack: T1562.006,T1622
+    mbc: B0030
+    all:
+      - id: hwbp-etw-blinding-context-loader
+      - id: thread-context-read-api-any
+      - id: thread-context-write-api-any
+    unless:
+      - id: metadata/installer/product/
+
+  - id: ppid-spoofed-host-manual-map-source
+    desc: Manual maps payload under spoofed explorer parent process
+    crit: hostile
+    conf: 0.97
+    for: [c, cpp]
+    attack: T1134.004,T1055
+    mbc: B0012
+    all:
+      - id: explorer-parent-process-name
+      - id: browser-spoofed-host-target-name
+      - id: thread-context-write-api-any
+    any:
+      - id: zw-create-user-process-source
+      - id: micro-behaviors/process/config/parent::parent-process-attribute
+    # Require an injection/mapping step alongside spoofed host launch
+  - id: ppid-spoofed-host-apc-or-hijack
+    desc: Injects into spoofed host process via APC or context hijack
+    crit: hostile
+    conf: 0.98
+    for: [c, cpp]
+    attack: T1134.004,T1055.004
+    mbc: B0012
+    all:
+      - id: ppid-spoofed-host-manual-map-source
+    any:
+      - id: micro-behaviors/os/callback/apc::queue-user-apc
+      - id: micro-behaviors/process/inject/apc::nt-queue-apc-thread-reference
+      - id: micro-behaviors/mem/alloc/virtual::nt-allocate-virtual-memory-api
+      - id: micro-behaviors/mem/write/arbitrary::remote-memory-write-api-references
