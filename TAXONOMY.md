@@ -544,7 +544,13 @@ selected it.
   sent to a remote receiver. `query` requires that information in a URL query,
   `raw-socket` requires a direct raw socket, and `build-hook` requires the
   transfer to execute during a package build or installation hook, grouping the
-  same build-time evidence across package ecosystems.
+  same build-time evidence across package ecosystems. `hook-command` requires
+  the hook's declared command line to gather and send the information itself,
+  so the manifest alone shows the transfer; a hook that launches packaged code
+  stays in `build-hook`. A required hook outranks the carrier: a hook-run
+  query or socket transfer cites the `query` or `raw-socket` rule from the
+  hook leaf. An import-time or runtime sender with none of these stays in
+  `callback`. A passwd or account database is an account inventory.
 - `file`, `directory-listing`, `directory-tree`, `source-code`, and
   `command-output` describe distinct exported items. `media` covers sound,
   images, and visual streams. `financial/payment-card` requires card data. Theft
