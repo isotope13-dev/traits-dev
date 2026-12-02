@@ -138,6 +138,42 @@ traits:
     if:
       type: text
       regex: set_servername_callback\s*\(\s*lambda[^:]{0,40}:\s*True\b
+  - id: x64-winhttp-ignore-all-cert-errors-setup
+    desc: x64 WinHTTP ignores server certificate errors
+    crit: component
+    conf: 0.96
+    for: [pe, dll]
+    platforms: [windows]
+    arch: [x86-64]
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule x64_winhttp_ignore_all_cert_errors_setup {
+          strings:
+            $opt = { BA 1F 00 00 00 }
+            $len = { 41 B9 04 00 00 00 }
+            $flags = { C7 ( 44 24 ?? | 84 24 ?? ?? ?? ?? | 85 ?? ?? ?? ?? ) 00 33 00 00 }
+          condition:
+            pe.is_64bit() and
+            for any s in (0..pe.number_of_sections - 1) : (
+              pe.sections[s].characteristics & pe.SECTION_MEM_EXECUTE != 0 and
+              for any o in (1..#opt) : (
+                @opt[o] >= pe.sections[s].raw_data_offset and
+                @opt[o] + !opt[o] <= pe.sections[s].raw_data_offset + pe.sections[s].raw_data_size and
+                for any l in (1..#len) : (
+                  @len[l] >= pe.sections[s].raw_data_offset and
+                  @len[l] + !len[l] <= pe.sections[s].raw_data_offset + pe.sections[s].raw_data_size and
+                  ((@opt[o] >= @len[l] and @opt[o] - @len[l] <= 32) or
+                   (@len[l] >= @opt[o] and @len[l] - @opt[o] <= 32))
+                )
+              ) and
+              for any f in (1..#flags) : (
+                @flags[f] >= pe.sections[s].raw_data_offset and
+                @flags[f] + !flags[f] <= pe.sections[s].raw_data_offset + pe.sections[s].raw_data_size
+              )
+            )
+        }
 composite_rules:
   - id: java-unvalidated-trustmanager-http-fetch
     desc: JVM HTTP client includes trust-all TLS support
@@ -306,5 +342,20 @@ composite_rules:
     any:
       - id: micro-behaviors/communications/http/client/managed::httpwebrequest
       - id: micro-behaviors/communications/http/client/managed::webclient-managed-type
+    unless:
+      - id: metadata/signature/verified/
+  - id: winhttp-concealed-tls-cert-bypass
+    desc: Concealed WinHTTP client ignores TLS certificate errors
+    crit: suspicious
+    conf: 0.96
+    for: [pe, dll]
+    platforms: [windows]
+    attack: T1553,T1071.001
+    all:
+      - id: x64-winhttp-ignore-all-cert-errors-setup
+      - id: objectives/anti-static/obfuscation/imports/concealment::import-hidden-http-post-client
+    any:
+      - id: micro-behaviors/communications/http/client/winhttp::winhttp-set-option
+      - id: micro-behaviors/communications/http/client/winhttp::winhttp-set-option-text
     unless:
       - id: metadata/signature/verified/
