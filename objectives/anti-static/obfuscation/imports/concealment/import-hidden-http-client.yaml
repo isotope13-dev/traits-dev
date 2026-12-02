@@ -1,0 +1,62 @@
+# A native PE that carries an HTTP POST verb but neither imports a network
+# API nor names a network DLL anywhere in its undecoded bytes. Programs that
+# load WinHTTP or WinInet at runtime still spell "winhttp.dll" in clear; a
+# binary that hides even the library name encrypts its strings so static
+# triage cannot see the transport. String-encrypted RATs and stealers fit;
+# ordinary networked software does not need to.
+defaults:
+  platforms: [windows]
+  for: [pe]
+  attack: T1027,T1071.001
+  mbc: B0032
+
+traits:
+  - id: wide-post-verb-terminated
+    desc: NUL-terminated UTF-16 POST verb
+    # A wide literal that follows a NUL-terminated ASCII string can lose its
+    # boundary in the UTF-16 scan ("GET" + L"POST" reads as "TPOST").
+    crit: notable
+    conf: 0.85
+    if:
+      type: hex
+      pattern: '50 00 4F 00 53 00 54 00 00 00'
+      section: .rdata
+
+  - id: network-client-import
+    desc: Imports a WinHTTP, WinInet or socket API
+    crit: component
+    if:
+      type: import
+      regex: '^(WinHttp|Internet|Http(Open|Send)Request|URLDownload|WSAStartup)'
+
+  - id: socket-or-curl-import
+    desc: Imports a BSD socket or libcurl API
+    crit: component
+    if:
+      type: import
+      regex: '^(connect|send|recv|socket|getaddrinfo|curl_easy_init)$'
+
+  - id: plaintext-network-dll-name
+    desc: Undecoded network DLL name string
+    crit: component
+    if:
+      type: text
+      encoding: none
+      regex: '(?i)\b(winhttp|wininet|ws2_32|urlmon|wsock32)(\.dll)?\b'
+
+composite_rules:
+  - id: import-hidden-http-post-client
+    desc: HTTP POST verb without any network import or plaintext network DLL name
+    crit: suspicious
+    conf: 0.9
+    all:
+      - id: micro-behaviors/dylib/load/runtime::windows-load-library-import
+      - id: micro-behaviors/dylib/lookup::get-proc-address-import
+    any:
+      - id: micro-behaviors/communications/http/post::post-string-pe-wide
+      - id: wide-post-verb-terminated
+    unless:
+      - id: network-client-import
+      - id: socket-or-curl-import
+      - id: plaintext-network-dll-name
+      - id: metadata/lang/compiler/managed::dotnet-assembly
