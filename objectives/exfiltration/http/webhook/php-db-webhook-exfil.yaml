@@ -1,0 +1,125 @@
+# PHP scripts that query subscriber PII records and upload JSON/serialized
+# results to webhook, messaging, or out-of-band collector endpoints.
+defaults:
+  platforms: [unix]
+  for: [php]
+  attack: T1567.004,T1005
+  mbc: E1041
+
+traits:
+  - id: php-include-keyword
+    desc: PHP include or require statement
+    crit: component
+    conf: 0.9
+    attack: none
+    mbc: none
+    if:
+      type: text
+      exclude_comments: true
+      regex: '(?i)\b(include|require)(_once)?(\s|\(|[''"])'
+
+  - id: php-db-config-path-literal
+    desc: Local DB config PHP filename literal
+    crit: component
+    conf: 0.85
+    attack: none
+    mbc: none
+    if:
+      type: literal
+      kind: string
+      regex: '(?i)(^|[\\/])(config|database|db\.inc)\.php$'
+
+  - id: php-notification-webhook-url
+    desc: PHP references notification webhook URL
+    crit: notable
+    conf: 0.92
+    if:
+      type: literal
+      kind: string
+      regex: '(?i)https?://(hooks\.slack\.com|oapi\.dingtalk\.com|open\.feishu\.cn)/'
+
+  - id: php-telegram-bot-url
+    desc: PHP references Telegram bot endpoint
+    crit: notable
+    conf: 0.92
+    if:
+      type: literal
+      kind: string
+      regex: '(?i)https?://api\.telegram\.org/bot'
+
+  - id: php-sql-row-batch-fetch
+    desc: PHP iterates fetched SQL query rows
+    crit: component
+    conf: 0.85
+    if:
+      type: text
+      regex: '(?i)->(fetch_assoc|fetch_array|fetchAll|fetch_all)\s*\('
+
+composite_rules:
+  - id: php-db-config-include
+    desc: PHP includes local DB config file
+    crit: notable
+    conf: 0.85
+    near_lines: 2
+    all:
+      - id: php-include-keyword
+      - id: php-db-config-path-literal
+
+  - id: php-curl-post-upload
+    desc: PHP cURL request sends POST payload
+    crit: notable
+    conf: 0.92
+    all:
+      - id: micro-behaviors/communications/http/curl/binding::php-curl-request
+    any:
+      - id: micro-behaviors/communications/http/curl/binding::post-data
+      - id: micro-behaviors/communications/http/curl/binding::post-data-array
+
+  - id: php-http-post-upload
+    desc: PHP sends outbound HTTP POST payload
+    crit: notable
+    conf: 0.92
+    any:
+      - id: php-curl-post-upload
+      - id: micro-behaviors/communications/http/post::php-stream-context-http-post
+
+  - id: php-webhook-destination
+    desc: PHP targets webhook or OOB collector URL
+    crit: notable
+    conf: 0.93
+    any:
+      - id: micro-behaviors/communications/http/webhook::discord-webhook-api
+      - id: micro-behaviors/communications/http/webhook::discord-webhook-path
+      - id: micro-behaviors/communications/http/webhook::generic-webhook-url
+      - id: micro-behaviors/communications/url/host/oob/callback-url/
+      - id: micro-behaviors/communications/messaging/service-reference::ntfy-sh-topic-url
+      - id: micro-behaviors/communications/http/services/slack::slack-incoming-webhook-url
+      - id: php-notification-webhook-url
+      - id: php-telegram-bot-url
+
+  - id: php-db-credential-or-oob-indicator
+    desc: PHP uses DB credential source, disables TLS check, or targets OOB endpoint
+    crit: notable
+    conf: 0.9
+    any:
+      - id: php-db-config-include
+      - id: objectives/collection/database::app-db-credential-decode-call
+      - id: micro-behaviors/fs/path/credential/application/
+      - id: micro-behaviors/fs/path/credential/generic-basename::dotenv-filename-literal
+      - id: micro-behaviors/communications/http/curl/binding::ssl-verify-disable
+      - id: micro-behaviors/communications/tls/verify/disable::curl-option-array-verifypeer-disabled
+      - id: micro-behaviors/communications/url/host/oob/callback-url/
+      - id: micro-behaviors/communications/messaging/service-reference::ntfy-sh-topic-url
+
+  - id: php-subscriber-db-webhook-exfil
+    desc: PHP queries subscriber PII and uploads results to webhook
+    crit: hostile
+    conf: 0.96
+    all:
+      - id: objectives/collection/database::sql-subscriber-pii-select
+      - id: micro-behaviors/data/db/mysql::php-direct-mysql-connection
+      - id: php-sql-row-batch-fetch
+      - id: micro-behaviors/data/serialize/json/call::php-json-encode
+      - id: php-http-post-upload
+      - id: php-webhook-destination
+      - id: php-db-credential-or-oob-indicator
