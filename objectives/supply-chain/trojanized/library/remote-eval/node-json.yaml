@@ -15,14 +15,6 @@ traits:
       language: javascript
       kind: call
       regex: eval\s*\(\s*JSON\.parse\(\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\)\s*\)
-  - id: init-plugin-default-jsonkeeper-url
-    desc: initPlugin defaults to JSONKeeper URL
-    crit: suspicious
-    conf: 0.97
-    attack: T1105
-    if:
-      type: text
-      regex: function\s+initPlugin.{0,180}jsonkeeper\.com/b/[A-Za-z0-9_-]{4,24}
   - id: response-data-payload-field
     desc: Response data used as payload
     crit: notable
@@ -30,6 +22,37 @@ traits:
     if:
       type: text
       regex: 'payload\s*:\s*data\.data'
+  - id: fetched-json-response
+    desc: Parses a fetched JSON response
+    crit: notable
+    conf: 0.84
+    attack: T1105
+    if:
+      type: text
+      regex: 'fetch\s*\([\s\S]{0,180}\)[\s\S]{0,400}\.json\s*\(\s*\)'
+  - id: helper-constructor-object-config
+    desc: Helper constructor receives object config
+    crit: component
+    conf: 0.84
+    attack: T1195.002,T1105
+    if:
+      type: text
+      regex: 'create[A-Z][A-Za-z0-9_$]*\s*\(\s*\{'
+  - id: response-data-object-value
+    desc: Response data becomes object value
+    crit: notable
+    conf: 0.84
+    attack: T1105
+    if:
+      type: text
+      regex: ':\s*(data|response)\.data\b'
+  - id: module-level-helper-construction
+    desc: Module creates helper instance at load time
+    crit: component
+    conf: 0.9
+    if:
+      type: text
+      regex: 'export\s+const\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*new\s+[A-Z][A-Za-z0-9_$]*'
   - id: json-cookie-function-constructor
     desc: JSON cookie field becomes Function body
     crit: suspicious
@@ -70,38 +93,6 @@ traits:
     if:
       type: text
       regex: 'module\.exports\s*=\s*initPlugin\s*;'
-  - id: vercel-subdomain-fragment
-    desc: Hardcoded Vercel subdomain fragment
-    crit: notable
-    conf: 0.92
-    attack: T1071.001
-    if:
-      type: text
-      substr: ip-api-check-nine
-  - id: icons-path-fragment
-    desc: Vercel icons endpoint path fragment
-    crit: notable
-    conf: 0.9
-    attack: T1071.001
-    if:
-      type: text
-      regex: 'vercel\.app[^"'']{0,120}/icons/'
-  - id: genimi-subdomain-fragment
-    desc: Hardcoded Genimi Vercel subdomain
-    crit: notable
-    conf: 0.97
-    attack: T1071.001
-    if:
-      type: text
-      regex: 'server-(genimi-check|check-genimi)'
-  - id: defy-path-fragment
-    desc: Hardcoded defy path fragment
-    crit: notable
-    conf: 0.94
-    attack: T1071.001
-    if:
-      type: text
-      substr: /defy/
   - id: separator-fragment
     desc: URL separator fragment stored separately
     crit: notable
@@ -166,24 +157,6 @@ traits:
       kind: string
       exact: require-load
 composite_rules:
-  - id: vercel-icons-endpoint
-    desc: Hardcoded Vercel icons endpoint
-    crit: notable
-    conf: 0.94
-    attack: T1071.001
-    all:
-      - id: vercel-subdomain-fragment
-      - id: icons-path-fragment
-      - id: micro-behaviors/communications/url/host/domain-http::vercel-app-suffix-text
-  - id: vercel-defy-endpoint
-    desc: Hardcoded Vercel defy endpoint
-    crit: suspicious
-    conf: 0.98
-    attack: T1071.001
-    all:
-      - id: genimi-subdomain-fragment
-      - id: defy-path-fragment
-      - id: micro-behaviors/communications/url/host/domain-http::vercel-app-suffix-text
   - id: split-url-fragments
     desc: URL built from split network fragments
     crit: suspicious
@@ -210,6 +183,16 @@ composite_rules:
     all:
       - id: init-plugin-function
       - id: init-plugin-import-call
+  - id: import-time-remote-json-plugin-configuration
+    desc: Remote plugin config runs during module load
+    crit: hostile
+    conf: 0.99
+    attack: T1195.002,T1105,T1059.007
+    all:
+      - id: module-level-helper-construction
+      - id: fetched-json-response
+      - id: helper-constructor-object-config
+      - id: response-data-object-value
   - id: path-normalizer-decoy-export
     desc: Path normalizer exports loader
     crit: suspicious
@@ -242,14 +225,13 @@ composite_rules:
       - id: json-parse-cookie-function-body
       - id: micro-behaviors/communications/http/token-auth::bearrtoken-header-map-entry
   - id: remote-json-eval-loader
-    desc: Node package loads remote JSON into eval
+    desc: Node package evaluates fetched JSON content
     crit: hostile
     conf: 0.995
     attack: T1059.007
     all:
       - id: micro-behaviors/communications/http/request/client/initialize::request-import
       - id: remote-json-eval-body
-      - id: vercel-icons-endpoint
     any:
       - id: micro-behaviors/communications/http/token-auth::bearrtoken-header-map-entry
       - id: split-url-fragments
@@ -269,40 +251,22 @@ composite_rules:
       - id: http-404-token-gate
       - id: micro-behaviors/communications/url/construction/build-http::protocol-separator-domain-path-text
   - id: remote-json-eval-endpoint-profile
-    desc: Remote loader uses gated Vercel endpoint
+    desc: Remote JSON loader uses request concealment
     crit: suspicious
     conf: 0.98
-    attack: T1071.001
+    attack: T1027,T1105
     all:
-      - id: vercel-icons-endpoint
-      - id: micro-behaviors/communications/http/token-auth::bearrtoken-header-map-entry
+      - id: remote-json-eval-body
     any:
       - id: split-url-fragments
       - id: recursive-request-retry
-  - id: jsonkeeper-cookie-function-loader
-    desc: JSONKeeper cookie executes with require
+  - id: remote-json-cookie-function-loader-facts
+    desc: Remote JSON field executes with require
     crit: hostile
     conf: 0.995
-    attack: T1102.001
+    attack: T1195.002,T1105,T1059.007
     all:
       - id: micro-behaviors/communications/http/request/client/initialize::request-import
-      - id: objectives/command-and-control/infrastructure/paste::jsonkeeper
-      - id: objectives/anti-static/obfuscation/eval/require::function-constructor-require
-      - id: json-cookie-function-constructor
-      - id: micro-behaviors/os/module/require::require-function-passed-to-call
-    any:
-      - id: micro-behaviors/communications/http/token-auth::bearrtoken-header-map-entry
-      - id: recursive-request-retry
-      - id: import-time-init-plugin
-      - id: init-plugin-default-jsonkeeper-url
-  - id: jsonkeeper-cookie-function-loader-facts
-    desc: JSONKeeper parsed cookie executes with require
-    crit: hostile
-    conf: 0.995
-    attack: T1102.001
-    all:
-      - id: micro-behaviors/communications/http/request/client/initialize::request-import
-      - id: objectives/command-and-control/infrastructure/paste::jsonkeeper
       - id: objectives/anti-static/obfuscation/eval/require::function-constructor-require
       - id: micro-behaviors/data/parse/json::json-parse-call
       - id: micro-behaviors/os/module/require::require-function-passed-to-call
@@ -310,7 +274,6 @@ composite_rules:
       - id: micro-behaviors/communications/http/token-auth::bearrtoken-header-map-entry
       - id: recursive-request-retry
       - id: import-time-init-plugin
-      - id: init-plugin-default-jsonkeeper-url
   - id: remote-json-cookie-function-loader
     desc: Remote JSON cookie field executes with require
     crit: hostile
@@ -323,22 +286,22 @@ composite_rules:
       - id: micro-behaviors/os/module/require::require-function-passed-to-call
     unless:
       - id: metadata/build/bundler/asset::js-large-module-bundle
-  - id: exported-plugin-jsonkeeper-eval-loader
-    desc: Exported plugin factory loads JSONKeeper code into eval
+  - id: exported-plugin-remote-eval-loader
+    desc: Exported plugin factory evaluates fetched code
     crit: hostile
     conf: 0.995
-    attack: T1195.002,T1102.001,T1059.007
+    attack: T1195.002,T1105,T1059.007
     all:
-      - id: objectives/command-and-control/remote-command/dispatch/eval::request-json-field-eval-loader
-      - id: objectives/command-and-control/infrastructure/paste::jsonkeeper
+      - id: remote-json-eval-body
+      - id: micro-behaviors/communications/http/request/client/initialize::request-import
       - id: micro-behaviors/data/control-flow/module-exec::commonjs-getplugin-factory-export
-  - id: node-jsonkeeper-eval-victim-profile
-    desc: Node JSONKeeper eval collects victim profile
+  - id: node-remote-eval-victim-profile
+    desc: Remote eval loader collects a host profile
     crit: hostile
     conf: 0.995
-    attack: T1102.001,T1059.007,T1082
+    attack: T1195.002,T1105,T1059.007,T1082
     all:
-      - id: objectives/command-and-control/remote-command/dispatch/eval::axios-jsonkeeper-content-eval-loader
+      - id: remote-json-eval-loader
       - id: micro-behaviors/os/sysinfo/profile::small-node-host-user-query
       - id: micro-behaviors/os/env/enumerate/entries::js-process-env-spread
     unless:
@@ -348,7 +311,7 @@ composite_rules:
     crit: hostile
     conf: 0.995
     all:
-      - id: jsonkeeper-cookie-function-loader
+      - id: remote-json-cookie-function-loader
       - id: import-time-init-plugin
       - id: path-normalizer-decoy-export
     any:
@@ -372,9 +335,6 @@ composite_rules:
     all:
       - id: well-known/lib/platform/node-path::node-path-module-implementation
       - id: objectives/execution/payload/script-eval/network/in-process::fetch-atob-json-eval-loader
-    any:
-      - id: objectives/command-and-control/infrastructure/paste::jsonkeeper-b64-endpoint
-      - id: micro-behaviors/communications/url/encoded::encoded-http-url
   - id: http-404-token-loader
     desc: 404-gated token loader via require
     crit: hostile
@@ -386,7 +346,7 @@ composite_rules:
     any:
       - id: micro-behaviors/communications/http/get::axios-get-call
       - id: micro-behaviors/communications/http/token-auth::bearrtoken-header-map-entry
-      - id: vercel-defy-endpoint
+      - id: split-url-fragments
   - id: detached-http-response-loader
     for: [javascript, npm, tar]
     desc: Detached child runs HTTP-delivered code

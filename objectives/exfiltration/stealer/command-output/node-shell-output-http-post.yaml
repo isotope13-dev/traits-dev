@@ -4,19 +4,53 @@ defaults:
   attack: T1059.004,T1041
 traits:
 - id: node-shell-output-http-post
-  desc: Sends shell command output over HTTP
-  crit: hostile
-  conf: 0.99
+  desc: HTTP request carries shell output
+  crit: notable
+  conf: 0.94
   if:
     type: yara
     source: |
       rule node_shell_output_http_post {
         strings:
-          $shell = "spawnSync('sh', ['-c', cmd]"
-          $path = "path: '/exfil/' + tag"
-          $request = "http.request("
-          $post = "method: 'POST'"
-          $flow = /await\s+send\([^,\n]+,\s*run\(/
+          $shell = /\b(?:exec|execSync|spawnSync)\s*\(/ nocase
+          $output = /\b(?:stdout|host_intel|commandOutput|commandResult)\b/ nocase
+          $json = /JSON\.stringify\s*\(/ nocase
+          $request = /\b(?:https?\.request|fetch|axios\.post)\s*\(/ nocase
+          $post = /method\s*:\s*["']POST["']/ nocase
         condition:
-          all of them
+          4 of them and filesize < 200000
       }
+
+- id: node-exec-callback-output
+  desc: Captures stdout and stderr from a command
+  crit: notable
+  conf: 0.95
+  if:
+    type: text
+    exclude_comments: true
+    regex: '\bexec\([^,]{1,80},\s*\([^)]{1,50}stdout[^)]{0,50}stderr'
+
+- id: node-json-command-output-report
+  desc: JSON body includes shell output
+  crit: notable
+  conf: 0.95
+  if:
+    type: text
+    exclude_comments: true
+    regex: 'JSON\.stringify\(\{.{0,300}(stdout|host_intel|output).{0,300}\}\)'
+
+composite_rules:
+  - id: npm-install-command-output-http-exfil
+    desc: Install hook sends captured command output
+    crit: hostile
+    conf: 0.99
+    scope: archive
+    for: [zip, npm, package.json, javascript, typescript]
+    all:
+      - id: metadata/package/scripts/lifecycle::install-hooks
+      - id: node-exec-callback-output
+      - id: node-json-command-output-report
+    any:
+      - id: micro-behaviors/communications/http/post::https-request-post-call
+      - id: micro-behaviors/communications/http/post::fetch-post-call
+      - id: micro-behaviors/communications/http/post::axios-post-call

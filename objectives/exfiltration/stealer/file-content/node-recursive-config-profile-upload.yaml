@@ -1,0 +1,67 @@
+defaults:
+  platforms: [unix, windows]
+  for: [javascript]
+  attack: T1005,T1041,T1082
+
+traits:
+  - id: node-recursive-config-file-search
+    desc: Recursively searches for local config files
+    crit: component
+    conf: 0.95
+    if:
+      type: yara
+      source: |
+        rule node_recursive_config_file_search {
+          strings:
+            $walk = /readdirSync\s*\([^)]{0,160}withFileTypes\s*:\s*true/
+            $directory = /(?:isDirectory\(\)|\.isDirectory\(\))/
+            $targets = /\.(env|npmrc|pypirc)|config\.(toml|ya?ml|json)|(?:id|credentials)\.json/i
+          condition:
+            all of them and filesize < 100000
+        }
+
+  - id: node-file-content-profile-prefix
+    desc: Prefixes file data with host identity
+    crit: suspicious
+    conf: 0.96
+    if:
+      type: yara
+      source: |
+        rule node_file_content_profile_prefix {
+          strings:
+            $read = /readFileSync\s*\([^)]{0,100}(filePath|entryPath|target)/
+            $user = /(process\.env\.(USER|USERNAME)|ENV_USER\s*=\s*["']USER["'])/i
+            $ip = /(local|public|external)Ip/i
+            $prefix = /Buffer\.concat\s*\(\s*\[\s*Buffer\.from/
+          condition:
+            all of them and filesize < 100000
+        }
+
+  - id: node-posts-file-content
+    desc: Sends local file content in HTTP request
+    crit: suspicious
+    conf: 0.95
+    if:
+      type: yara
+      source: |
+        rule node_posts_file_content {
+          strings:
+            $read = /readFileSync\s*\([^)]{0,100}(filePath|entryPath|target)/
+            $post = /(axios|https?)\.post\s*\(/i
+            $body = /(payload|fileData|fileContent|content)\s*[,)]/
+          condition:
+            all of them and filesize < 100000
+        }
+
+composite_rules:
+  - id: node-recursive-config-profile-exfiltration
+    for: [javascript, npm, zip, tar]
+    desc: Uploads discovered config files with host identity
+    crit: hostile
+    conf: 0.99
+    scope: archive
+    near_bytes: 3000
+    all:
+      - id: node-recursive-config-file-search
+      - id: node-file-content-profile-prefix
+      - id: node-posts-file-content

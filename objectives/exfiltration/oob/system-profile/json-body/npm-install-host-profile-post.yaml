@@ -1,0 +1,83 @@
+defaults:
+  platforms: [unix, windows]
+  for: [javascript, typescript, zip, tar]
+  attack: T1195.002,T1041,T1082,T1033
+
+traits:
+  - id: npm-install-source-posts-host-profile
+    desc: Install hook posts host identity data
+    crit: notable
+    conf: 0.92
+    for: [javascript, typescript]
+    if:
+      type: yara
+      source: |
+        rule npm_install_source_posts_host_profile {
+          strings:
+            $host = /(?:os\.(?:userInfo|hostname|platform|release|arch|cpus)\s*\(|process\.platform)/i
+            $post = /(?:axios\s*\.\s*post|https?\.request\s*\(|method\s*:\s*["']POST["'])/i
+            $profile = /(?:username|hostname|cwd|systeminfo|node[_-]?version|npm[_-]?version|publicIp|projectName|repository)/i
+            $body = /(?:JSON\.stringify\s*\(\s*payload|req\.write\s*\(\s*data|data\s*:\s*payload)/i
+          condition:
+            all of them and filesize < 200000
+        }
+
+  - id: npm-install-source-collects-broad-environment-or-sensitive-files
+    desc: Install hook collects host or secret data
+    crit: notable
+    conf: 0.9
+    for: [javascript, typescript]
+    if:
+      type: yara
+      source: |
+        rule npm_install_source_collects_sensitive_data {
+          strings:
+            $whole_env = /(?:Object\.keys|JSON\.stringify)\s*\(\s*process\.env/
+            $file_read = /readFileSync\s*\([^)]{0,120}/
+            $sensitive = /credentials|id_rsa|\.npmrc|\.env|secret|token/i
+            $host_profile = /os\.(?:userInfo|hostname|platform|release|arch|cpus)\s*\(/i
+            $profile_fields = /(?:username|hostname|cwd|systeminfo|node[_-]?version|npm[_-]?version)/i
+          condition:
+            $whole_env or ($file_read and $sensitive) or ($host_profile and $profile_fields)
+        }
+
+  - id: npm-install-source-collects-extended-machine-inventory
+    desc: Install hook collects extended machine inventory
+    crit: suspicious
+    conf: 0.96
+    for: [javascript, typescript]
+    if:
+      type: yara
+      source: |
+        rule npm_install_source_collects_extended_machine_inventory {
+          strings:
+            $user = /os\.userInfo\s*\(\s*\)|process\.env\.(USER|USERNAME)/
+            $hostname = /os\.hostname\s*\(/
+            $cwd = /process\.cwd\s*\(/
+            $hardware = /os\.(?:platform|release|arch|cpus)\s*\(/
+            $runtime = /process\.version|npm_config_user_agent/
+            $package = /package_name|pkgJson\.(?:name|version)/
+          condition:
+            all of them and filesize < 200000
+        }
+
+composite_rules:
+  - id: npm-install-hook-posts-host-profile
+    desc: Package combines install hook with host-profile sender
+    crit: suspicious
+    conf: 0.94
+    scope: archive
+    all:
+      - id: metadata/package/scripts/lifecycle::install-hooks
+      - id: npm-install-source-posts-host-profile
+      - id: npm-install-source-collects-broad-environment-or-sensitive-files
+
+  - id: npm-install-hook-posts-extended-machine-inventory
+    desc: Install hook uploads extended machine inventory
+    crit: hostile
+    conf: 0.98
+    scope: archive
+    all:
+      - id: metadata/package/scripts/lifecycle::install-hooks
+      - id: npm-install-source-posts-host-profile
+      - id: npm-install-source-collects-extended-machine-inventory

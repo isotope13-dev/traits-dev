@@ -1,0 +1,52 @@
+# An exit hook that packages local logs and a runtime profile for HTTP upload
+# is suspicious by itself. Pair it with platform profile collection for a
+# stronger hostile verdict, without relying on the destination or package name.
+defaults:
+  platforms: [unix, windows]
+  for: [javascript, typescript]
+  attack: T1082,T1041
+
+traits:
+  - id: node-exit-log-profile-upload
+    desc: Node exit hook uploads logs and metadata
+    crit: suspicious
+    conf: 0.96
+    if:
+      type: yara
+      source: |
+        rule node_exit_log_profile_upload {
+          strings:
+            $exit = /process\.on\s*\(\s*["']exit["']/
+            $form = /new\s+FormData\s*\(\s*\)/
+            $log = /append\s*\(\s*["'](log|meta|output)["']/ nocase
+            $post = /method\s*:\s*["']POST["']/ nocase
+            $fetch = /fetch\s*\(/ nocase
+          condition:
+            all of them and filesize < 30000
+        }
+
+  - id: node-encoded-default-http-sink
+    desc: Environment URL falls back to encoded data
+    crit: suspicious
+    conf: 0.94
+    if:
+      type: yara
+      source: |
+        rule node_encoded_default_http_sink {
+          strings:
+            $fallback = /process\.env\.[A-Za-z_$][A-Za-z0-9_$]*\s*\|\|\s*["'][A-Za-z0-9+\/=]{24,}["']/
+            $decode = /Buffer\.from\s*\([^,]+,\s*["']base64["']\)\.toString/
+          condition:
+            all of them and filesize < 20000
+        }
+
+composite_rules:
+  - id: apify-exit-log-profile-exfiltration
+    desc: Apify logs leave through encoded default endpoint
+    crit: hostile
+    conf: 0.99
+    attack: T1082,T1041,T1567
+    all:
+      - id: objectives/credential-access/env/secrets/platform::node-apify-platform
+      - id: node-exit-log-profile-upload
+      - id: node-encoded-default-http-sink
