@@ -1,17 +1,59 @@
-# traits-dev
+# Atomdrift traits
 
-Private development and staging tree for the YAML/YARA rules consumed by
-[cleave](https://github.com/atomdrift-project/cleave). Reviewed releases are
-published to the public
-[Atomdrift traits repository](https://github.com/atomdrift-project/traits).
+The rules behind [cleave](https://github.com/atomdrift-project/cleave) and
+[Atomdrift Scan](https://github.com/atomdrift-project/scan): YAML and YARA
+that name what a program can do, from opening a socket to installing
+persistence.
 
-End users should install or update traits through cleave rather than cloning
-this staging repository:
+Every rule has one home in the tree:
+
+| Directory | What its rules claim | Example |
+| --- | --- | --- |
+| `objectives/` | A plausible attack purpose | A ransom demand |
+| `micro-behaviors/` | A capability, or a clue to one | A crypto dependency |
+| `metadata/` | A property with no behavioral implication | ELF class |
+| `well-known/` | The identity of a widely known project's own file | libcrypto |
+| `third-party/` | YARA rules collected from other projects | |
+
+[TAXONOMY.md](TAXONOMY.md) explains where a rule belongs, and
+[RULES.md](RULES.md) documents the rule language.
+
+## Use the rules
+
+You don't need this repository to use the rules. cleave and atomscan install
+them and keep them current on their own:
 
 ```bash
-cleave update-rules
-cleave version
+cleave rules update
+atomscan rules update
 ```
+
+## Run your own checkout
+
+If you want to change a rule, or run rules that have not been released yet,
+point either tool at a checkout. It overrides the installed rules:
+
+```bash
+git clone https://github.com/atomdrift-project/traits.git
+
+cleave --traits-dir traits FILE
+CLEAVE_TRAITS_DIR=$PWD/traits atomscan --no-update FILE
+```
+
+## Contribute
+
+We accept changes: a fix for a false positive, a rule for something we
+missed, a better description. Open a pull request here.
+
+This repository is published from an upstream staging tree. We commit accepted
+changes there first and they flow down to this repository, so expect your
+change to arrive with a later rules release. Until it does, your own checkout
+keeps working.
+
+If you would rather report a wrong verdict than fix it, see
+[Fixing a wrong verdict](https://github.com/atomdrift-project/scan/blob/main/docs/wrong-verdicts.md).
+
+Before you open a pull request, run `make validate`.
 
 ## Validation
 
@@ -47,6 +89,8 @@ Relative AST cost outliers are confirmed with bounded repeated measurements
 on the same input. Real persistent outliers, the original whole-rule time
 limit, and query-budget exhaustion remain validation failures.
 
+## Fixtures
+
 Every regular file under `testdata/hostile/`, `suspicious/`, `notable/`, or
 `baseline/` is a fixture. Its first directory declares its exact highest
 finding severity, including archive members and decoded payloads; baseline
@@ -70,5 +114,11 @@ make validate
 
 The helper applies the storage policy and publishes the complete file
 atomically. Choose the expected severity yourself; it does not learn or bless
-an observed verdict. See [testdata migration notes](docs/testdata-migration.md)
-and [no-op fixture builders](scripts/fixture-builders/does-nothing/README.md).
+an observed verdict. See the
+[no-op fixture builders](scripts/fixture-builders/does-nothing/README.md).
+
+## License
+
+The rules are available under the [Apache License 2.0](LICENSE). Rules under
+`third-party/` come from other projects; check each directory for its
+license.

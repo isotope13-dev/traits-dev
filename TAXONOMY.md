@@ -193,7 +193,9 @@ Use `communications/ssh/{configure,keys,connect,transfer}` for settings, key
 use, connection, or transfer. Under `communications/tls/verify`, a callback
 belongs in `callback` unless its behavior establishes `disable`. Classify a
 SOCKS interface under `communications/proxy` and local forwarding policy under
-`network/forward`. Protocol families such as `communications/{dns,smb,irc}` or
+`network/forward`. WebRTC peer connections, data channels, and SDP signaling
+belong in `communications/webrtc`; a TURN relay configuration or relay-only
+ICE policy stays under `communications/proxy/turn`. Protocol families such as `communications/{dns,smb,irc}` or
 `communications/{modbus,dnp3,s7}` use the same operation test.
 
 #### Crypto and data
