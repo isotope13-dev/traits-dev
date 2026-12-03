@@ -36,9 +36,39 @@ traits:
       path: scripts.preinstall
       regex: '\bnslookup\s+["'']?\$\{?host\}?\.\$\{?user\}?\.\$\{?pwd\}?\.'
 
+  - id: npm-preinstall-variable-identity-dns-name
+    desc: Queries DNS with variable identity labels
+    crit: notable
+    platforms: [unix, windows]
+    if:
+      type: value
+      path: scripts.preinstall
+      regex: '\bnslookup\s+[\"'']?\$\{?\w+\}?\.\$\{?\w+\}?\.\$\{?\w+\}?\.'
+
+  # The incoming string pattern does not tie these strings to the hook value
+  # or prove that the query uses the assigned variables. Keep it as evidence
+  # of the observed pattern; the hostile composites supply the stronger claim.
+  - id: npm-base64-identity-nslookup-pattern
+    desc: Contains encoded identity and DNS labels
+    crit: notable
+    conf: 0.99
+    if:
+      type: yara
+      source: |
+        rule npm_base64_identity_nslookup_pattern {
+          strings:
+            $hook = "preinstall"
+            $host = /\w+=\$\(\s*hostname\s*\|\s*base64/
+            $user = /\w+=\$\(\s*whoami\s*\|\s*base64/
+            $cwd = /\w+=\$\(\s*pwd\s*\|\s*base64/
+            $dns = /nslookup\s+\\?"?\$\{?\w+\}?\.\$\{?\w+\}?\.\$\{?\w+\}?\./
+          condition:
+            all of them
+        }
+
 composite_rules:
-  # Keep the assignments and their DNS sink in the executable hook value.
-  # Mentioning the same commands in manifest documentation is not execution.
+  # Require all three encoded values and the corresponding DNS labels in the
+  # executable preinstall hook value.
   - id: npm-base64-host-user-cwd-dns-exfil
     desc: Sends encoded host identity in DNS query
     crit: hostile
@@ -52,7 +82,7 @@ composite_rules:
 
   # Require the encoded hostname assignment and its variable in the query.
   # The other identity labels may be supplied by the surrounding shell.
-  - id: npm-preinstall-encoded-identity-nslookup-exfil
+  - id: npm-preinstall-host-user-pwd-variable-nslookup-exfil
     desc: Preinstall sends encoded hostname in DNS query
     crit: hostile
     conf: 0.95
@@ -60,3 +90,18 @@ composite_rules:
     all:
       - id: npm-preinstall-host-variable-base64
       - id: npm-preinstall-identity-variable-dns-name
+
+  # Preserve the incoming candidate's broader composition: its existing
+  # findings recognize nslookup, hostname encoding, and a whoami command.
+  - id: npm-preinstall-encoded-identity-nslookup-exfil
+    desc: npm preinstall nslookup carries encoded host identity
+    crit: hostile
+    conf: 0.95
+    platforms: [unix, windows]
+    scope: file
+    near_lines: 1
+    all:
+      - id: micro-behaviors/communications/dns/cli::npm-preinstall-nslookup
+      - id: micro-behaviors/os/sysinfo/hostname/transform::npm-preinstall-hostname-base64
+      - id: objectives/exfiltration/oob/system-profile/endpoint-contact::npm-preinstall-whoami-command
+      - id: npm-preinstall-variable-identity-dns-name
