@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-REMOTE = 'objectives/command-and-control/remote-command/dispatch/command::ruby-socket-open3-command-shell'
+REMOTE = 'objectives/command-and-control/remote-command/dispatch/command/socket::ruby-socket-open3-command-shell'
 POLL = 'objectives/command-and-control/backdoor/tasking/http::ruby-line-polled-cmd-powershell-backdoor'
 SHOT = 'objectives/exfiltration/stealer/media::ruby-command-backdoor-screenshot-exfiltration'
 

@@ -1,0 +1,136 @@
+# Toll fraud: carrier billing and premium-SMS abuse staged from Android
+# applications. The class enrolls the subscriber in paid services without
+# informed consent: silently sending keywords to short codes in both number
+# forms, intercepting verification SMS with C2-supplied expressions, binding
+# billing traffic to the cellular identity, and hiding the purchase pages in
+# background WebViews. Reconstructed from CERT Polska's TollFraud operation
+# analysis (Messenger Pro / AqMu payloads), generalized across the Joker,
+# Harly, and Toll Fraud families that share the same primitives.
+defaults:
+  platforms: [android]
+  for: [java, kotlin]
+  attack: T1496
+
+traits:
+  # This pattern observes digest creation and truncation, not data flow.
+  - id: md5-truncation
+    desc: MD5 digest and 16-character truncation
+    crit: notable
+    attack: none
+    conf: 0.95
+    if:
+      type: text
+      regex: 'MessageDigest\.getInstance\(\s*"MD5"\s*\)[\s\S]{0,400}substring\(\s*0\s*,\s*16\s*\)'
+  # Nearby constructors alone do not establish that key and IV are equal.
+  - id: toll-nearby-key-iv-construction
+    desc: Nearby key and IV construction
+    crit: notable
+    attack: none
+    conf: 0.9
+    if:
+      type: text
+      regex: 'SecretKeySpec\([^;]{0,60}\)[\s\S]{0,120}IvParameterSpec\(\s*[A-Za-z_]\w*\s*\)'
+    not:
+      # Well-named, distinct IV variables (encryptionIv, decodedIv, aes_iv…)
+      # are not key reuse; the toll pattern passes the KEY expression itself.
+      - regex: 'IvParameterSpec\(\s*(?i)(iv\w*|nonce\w*|initialization\w*|encryption[_ ]?iv\w*|\w+[_ ]?iv)\b'
+    unless:
+      - id: well-known/app/communication/amethyst/
+      - id: well-known/lib/format/pdfbox/
+  # Operation number hidden as n = r - (r mod 31) + i with letter padding;
+  # stripping letters and taking mod 31 recovers the operation.
+  - id: toll-mod31-op-path
+    desc: Operation number hidden in URL path
+    crit: suspicious
+    conf: 0.95
+    if:
+      type: text
+      regex: '[A-Za-z_]\w*\s*-\s*\(\s*[A-Za-z_]\w*\s*%\s*31\s*\)\s*\+'
+  # Capability poll reporting which fraud routes the device can serve:
+  # cellular billing pages, inbound verification capture, outbound SMS.
+  - id: toll-capability-flag-post
+    desc: Posts cellular and SMS capability flags
+    crit: suspicious
+    conf: 0.94
+    if:
+      type: text
+      regex: '\\?"cellular\\?"[^;]{0,160}\\?"outbound\\?"'
+composite_rules:
+  - id: android-premium-sms-pair-send
+    desc: Sends premium SMS in bare and plus forms
+    crit: hostile
+    conf: 0.98
+    all:
+      - id: micro-behaviors/communications/messaging/send/sms::android-sms-manager-send-text
+      - id: micro-behaviors/communications/messaging/send/sms::android-sms-pair-send
+      - id: micro-behaviors/communications/messaging/send/sms::android-sms-url-target
+
+  - id: android-tasked-sms-bridge
+    desc: Tasked WebView bridge drives premium SMS sending
+    crit: hostile
+    conf: 0.98
+    all:
+      - id: micro-behaviors/communications/ipc/bridge::source-add-javascript-interface-call
+      - id: micro-behaviors/communications/ipc/bridge::source-variable-named-javascript-interface
+      - id: micro-behaviors/communications/messaging/send/sms::android-sms-pair-send
+
+  - id: android-toll-sms-intercept-tasking
+    desc: Intercepts inbound SMS for tasked regex search
+    crit: hostile
+    conf: 0.98
+    all:
+      - id: micro-behaviors/os/message/intent::android-sms-received-action-reference
+      - id: micro-behaviors/data/string/search/regex::java-pattern-compile-matcher
+      - id: micro-behaviors/communications/messaging/send/sms::android-sms-manager-send-text
+
+  - id: md5-truncation-aes-cbc
+    desc: MD5 truncation and AES-CBC setup
+    crit: suspicious
+    conf: 0.98
+    attack: none
+    all:
+      - id: md5-truncation
+      - id: toll-nearby-key-iv-construction
+      - id: micro-behaviors/crypto/symmetric/aes/mode::java-aes-cbc-mode
+
+  - id: crypto-permissive-tls-capabilities
+    desc: AES setup with permissive TLS and capability flags
+    crit: suspicious
+    attack: none
+    conf: 0.97
+    all:
+      - id: md5-truncation-aes-cbc
+      - id: micro-behaviors/communications/socket/ssl::java-empty-trust-manager-source
+      - id: micro-behaviors/communications/socket/ssl::java-allow-all-hostname-verifier
+      - id: toll-capability-flag-post
+
+  - id: android-cellular-billing-route
+    desc: Binds process to cellular network route
+    crit: suspicious
+    conf: 0.95
+    all:
+      - id: micro-behaviors/network/connections::android-cellular-transport-request
+      - id: micro-behaviors/network/connections::android-process-network-bind
+    # Platform connectivity code (carrier-portal login, ConnectivityService)
+    # binds cellular networks by design.
+    unless:
+      - id: well-known/lib/platform/android-platform-source::aosp-platform-java-file
+      - id: well-known/lib/testing/robolectric-framework::robolectric-framework-source
+
+  - id: android-mcc-gated-code-stage
+    desc: Code stage gated on SIM and package policy
+    crit: suspicious
+    conf: 0.96
+    all:
+      - id: micro-behaviors/os/module/load/class::java-inmemory-dex-source
+      - id: micro-behaviors/os/sysinfo/platform/mobile::android-sim-operator-read
+      - id: micro-behaviors/os/sysinfo/platform/mobile::android-package-name-read
+
+  - id: android-xor-encoded-dex-stage
+    desc: XOR-encoded stage loaded as in-memory DEX
+    crit: suspicious
+    conf: 0.96
+    for: [java]
+    all:
+      - id: micro-behaviors/os/module/load/class::java-inmemory-dex-source
+      - id: micro-behaviors/data/encode/xor::xor-index-modulo-generic

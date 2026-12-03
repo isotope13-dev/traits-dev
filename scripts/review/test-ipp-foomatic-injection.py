@@ -9,7 +9,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 CLEAVE = os.environ.get("CLEAVE", str(ROOT.parent / "cleave/target/release/cleave"))
-RULE = "objectives/execution/exploit/command-injection::ipp-foomatic-directive-injection"
+RULE = "objectives/execution/exploit/command-injection/exploit-delivery::ipp-foomatic-directive-injection"
 SOURCE = r'''\
 def respond(attrs, uri, command, filter_type):
     tag = "printer-attributes-tag"

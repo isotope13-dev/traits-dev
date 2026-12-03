@@ -7,13 +7,13 @@ import subprocess
 import tempfile
 
 repo = Path(__file__).resolve().parents[2]
-base = 'objectives/impact/infect/binary/dos/'
+base = 'objectives/impact/infect/dos/'
 append_id = base + 'file::dos-searched-append-entry-patch'
 header_id = base + 'file::dos-resident-exec-mz-header-patch'
 generic_ids = {
     'micro-behaviors/fs/file/read-write::dos-search-write-time-sequences',
     'micro-behaviors/fs/file/read-write::dos-read-seek-write-time-sequences',
-    'micro-behaviors/os/msdos/interrupt::dos-vector-and-file-service-sequences',
+    'micro-behaviors/os/msdos/interrupt/vector-hook::dos-vector-and-file-service-sequences',
 }
 find_time = bytes.fromhex('B4 4E CD 21 B8 01 57 CD 21')
 vectors = bytes.fromhex('B8 21 35 CD 21 B8 21 25 CD 21 3D 00 4B 74 01')

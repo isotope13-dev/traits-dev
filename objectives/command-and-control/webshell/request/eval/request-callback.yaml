@@ -1,0 +1,101 @@
+defaults:
+  platforms: [windows, unix]
+  for: [php]
+  attack: T1505.003
+  mbc: B0030
+traits:
+  - id: php-request-selected-first-callback
+    desc: HTTP request selects a PHP callback
+    crit: suspicious
+    downgrade:
+      scope: archive
+      any:
+        - id: well-known/tool/detection/cleave::cleave-traits-package-identity
+    conf: 0.97
+    if:
+      type: tree-sitter
+      query: |
+        (function_call_expression
+          function: [(name) @api (qualified_name (name) @api)]
+          arguments: (arguments .
+            (argument [
+              (subscript_expression
+                (variable_name (name) @input))
+              (subscript_expression
+                (subscript_expression
+                  (variable_name (name) @input)))
+              (subscript_expression
+                (subscript_expression
+                  (subscript_expression
+                    (variable_name (name) @input))))
+            ]))
+          (#any-of? @api "array_map" "ob_start" "register_shutdown_function"
+            "register_tick_function" "spl_autoload_register" "set_error_handler"
+            "set_exception_handler" "call_user_func" "call_user_func_array")
+          (#any-of? @input "_GET" "_POST" "_REQUEST" "_COOKIE" "_SERVER"))
+    unless:
+    - id: well-known/tool/detection/code-analysis/vulnetix::efficacy-fixture
+    - id: metadata/package/testing/security-tests/labeled-verdict::fenced-detector-regression-case
+
+  # Both source roles must occur in the same call. A request-selected zero-arg
+  # callback can expose phpinfo, but cannot pass an operator command to system.
+  # One or two extra indexes, as in $_GET['term']['term'], are still that
+  # request value and can be passed straight to system or exec.
+  - id: php-request-callback-and-argument
+    desc: Request-selected callback and request argument
+    crit: suspicious
+    conf: 0.98
+    if:
+      type: tree-sitter
+      query: |
+        ((function_call_expression
+          function: [(name) @api (qualified_name (name) @api)]
+          arguments: (arguments .
+            (argument [
+              (subscript_expression
+                (variable_name (name) @callback_source))
+              (subscript_expression
+                (subscript_expression
+                  (variable_name (name) @callback_source)))
+              (subscript_expression
+                (subscript_expression
+                  (subscript_expression
+                    (variable_name (name) @callback_source))))
+            ])
+            (argument [
+              (subscript_expression
+                (variable_name (name) @argument_source))
+              (subscript_expression
+                (subscript_expression
+                  (variable_name (name) @argument_source)))
+              (subscript_expression
+                (subscript_expression
+                  (subscript_expression
+                    (variable_name (name) @argument_source))))
+            ]))) @dispatch
+        (#any-of? @api "call_user_func" "call_user_func_array")
+        (#any-of? @callback_source "_GET" "_POST" "_REQUEST" "_COOKIE")
+        (#any-of? @argument_source "_GET" "_POST" "_REQUEST" "_COOKIE"))
+  - id: php-direct-request-selected-callback
+    desc: Request controls direct callback and argument
+    crit: hostile
+    conf: 0.99
+    if:
+      type: tree-sitter
+      query: |
+        ((function_call_expression
+          function: (subscript_expression (variable_name (name) @callback))
+          arguments: (arguments (argument
+            (subscript_expression (variable_name (name) @input))))) @dispatch
+          (#any-of? @callback "_GET" "_POST" "_REQUEST" "_COOKIE")
+          (#any-of? @input "_GET" "_POST" "_REQUEST" "_COOKIE"))
+
+
+composite_rules:
+  - id: php-request-callback-webshell
+    desc: Request controls PHP callback and argument
+    crit: hostile
+    conf: 0.98
+    all:
+      - id: php-request-selected-first-callback
+      - id: php-request-callback-and-argument

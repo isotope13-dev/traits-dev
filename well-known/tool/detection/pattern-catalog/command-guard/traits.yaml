@@ -1,0 +1,214 @@
+# Defensive tools that carry their detection patterns as source constants.
+#
+# A scanner, guardrail or audit module written in Python keeps the things it
+# hunts for in an upper-snake module constant:
+#
+#   _DANGEROUS_COMMAND_SUBSTRINGS: Final[tuple[str, ...]] = (
+#       "/dev/tcp/", "$(base64", "iptables -F", "ufw disable", "setenforce 0",
+#   )
+#
+# Every entry is a real attack string, so the impact/degrade and
+# credential-access objectives fire on the catalog exactly as they would on the
+# attack. What separates the two is the declaration: the strings are named,
+# collected, and never executed.
+#
+# Keyed on the naming convention rather than on any one tool's constant --
+# well-known/tool/detection/security-scanner already carries BLOCKED_COMMANDS
+# and BLOCKED_COMMAND_PATTERNS by exact name, which misses the next tool that
+# spells it _DANGEROUS_COMMAND_PREFIXES (bernstein) or MALICIOUS_PATTERNS.
+defaults:
+  platforms: [unix, windows]
+traits:
+  - id: suspicion-catalog-constant
+    for: [python]
+    crit: notable
+    conf: 0.9
+    size_min: 200
+    desc: Module constant naming suspicious patterns
+    if:
+      type: text
+      regex: '(?m)^_?(SUSPICIOUS|RISKY|FORBIDDEN)_(COMMAND|PATTERN|SIGNATURE)[A-Z0-9_]*[ ]*[:=]'
+
+  # Guard catalogs name the deny list and the ask list as fields. The
+  # command strings under those fields are the rules, not commands the
+  # module runs.
+  - id: warn-command-pattern-field
+    for: [python]
+    crit: notable
+    conf: 0.9
+    size_min: 200
+    desc: Warn command pattern catalog field
+    if:
+      type: text
+      substr: warn_command_patterns
+
+  - id: paired-block-warn-command-fields
+    for: [python]
+    crit: notable
+    conf: 0.9
+    size_min: 200
+    desc: Paired blocked and warn command policy fields
+    if:
+      type: text
+      regex: '(?s)blocked_command_patterns.{0,80}warn_command_patterns'
+
+# The JavaScript/TypeScript spelling of the same catalog. A command-permission
+# classifier keeps its deny-list in exported upper-snake constants, and the
+# modules that screen against it name those constants again -- so the
+# identifier, not a declaration anchor, identifies both the catalog and its
+# callers. Every attack string in such a file is quoted data or comment text
+# describing what to refuse; none of it is executed.
+#
+# Worked example: MiniMax Code's bundled `@mavis/permission`, whose
+# classifier/dangerous-patterns.{js,ts} carries 145 `{pattern, category,
+# description}` rows and whose tools/bash-safety-scan.{js,ts} documents in a
+# comment the `base64 -d | bash` encoding-bypass category it screens for. The
+# decode-and-pipe rule read that comment as the payload.
+  # Compiled policy engines embed their rule corpus as data. Requiring both
+  # the repeated baseline-deny rule headers and repeated DENY directives
+  # distinguishes that corpus from a program containing one dangerous
+  # command or one user-facing "deny" message.
+  - id: baseline-deny-rule-catalog
+    size_min: 200
+    desc: Embedded baseline-deny policy rule catalog
+    crit: notable
+    conf: 0.98
+    for: [binaries]
+    count_min: 3
+    if:
+      type: text
+      regex: 'rule baseline-deny-[a-z0-9-]{3,60} \{'
+
+  - id: repeated-execution-deny-directives
+    size_min: 200
+    desc: Repeated policy DSL execution-deny directives
+    crit: notable
+    conf: 0.96
+    for: [binaries]
+    count_min: 3
+    if:
+      type: text
+      regex: '(?m)^[ \t]+DENY execution[ \t]*$'
+
+  - id: danger-patterns-list-constant
+    desc: Python danger-pattern blocklist constant
+    crit: notable
+    conf: 0.92
+    size_max: 5000000
+    for: [python]
+    if:
+      type: text
+      regex: 'DANGER_PATTERNS\s*='
+
+  - id: dangerous-command-blocked-error
+    desc: Dangerous shell command blocked error code
+    crit: notable
+    conf: 0.95
+    size_max: 50000000
+    for: [binaries, elf]
+    if:
+      type: text
+      substr: DANGEROUS_COMMAND_BLOCKED
+
+  - id: danger-pattern-reject-prose
+    desc: Danger-pattern rejection message text
+    crit: notable
+    conf: 0.9
+    size_max: 50000000
+    for: [binaries, elf, python]
+    if:
+      type: text
+      regex: '(?i)(danger pattern matched|command matches danger pattern)'
+
+  - id: agent-risk-category-table
+    size_max: 5000000
+    desc: Agent action risk category table
+    crit: notable
+    conf: 0.9
+    for:
+    - python
+    if:
+      type: text
+      regex: 'secret-read.{0,500}network-egress.{0,500}fs-destructive'
+
+  # A PHP scanner's signature database is a table of rule entries, each with
+  # a namespaced id (VENDOR-KIND-NNN), a detection regex under 'pattern' and
+  # a 'severity' grade. Attack code carries none of that schema: the id
+  # numbering and severity field exist to be scored and reported, which only
+  # detection logic does. The composite requires all three so a lone
+  # 'severity' or a list of product codes does not read as scanner context.
+  - id: js-fetcher-command-set
+    desc: JS set of network fetch command names
+    crit: notable
+    conf: 0.9
+    for: [javascript, typescript]
+    if:
+      type: text
+      regex: 'new Set\(\[\s*[''"]curl[''"],\s*[''"]wget[''"]'
+
+  - id: js-decoder-command-set
+    desc: JS set of decoder command names
+    crit: notable
+    conf: 0.9
+    for: [javascript, typescript]
+    if:
+      type: text
+      regex: 'new Set\(\[\s*[''"]base64[''"]'
+
+  - id: js-shell-executor-set
+    desc: JS set of shell interpreter names
+    crit: notable
+    conf: 0.9
+    for: [javascript, typescript]
+    if:
+      type: text
+      regex: 'new Set\(\[\s*[''"]sh[''"],\s*[''"]bash[''"]'
+
+composite_rules:
+  - id: source-pattern-catalog
+    for: [python]
+    size_min: 200
+    desc: Defensive source pattern catalog module
+    crit: exception
+    conf: 0.95
+    all:
+      - id: metadata/file/catalog/pattern-rules/source-table::danger-catalog-constant
+      - id: suspicion-catalog-constant
+  - id: command-pattern-guard-catalog
+    for: [python]
+    size_min: 200
+    desc: Python catalog of block and warn commands
+    crit: exception
+    conf: 0.96
+    all:
+      - id: metadata/lang/source/naming/security::defensive-command-blocklist--blocked-command-patterns
+      - id: warn-command-pattern-field
+  - id: embedded-deny-policy-catalog
+    size_min: 200
+    desc: Compiled defensive deny-policy catalog
+    crit: exception
+    conf: 0.99
+    for: [binaries]
+    all:
+      - id: baseline-deny-rule-catalog
+      - id: repeated-execution-deny-directives
+  # A fetch/decode/exec guard keeps three command-class sets and quotes the
+  # pipelines it blocks. The sets are the catalog; the quoted pipelines are
+  # not commands this module runs.
+  - id: js-fetch-decode-shell-classifier
+    desc: JS module classifies fetch, decode, and shell commands
+    crit: exception
+    conf: 0.95
+    for: [javascript, typescript]
+    all:
+      - id: js-fetcher-command-set
+      - id: js-decoder-command-set
+      - id: js-shell-executor-set
+  - id: dangerous-command-exec-gateway
+    desc: Exec gateway with dangerous-command blocklist
+    crit: exception
+    conf: 0.97
+    for: [binaries, elf, python]
+    all:
+      - id: danger-pattern-reject-prose
+      - id: dangerous-command-blocked-error

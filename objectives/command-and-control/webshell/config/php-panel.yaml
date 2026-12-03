@@ -1,0 +1,143 @@
+---
+defaults:
+  platforms:
+  - windows
+  - unix
+  for:
+  - php
+  - text
+  mbc: B0030
+  attack: T1505.003
+traits:
+- id: php-global-config-path
+  desc: References global PHP configuration file path
+  crit: notable
+  conf: 0.9
+  for: [shell, text, php]
+  if:
+    type: text
+    regex: '(?i)(/etc/php(\.ini|/[0-9.]+|.d/)|/opt/plesk/php/[0-9.]+/etc/php\.ini)'
+- id: php-auto-prepend-config-assignment
+  desc: Assigns auto_prepend_file directive
+  crit: suspicious
+  conf: 0.93
+  for: [shell, text, php]
+  if:
+    type: text
+    # The setting is active only as a configuration directive. Anchoring the
+    # assignment excludes PHPDoc examples and prose that merely explains it.
+    regex: '(?im)^[ \t]*auto_prepend_file[ \t]*=[ \t]*["'']?(\$[A-Za-z_]\w*|[^;\s\r\n]{1,120}\.php)'
+  unless:
+    - type: text
+      regex: '(?im)^[ \t]*(zend_)?extension[ \t]*='
+    - type: text
+      regex: '(?im)^[ \t]*auto_prepend_file[ \t]*=[ \t]*["'']?/(usr/local/)?(bin|etc|lib)/\S+\.php'
+    - type: text
+      regex: '(?im)^[ \t]*auto_prepend_file[ \t]*=[ \t]*["'']?/(usr/local/)?(share|srv)/\S+\.php'
+    - id: well-known/app/infrastructure/ddev/
+- id: php-upload-shell-prepend-target
+  desc: Prepend target is upload shell
+  crit: suspicious
+  conf: 0.98
+  for: [shell, text, php]
+  if:
+    type: text
+    regex: 'auto_prepend_file\s*=\s*["'']?/.{0,80}uploads/(shell|webshell)\.php'
+- id: prepend-image-file-target
+  desc: Prepend target is an image file
+  crit: notable
+  conf: 0.9
+  if:
+    type: text
+    # The prepended payload wears an image suffix (p0wny.png) so the
+    # dropper passes upload filters. No legitimate prepend points at
+    # raster data PHP would then try to execute.
+    regex: '(?i)auto_prepend_file\s*=\s*["'']?[^"''\s;]{1,120}\.(png|jpe?g|gif|ico|svg|webp)\b'
+  unless:
+  - id: micro-behaviors/os/security/scan/documentation/
+  - id: well-known/app/publishing/wordpress-plugins/security::aiowps-security-plugin-path
+- id: htaccess-modsecurity-filter-off
+  desc: Disables an Apache security filter
+  crit: suspicious
+  conf: 0.9
+  if:
+    type: text
+    regex: "(SecFilterEngine\\s+Off)"
+  unless:
+  - id: micro-behaviors/os/security/scan/documentation/
+  - id: well-known/app/publishing/prestashop::htaccess-generator-source
+  - id: well-known/app/publishing/wordpress-plugins/security::aiowps-security-plugin-path
+  # Stock server configs (Magento's .htaccess.sample) disable POST filtering
+  # with a documented upload-compatibility comment; a webshell states no
+  # such reason. The same stanza ships in deployed copies of the sample.
+  - type: text
+    regex: '(?i)not break.{0,40}upload'
+- id: htaccess-image-handler-exception
+  desc: Restores image handler exceptions
+  crit: suspicious
+  conf: 0.96
+  if:
+    type: text
+    regex: '<FilesMatch[\s\S]{0,160}ForceType\s+none[\s\S]{0,160}Header\s+unset\s+Content-Disposition'
+  unless:
+  - id: metadata/package/documentation/security-paired-examples::paired-vulnerable-secure-examples
+composite_rules:
+- id: htaccess-upload-filter-bypass
+  desc: Apache handler bypass for uploaded files
+  crit: hostile
+  conf: 0.99
+  all:
+  - id: micro-behaviors/communications/http/server/route::apache-nonstandard-php-suffix
+  - id: htaccess-image-handler-exception
+# Dropped per-directory config, not an edited global php.ini: PHP only
+# honors the per-directory filename, so the attacker cannot rename it and
+# still get execution -- the basename leg is format-mandated, not a
+# collector-chosen name. Either disguise leg (image magic prefix or an
+# image-suffixed payload) completes the persistence drop.
+- id: userini-prepend-persistence
+  desc: user.ini persists a prepended webshell
+  crit: hostile
+  conf: 0.97
+  all:
+  - id: micro-behaviors/communications/http/server/config::ini-auto-prepend-file
+  - id: metadata/filename/identity::userini-config-basename
+  any:
+  - id: metadata/file/magic/identity::gif-magic-header
+  - id: prepend-image-file-target
+# Handler configuration alone can be an administrator's compatibility setting.
+# Require request-driven command execution before claiming webshell intent;
+# output may be broken by a descriptor-variable typo without changing the
+# purpose of the exposed command endpoint.
+# This is local co-occurrence, not a proved write of the handler string.
+- id: htaccess-command-webshell-handler
+  desc: Command webshell with htaccess data handler
+  for: [php]
+  crit: hostile
+  conf: 0.97
+  all:
+  - id: micro-behaviors/communications/http/server/route::apache-data-suffix-php-handler
+  - id: micro-behaviors/fs/write/configuration::php-htaccess-write
+  any:
+  - id: objectives/command-and-control/webshell/request/form::php-shell-post
+  - id: objectives/command-and-control/webshell/request/result::php-request-proc-open-console
+  - id: objectives/command-and-control/webshell/request/command/superglobal::php-request-shell-execution
+  - id: objectives/command-and-control/webshell/request/command/superglobal::php-request-shell-execution-alt
+  near_bytes: 2048
+- id: php-global-prepend-persistence
+  desc: Global PHP configuration auto_prepend_file persistence
+  crit: hostile
+  conf: 0.98
+  attack: T1505.003,T1546
+  for: [shell, text, php]
+  all:
+  - id: php-global-config-path
+  - id: php-auto-prepend-config-assignment
+- id: php-upload-webroot-prepend-shell
+  desc: Prepends PHP shell from web uploads
+  crit: hostile
+  conf: 0.99
+  attack: T1505.003,T1546
+  for: [shell, text, php]
+  all:
+  - id: php-auto-prepend-config-assignment
+  - id: php-upload-shell-prepend-target

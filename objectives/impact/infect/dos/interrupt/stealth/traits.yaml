@@ -1,0 +1,142 @@
+# Direct-action and resident DOS COM infectors. The bytes are the DOS
+# services themselves: find a host, write into it, or save and replace the
+# INT 21h vector. Names and campaign markers are not part of the match.
+# MOV AH,imm8 and MOV AX,imm16 are separate patterns: a hex alternative
+# shorter than 3 concrete bytes is rejected.
+defaults:
+  platforms: [windows, unix]
+  for: [dos_com, static-lib]
+  attack: T1080
+  size_max: 65536
+
+traits:
+  - id: dos-int21-fcb-find-intercept
+    for: [dos_com, static-lib, data]
+    desc: DOS handler intercepts FCB dir search
+    crit: notable
+    conf: 0.86
+    if:
+      type: hex
+      pattern: "80 FC 11 (74|75) ?? 80 FC 12 (74|75)"
+
+  # CMP AH,4Eh / JB and CMP AH,4Fh / JA is the closed range
+  # FindFirst..FindNext (4Eh, 4Fh). Equality jumps are a different spelling.
+  - id: dos-int21-find-handle-range
+    for: [dos_com, static-lib, data]
+    desc: DOS handler filters find-first and find-next
+    crit: notable
+    conf: 0.9
+    if:
+      type: hex
+      pattern: "80 FC 4E 72 ?? 80 FC 4F 77"
+
+  # XOR AH,1Ah before comparing AH with 54h/55h identifies an INT 21h handler
+  # intercepting find-first/find-next (actual services 4Eh/4Fh).
+  - id: dos-int21-xor-directory-search-intercept
+    for: [dos_com, static-lib, data]
+    desc: DOS intercepts directory search with XOR service
+    crit: notable
+    conf: 0.95
+    if:
+      type: hex
+      pattern: "80 F4 1A [0-64] 80 FC 54 ?? ?? 80 FC 55"
+
+  # Installs INT 21h and INT 16h handlers by calling the shared DOS
+  # AH=25h vector-setting helper with each vector number and handler address.
+  - id: dos-int21-int16-vector-install-pair
+    for: [dos_com, static-lib, data]
+    desc: DOS installs DOS and keyboard interrupt hooks
+    crit: notable
+    conf: 0.92
+    if:
+      type: hex
+      pattern: "B0 21 BA ?? ?? BF ?? ?? E8 ?? ?? B0 16 BA ?? ?? BF ?? ?? E8 ?? ??"
+
+  # This handler swaps AH into AL, scans a compact service-number table, and
+  # dispatches matches through a jump table. The values include find-first,
+  # find-next and FCB searches, so it covers non-CMP based dispatchers.
+  - id: dos-int21-table-directory-search-dispatch
+    for: [dos_com, static-lib, data]
+    desc: DOS table dispatches INT 21h search calls
+    crit: notable
+    conf: 0.96
+    if:
+      type: hex
+      pattern: "BF C5 02 86 E0 B9 07 00 90 FC 06 0E 07 F2 AE [0-64] 3D 4B 57 4E 4F 11 12"
+
+composite_rules:
+  - id: dos-int21-search-hook-hides-appended-body
+    for: [dos_com, static-lib, data]
+    desc: DOS hooks directory searches and hides its appended virus body
+    crit: hostile
+    conf: 0.98
+    all:
+      - id: micro-behaviors/os/msdos/vector::dos-ivt-int21-store-segment-override
+      - id: dos-int21-xor-directory-search-intercept
+      - id: objectives/evasion/file-hiding/query-filter::dos-dta-size-hide
+      - id: objectives/impact/infect/dos/append::dos-xor-obfuscated-body-append
+
+  - id: dos-int21-stealth-directory-search
+    for: [dos_com, static-lib, data]
+    desc: DOS hides appended data through a resident search hook
+    crit: hostile
+    conf: 0.97
+    all:
+      - id: micro-behaviors/os/msdos/vector::dos-ivt-int21-store-segment-override
+      - id: dos-int21-xor-directory-search-intercept
+      - id: objectives/evasion/file-hiding/query-filter::dos-dta-size-hide
+
+  - id: dos-int21-table-search-hook-hides-dta-size
+    for: [dos_com, static-lib, data]
+    desc: Search hook hides appended bytes from listings
+    crit: hostile
+    conf: 0.97
+    all:
+      - id: dos-int21-int16-vector-install-pair
+      - id: dos-int21-table-directory-search-dispatch
+      - id: objectives/evasion/file-hiding/query-filter::dos-dta-size-hide-si
+
+  - id: dos-int21-resident-search-hook-hides-body
+    for: [dos_com]
+    desc: DOS search hook hides file size
+    crit: hostile
+    conf: 0.97
+    all:
+      - id: micro-behaviors/os/msdos/interrupt/vector-hook::dos-int21-exec-intercept
+      - id: dos-int21-fcb-find-intercept
+      - id: objectives/evasion/file-hiding/query-filter::dos-dta-size-hide-es-bx
+      - id: micro-behaviors/fs/file/read-write::dos-read-seek-write-time-sequences
+
+  # Same resident shape when the directory hide uses the FCB time-marker
+  # clear plus a register borrow, and the host write is a plain INT 21h
+  # AH=40h rather than the literal append-and-restore chain.
+  - id: dos-fcb-stealth-exec-writer
+    desc: DOS EXEC hook hides FCB length and writes
+    crit: hostile
+    conf: 0.96
+    all:
+      - id: micro-behaviors/os/msdos/interrupt/vector-hook::dos-int21-exec-intercept
+      - id: dos-int21-fcb-find-intercept
+      - id: objectives/evasion/file-hiding/query-filter::dos-fcb-search-marker-size-hide
+      - id: micro-behaviors/fs/write/file/handle/int21::dos-int21-write-call
+
+  - id: dos-com-hidden-body-appender
+    for: [dos_com, static-lib, data]
+    desc: DOS appends a virus body and conceals its length
+    crit: hostile
+    conf: 0.96
+    all:
+      - id: objectives/impact/infect/dos/append::dos-xor-obfuscated-body-append
+      - id: objectives/evasion/file-hiding/query-filter::dos-dta-size-hide
+
+  # Range-tested FindFirst/FindNext plus the DTA size adjustment. The two
+  # sites sit in one handler; file-wide co-occurrence is not enough.
+  - id: dos-find-range-hides-dta-size
+    for: [dos_com, static-lib, data]
+    desc: DOS find hook hides directory file length
+    crit: hostile
+    conf: 0.97
+    near_bytes: 96
+    all:
+      - id: dos-int21-find-handle-range
+      - id: objectives/evasion/file-hiding/query-filter::dos-dta-size-hide-es-bx

@@ -1,0 +1,170 @@
+# Capability-free Rust security scanner unit tests pass attack payloads to
+# content/skill/rule matchers and assert on findings without any execution,
+# network, FFI, or production file-write surface.
+defaults:
+  platforms: [unix, windows]
+  for: [rust]
+  crit: notable
+  conf: 0.97
+
+traits:
+  - id: rust-script-deobfuscation-test
+    desc: Rust test checks script deobfuscation
+    if:
+      type: tree-sitter
+      language: rust
+      query: |
+        (
+          (attribute_item (attribute) @attribute)
+          .
+          (function_item body: (block) @body)
+          (#match? @attribute "^test$")
+          (#match? @body "\\bdeobfuscate_script\\s*\\(")
+          (#match? @body "\\.decoded\\b")
+          (#match? @body "\\bassert(_eq|_ne)?!\\s*\\(")
+        )
+
+  # String-recovery corpora (stng): a test feeds bytes to an extraction or
+  # decoding API and asserts on the returned strings, so the encoded payloads
+  # in the file are inert inputs the extractor must surface, never executed.
+  - id: rust-string-extraction-test
+    desc: Rust test asserts on extraction results
+    if:
+      type: tree-sitter
+      language: rust
+      query: |
+        (
+          (attribute_item (attribute) @attribute)
+          .
+          (function_item body: (block) @body)
+          (#match? @attribute "^test$")
+          (#match? @body "(?i)\\b\\w*(extract|decode)\\w*\\s*\\(")
+          (#match? @body "\\bassert(_eq|_ne)?!\\s*\\(")
+        )
+
+  - id: rust-hook-denial-test
+    desc: Rust test checks hook denial of attack
+    if:
+      type: tree-sitter
+      language: rust
+      query: |
+        (
+          (attribute_item (attribute) @attribute)
+          .
+          (function_item body: (block) @body)
+          (#match? @attribute "^(tokio::|async_std::)?test$")
+          (#match? @body "\\bprocess_hook_event\\s*\\(")
+          (#match? @body "(/dev/tcp/|/bin/(ba)?sh)")
+          (#match? @body "permissionDecision")
+          (#match? @body "\\bdeny\\b")
+          (#match? @body "\\bassert(_eq|_ne)?!\\s*\\(")
+        )
+
+  - id: rust-scanner-test-assertion
+    desc: Rust test asserts scanner payload match
+    if:
+      type: tree-sitter
+      language: rust
+      query: |
+        (
+          (attribute_item
+            (attribute) @attribute
+          )
+          .
+          (function_item
+            body: (block) @body
+          )
+          (#match? @attribute "^(tokio::|async_std::)?test$")
+          (#match? @body "(?i)\\b(deep_)?(scan|detect|inspect|check)\\w*\\s*\\(")
+          (#match? @body "(/dev/tcp/|mkfifo|\\bnc(at)?\\s+-|/bin/(ba)?sh)")
+          (#match? @body "\\bassert(_eq|_ne)?!\\s*\\(")
+        )
+
+  - id: rust-static-shell-analysis-test
+    desc: Rust test asserts static shell analysis
+    if:
+      type: tree-sitter
+      language: rust
+      query: |
+        (
+          (attribute_item
+            (attribute) @attribute
+          )
+          .
+          (function_item
+            body: (block) @body
+          )
+          (#match? @attribute "^(tokio::|async_std::)?test$")
+          (#match? @body "\\b(analy[sz]e|resolve)\\w*\\s*\\(")
+          (#match? @body "(/dev/tcp/|\\|\\s*(ba)?sh)")
+          (#match? @body "\\bassert(_eq|_ne)?!\\s*\\(")
+        )
+
+  - id: rust-execution-surface
+    desc: Rust execution or external I/O surface
+    crit: baseline
+    if:
+      type: tree-sitter
+      language: rust
+      query: |
+        (unsafe_block) @unsafe_code
+        (foreign_mod_item) @ffi_block
+        ((use_declaration) @use_decl (#match? @use_decl "\\b(process|Command|Child|Stdio|subprocess|duct|net|TcpStream|TcpListener|UdpSocket|UnixStream|socket2|reqwest|ureq|hyper|curl|tungstenite|libc|nix)\\b"))
+        ((scoped_identifier) @scoped (#match? @scoped "(^|::)(process|Command|Child|Stdio|subprocess|duct|net|TcpStream|TcpListener|UdpSocket|UnixStream|socket2|reqwest|ureq|hyper|curl|tungstenite|libc|nix)(::|$)"))
+        (source_file (function_item body: (block) @fn_body) (#match? @fn_body "\\b(fs::write|File::create|OpenOptions)\\b"))
+        (source_file (impl_item body: (declaration_list) @impl_body) (#match? @impl_body "\\b(fs::write|File::create|OpenOptions)\\b"))
+        (source_file (mod_item name: (identifier) @mname body: (declaration_list) @mbody) (#not-eq? @mname "tests") (#match? @mbody "\\b(fs::write|File::create|OpenOptions)\\b"))
+
+composite_rules:
+  - id: rust-scanner-execution-surface
+    desc: Rust scanner test with external I/O surface
+    all:
+      - id: rust-execution-surface
+    any:
+      - id: rust-scanner-test-assertion
+      - id: rust-static-shell-analysis-test
+      - id: rust-hook-denial-test
+      - id: rust-script-deobfuscation-test
+      - id: rust-string-extraction-test
+
+  - id: rust-scanner-payload-unit-test
+    desc: Capability-free Rust scanner unit test
+    crit: exception
+    all:
+      - id: metadata/package/testing/harness/unit::rust-test
+    any:
+      - id: rust-scanner-test-assertion
+      - id: rust-static-shell-analysis-test
+      - id: rust-hook-denial-test
+      - id: rust-script-deobfuscation-test
+      - id: rust-string-extraction-test
+    unless:
+      - id: rust-scanner-execution-surface
+
+    # The assertion already requires a scanner invocation on attack text and
+    # rejects process, network, FFI and production writes. Scanner clients
+    # need not construct a regex or define the scanner's internal rule table.
+
+  # Test harness source that holds attack text as inert fixture data: a Python
+  # test module or a Rust test source with no execution surface. A decoded
+  # layer inside a Rust test file is judged against its parent file, so both
+  # languages are listed here.
+  - id: python-rust-test-source-context
+    desc: Python or Rust test source holding fixture payloads
+    crit: notable
+    for: [python, rust]
+    any:
+      - id: metadata/package/testing/presence/harness/aggregate::verified-python-test-file
+      - id: rust-capability-free-test-source
+
+  # A Rust test-harness source file with no execution or I/O surface holds
+  # attack strings as inert data: the test asserts on them and nothing runs
+  # them. Any unsafe, FFI, process, network, or file-write use disqualifies it.
+  - id: rust-capability-free-test-source
+    desc: Rust test source with no execution or I/O surface
+    crit: baseline
+    conf: 0.9
+    all:
+      - id: metadata/package/testing/harness/unit::rust-test-source-file
+    unless:
+      - id: rust-execution-surface

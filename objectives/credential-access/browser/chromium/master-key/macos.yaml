@@ -1,0 +1,56 @@
+defaults:
+  for:
+    - shell
+    - python
+    - javascript
+    - applescript
+  platforms:
+    - macos
+  attack: T1555.003
+traits:
+  - id: chrome-keychain-query
+    desc: Queries Chrome-related Keychain passwords
+    crit: suspicious
+    conf: 0.95
+    if:
+      type: text
+      regex: security\s+find-generic-password\s+-wa.{0,50}'?Chrome'?
+    unless:
+      - id: well-known/lib/platform/browser-automation/drivers/selenium::browser-profile-import-crypto-helper
+      - id: well-known/lib/platform/browser-automation/drivers/selenium::browser-profile-import-workflow
+  - id: openssl-aes-decryption-cmd
+    desc: OpenSSL AES decryption for Chrome
+    crit: suspicious
+    conf: 0.8
+    if:
+      type: text
+      regex: openssl\s+enc\s+.{0,100}-aes-128-cbc\s+-iv\s+.{0,100}-K\s+
+    unless:
+composite_rules:
+  # Newer macOS releases refuse to hand a Chromium fork's Safe Storage secret
+  # to any other caller, so reading the key out of the keychain stops working.
+  # The answer stealers reached for is to overwrite it: delete the entry the
+  # browser created and add one back whose value the operator already knows,
+  # after which every cookie and password the browser writes is decryptable
+  # offline. It is also destructive — everything encrypted under the original
+  # key becomes permanently unrecoverable.
+  #
+  # Deleting *and* re-adding another application's os_crypt master key has no
+  # benign form. A browser creates its own entry once and never removes it; a
+  # credential importer only ever reads. Requiring both halves plus the
+  # service-name anchor keeps ordinary keychain automation (which unlocks and
+  # adds its own codesigning items) out.
+  - id: chromium-safe-storage-key-replacement
+    desc: Chromium Safe Storage key overwritten
+    crit: hostile
+    conf: 0.97
+    attack: T1555.003,T1565.001
+    for: [scripts, source, macho]
+    # Bind all three operations to one key-management routine. Large account
+    # managers may read a browser Safe Storage service in one module section
+    # and separately add/delete their own unrelated Keychain records.
+    near_lines: 240
+    all:
+      - id: micro-behaviors/os/security/keychain::macos-keychain-generic-password-delete-command
+      - id: micro-behaviors/os/security/keychain::macos-keychain-generic-password-add-command
+      - id: micro-behaviors/fs/path/credential/password-store::chromium-safe-storage-service-name

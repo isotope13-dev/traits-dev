@@ -8,7 +8,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 CLEAVE = os.environ.get('CLEAVE', str(ROOT.parent / 'cleave/target/release/cleave'))
-RULE = 'objectives/impact/infect/binary/dos/interrupt::dos-resident-boot-buffer-infector'
+RULE = 'objectives/impact/infect/dos/disk-hook::dos-resident-boot-buffer-infector'
 VECTOR = bytes.fromhex('33 c0 8e d8 87 06 4c 00')
 PATCH = bytes.fromhex('26 80 7f 4f ea 74 03 c7 07 eb 3c')
 WRITE = bytes.fromhex('b8 01 03 33 db e8 28 00')

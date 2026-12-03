@@ -1,0 +1,83 @@
+# Ethereum recipient-address dead-drop C2.
+# The resolver queries recent chain activity, reads an otherwise meaningless
+# recipient address, converts its first four bytes to an IPv4 string, and then
+# uses that result as a network endpoint. This detects the technique rather
+# than any wallet, package name, RPC provider, or decoded address.
+defaults:
+  attack: T1102,T1071.001
+  platforms: [windows, unix]
+
+traits:
+  # Obfuscated npm stagers often split JSON-RPC method names across base64
+  # string-array chunks; the joined fragment still decodes to eth_getBlock*.
+  - id: base64-ethereum-jsonrpc-method-fragment
+    desc: Base64 fragment encodes eth_getBlock RPC
+    crit: notable
+    conf: 0.96
+    for: [javascript, typescript]
+    if:
+      type: text
+      substr: ZXRoX2dldEJsb2Nr
+  - id: decoded-result-endpoint-assignment
+    desc: Assigns an endpoint from a decoded result
+    crit: notable
+    conf: 0.94
+    for: [javascript, typescript]
+    if:
+      type: text
+      regex: '(const|let|var)\s+endpoint\s*=\s*[A-Za-z_$][A-Za-z0-9_$]*\([^)]{0,80}\bresult\b'
+    unless:
+      - type: text
+        regex: '(const|let|var)\s+endpoint\s*=\s*[^(]{1,200}\([^)]{0,200}\.\s*result'
+  - id: decoded-output-url-assignment
+    desc: Assigns a URL from decoded output
+    crit: notable
+    conf: 0.9
+    for: [javascript, typescript]
+    if:
+      type: text
+      regex: '(const|let|var)\s+url\s*=\s*[A-Za-z_$][A-Za-z0-9_$]*\([^)]{0,80}\boutput\b'
+    unless:
+      - type: text
+        regex: '(const|let|var)\s+url\s*=\s*[^(]{1,200}\([^)]{0,200}\.\s*output'
+
+composite_rules:
+  - id: obfuscated-ethereum-jsonrpc-deaddrop-resolver
+    desc: Obfuscated Ethereum dead-drop C2 resolver
+    crit: hostile
+    conf: 0.98
+    attack: T1102,T1059.007,T1027
+    for: [javascript, typescript]
+    scope: file
+    all:
+      - id: micro-behaviors/communications/blockchain/ethereum::eth-jsonrpc-b64xor-method
+      - id: objectives/execution/script-eval/transformed/direct/xor::obfuscated-eval-detached-hidden-child
+
+  - id: ethereum-eth-call-c2-routing
+    desc: Resolves an HTTP C2 endpoint through Ethereum eth_call
+    crit: hostile
+    conf: 0.99
+    for: [javascript, typescript]
+    # Require the decoded endpoint to be used as the target of a JSON POST.
+    # A generic HTTP client beside eth_call is normal dApp code and does not
+    # establish dead-drop routing.
+    near_bytes: 2400
+    all:
+      - id: micro-behaviors/communications/blockchain/ethereum::eth-call-method-field
+      - id: micro-behaviors/communications/blockchain/ethereum::eth-call-contract-address
+      - id: micro-behaviors/communications/http/request/payload::fetch-endpoint-post-json-body
+    any:
+      - id: decoded-result-endpoint-assignment
+      - id: decoded-output-url-assignment
+
+  - id: ethereum-abi-deaddrop-jvm-loader
+    desc: JVM application resolves dead-drop C2 via Ethereum smart contract ABI
+    crit: hostile
+    conf: 0.98
+    attack: T1102,T1071.001,T1027
+    for: [jar, zip, class]
+    scope: archive
+    all:
+      - id: objectives/anti-static/obfuscation/string/runtime-decrypt::jvm-obfuscated-abi-reader
+      - id: micro-behaviors/communications/socket/ssl::jvm-sslsocket-handshake-call
+      - id: micro-behaviors/communications/http/message::jvm-handwritten-request-line

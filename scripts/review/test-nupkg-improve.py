@@ -41,7 +41,7 @@ def main():
     update = 'micro-behaviors/os/kernel/driver::powershell-pnputil-update-device'
     discord = 'micro-behaviors/data/parse/vocabulary::managed-discord-token-scan-routines-reference'
     telegram = 'micro-behaviors/data/parse/vocabulary::managed-telegram-session-capture-routines-reference'
-    irc = 'objectives/command-and-control/channel/irc/bot::irc-process-control-command-set'
+    irc = 'objectives/command-and-control/channel/irc/bot/binary-tasking::irc-process-control-command-set'
     client = 'metadata/lang/source/naming/record::clientinfo-name-binary'
     memory = 'well-known/lib/native/memory-module::memorymodule-name-reference'
     focus = {init, add, update, discord, telegram, irc, client, memory}

@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 
 repo = Path(__file__).resolve().parents[2]
-trait = 'objectives/evasion/indicator-removal/cleanup::compiled-root-shell-source-removal'
+trait = 'objectives/evasion/indicator-removal/cleanup/tool-artifact::compiled-root-shell-source-removal'
 source = '''#!/bin/sh
 code=$(cat <<EOF
 int main() { setuid(0); execl("/bin/sh", "sh", 0); }

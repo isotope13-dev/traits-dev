@@ -1,0 +1,70 @@
+defaults:
+  platforms: [unix, windows]
+  for: [python]
+  attack: T1082,T1041
+
+traits:
+  - id: module-invoked-host-json-post
+    desc: Module-invoked function posts host JSON
+    crit: suspicious
+    if:
+      type: tree-sitter
+      language: python
+      query: |
+        ((module
+          (function_definition name: (identifier) @sender body: (block
+            (expression_statement (assignment left: (identifier) @body
+              right: (call function: (attribute
+                object: (call function: (attribute) @dumps
+                  arguments: (argument_list (dictionary
+                    (pair value: (call function: (attribute) @host)))))
+                attribute: (identifier) @encode))))
+            (expression_statement (assignment left: (identifier) @request
+              right: (call function: (attribute) @constructor
+                arguments: (argument_list . (string (string_content) @url)
+                  (keyword_argument name: (identifier) @data value: (identifier) @body_used)))))
+            (expression_statement (call function: (attribute) @urlopen
+              arguments: (argument_list . (identifier) @request_used)))))
+          (expression_statement (call function: (identifier) @called)))
+          (#eq? @sender @called) (#eq? @body @body_used)
+          (#eq? @request @request_used) (#eq? @dumps "json.dumps")
+          (#eq? @host "platform.node") (#eq? @encode "encode")
+          (#eq? @constructor "urllib.request.Request") (#eq? @data "data")
+          (#eq? @urlopen "urllib.request.urlopen")
+          (#match? @url "^https?://")
+          (#not-match? @url "^https?://(localhost|127[.]|\\[::1\\])"))
+
+  - id: module-invoked-oob-request-target
+    desc: Module passes OOB URL to request function
+    crit: notable
+    if:
+      type: tree-sitter
+      language: python
+      query: |
+        ((module
+          (function_definition name: (identifier) @sender
+            parameters: (parameters (identifier) (identifier) @destination)
+            body: (block (try_statement body: (block
+              (expression_statement (assignment right: (call function: (attribute) @constructor
+                arguments: (argument_list . (identifier) @used))))))))
+          (expression_statement (call function: (identifier) @called
+            arguments: (argument_list (_) (string (string_content) @url)))))
+          (#eq? @sender @called) (#eq? @destination @used)
+          (#eq? @constructor "urllib.request.Request")
+          (#match? @url "^https?://([^/]*[.])?(webhook[.]site|oastify[.]com|interact[.]sh)/"))
+
+composite_rules:
+  - id: module-host-json-post
+    desc: Module invocation sends host profile to remote endpoint
+    crit: hostile
+    scope: file
+    all:
+      - id: module-invoked-host-json-post
+      - id: micro-behaviors/os/sysinfo/profile/query-set::python-host-information-query-combination
+  - id: module-host-json-oob-post
+    desc: Module invocation sends host identity to OOB endpoint
+    crit: hostile
+    scope: file
+    all:
+      - id: module-invoked-oob-request-target
+      - id: micro-behaviors/communications/http/client/exchange::python-urllib-json-host-identity-send

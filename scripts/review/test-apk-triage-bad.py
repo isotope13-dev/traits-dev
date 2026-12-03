@@ -42,8 +42,8 @@ def main():
                     return inner.read(name)
             return archive.read(name)
 
-    wifi_on = 'micro-behaviors/hardware/wireless/network::android-wifi-enable-dex-call'
-    wifi_off = 'micro-behaviors/hardware/wireless/network::android-wifi-disable-dex-call'
+    wifi_on = 'micro-behaviors/hardware/wireless/network/peer-link::android-wifi-enable-dex-call'
+    wifi_off = 'micro-behaviors/hardware/wireless/network/peer-link::android-wifi-disable-dex-call'
     wipe = 'objectives/impact/system/directory::android-data-and-system-root-wipe'
     fields = 'micro-behaviors/communications/http/request/body/multipart::android-photo-ocr-device-upload'
     steal = 'objectives/exfiltration/stealer/credential/value/recovery-secret::android-mnemonic-image-ocr-upload'

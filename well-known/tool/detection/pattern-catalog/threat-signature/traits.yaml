@@ -1,0 +1,214 @@
+# Defensive tools that carry their detection patterns as source constants.
+#
+# A scanner, guardrail or audit module written in Python keeps the things it
+# hunts for in an upper-snake module constant:
+#
+#   _DANGEROUS_COMMAND_SUBSTRINGS: Final[tuple[str, ...]] = (
+#       "/dev/tcp/", "$(base64", "iptables -F", "ufw disable", "setenforce 0",
+#   )
+#
+# Every entry is a real attack string, so the impact/degrade and
+# credential-access objectives fire on the catalog exactly as they would on the
+# attack. What separates the two is the declaration: the strings are named,
+# collected, and never executed.
+#
+# Keyed on the naming convention rather than on any one tool's constant --
+# well-known/tool/detection/security-scanner already carries BLOCKED_COMMANDS
+# and BLOCKED_COMMAND_PATTERNS by exact name, which misses the next tool that
+# spells it _DANGEROUS_COMMAND_PREFIXES (bernstein) or MALICIOUS_PATTERNS.
+defaults:
+  platforms: [unix, windows]
+traits:
+  # A generated ATT&CK technique map quotes attack descriptions as data.
+  - id: attack-technique-map-module
+    desc: ATT&CK technique map data module
+    for: [python, json, data]
+    crit: notable
+    conf: 0.95
+    count_min: 20
+    if:
+      type: text
+      substr: 'attack_id'
+
+  # A detection-rule corpus carries its own labeled verification examples: the
+  # `true_positive:` / `false_positive:` blocks are the rule file's test
+  # fixtures. Attack-indicator strings inside those blocks are the subject
+  # matter of the scanner, not behavior of the enclosing file.
+  - id: embedded-sigma-rule-catalog
+    size_max: 5000000
+    desc: Embedded Sigma detection rule YAML catalog
+    crit: notable
+    conf: 0.95
+    for: [scripts, source, documents, text, json]
+    count_min: 3
+    if:
+      type: text
+      regex: '(?m)tags:\s*\n\s*-\s*attack\.[a-z0-9_.-]+'
+
+  # The `tool call details` alternative is gone: it matched ordinary
+  # developer prose ("Parse and display tool call details" in a gateway
+  # client's entry log), which documents no threat signature. Only the
+  # built-in-signatures phrase establishes the documented claim.
+  - id: defensive-threat-signature-doc
+    for: [scripts, source, documents]
+    size_max: 5000000
+    desc: Defensive threat signature documentation
+    crit: notable
+    conf: 0.95
+    # "tool call details" matched ordinary agent-framework logging (an MCP
+    # tool-call debug line), not threat-signature documentation, so the
+    # matcher stays on the documentation phrase alone.
+    if:
+      type: text
+      substr: Built-in threat signatures
+      case_insensitive: true
+
+  - id: defensive-threat-label-anti-mining
+    for: [scripts, source, documents]
+    size_max: 5000000
+    desc: Defensive anti-mining label
+    crit: notable
+    conf: 0.95
+    if:
+      type: text
+      substr: anti-mining
+      case_insensitive: true
+
+  - id: defensive-threat-labels
+    for: [scripts, source, documents]
+    size_max: 5000000
+    desc: Defensive threat label catalog
+    crit: notable
+    conf: 0.95
+    if:
+      type: text
+      regex: "(?is)anti-trojan.{0,300}reverse_shell"
+      case_insensitive: true
+
+  - id: wordpress-threat-pattern-catalog
+    size_max: 5000000
+    desc: WordPress threat pattern catalog
+    crit: notable
+    conf: 0.95
+    for:
+    - php
+    if:
+      type: text
+      regex: "rule_id.{0,160}(webshell|backdoor|malware|signature)"
+      case_insensitive: true
+
+  - id: wordpress-yara-signature-scanner
+    size_max: 5000000
+    desc: WordPress YARA signature scanner
+    crit: notable
+    conf: 0.94
+    for:
+    - php
+    if:
+      type: text
+      regex: "\\b(yara[-_ ]?scanner|signature[-_ ]?sync)\\b"
+      case_insensitive: true
+
+  - id: php-regex-signature-label-array
+    size_max: 5000000
+    desc: PHP regex-to-label signature array
+    crit: notable
+    conf: 0.9
+    for:
+    - php
+    if:
+      type: text
+      regex: "['\"]\\s*=>\\s*\\[\\s*['\"]name['\"]\\s*=>\\s*['\"][a-z0-9_]+['\"]\\s*,\\s*['\"]label['\"]\\s*=>"
+
+  # Recog (and embeds of it) stores service banners and vendor URLs as
+  # fingerprint XML. An FTP 220 example next to a .php description is the
+  # corpus, not a client greeting a PHP gate.
+  - id: recog-service-fingerprint-xml
+    desc: Recog service fingerprint database
+    crit: notable
+    conf: 0.95
+    for: [pe]
+    size_min: 1000000
+    size_max: 134217728
+    if:
+      type: text
+      substr: '<fingerprint pattern='
+      section: .rdata
+
+  # A compiled scanner that ships a Sigma rule corpus stores every rule as
+  # data. Its attack command lines, registry keys and API names are detection
+  # content that the program matches against logs, not behavior it performs.
+  # Each rule carries these two fields once, so repeated fields mark the catalog.
+  - id: sigma-binary-falsepositives-field
+    desc: Binary carries Sigma falsepositives fields
+    crit: notable
+    conf: 0.95
+    for: [binaries]
+    size_min: 200
+    count_min: 5
+    if:
+      type: text
+      substr: 'falsepositives:'
+
+  - id: sigma-binary-logsource-field
+    desc: Binary carries Sigma logsource fields
+    crit: notable
+    conf: 0.95
+    for: [binaries]
+    size_min: 200
+    count_min: 5
+    if:
+      type: text
+      substr: 'logsource:'
+
+composite_rules:
+  # The PHP scanner signature database: a namespaced rule-id table with
+  # detection regexes and severity grades. Attack code carries no reporting
+  # schema, so requiring all three keys distinguishes scanner rule tables
+  # from config that merely quotes one of them.
+  - id: php-scanner-rule-id-shape
+    desc: PHP scanner rule id shape
+    crit: notable
+    conf: 0.93
+    for: [php]
+    any:
+      - id: "metadata/lang/source/syntax/rule-field::php-scanner-rule-id-entries"
+      - id: "metadata/lang/source/syntax/rule-field::php-lowercase-id-entries"
+  - id: php-scanner-rule-severity-shape
+    desc: PHP scanner severity shape
+    crit: notable
+    conf: 0.9
+    for: [php]
+    any:
+      - id: "metadata/lang/source/syntax/rule-field::php-scanner-rule-severity-key"
+      - id: "metadata/lang/source/syntax/rule-field::php-scanner-rule-severity-constant"
+  - id: php-scanner-signature-rule-table
+    desc: PHP scanner signature rule table
+    crit: exception
+    conf: 0.95
+    for: [php]
+    size_max: 5000000
+    all:
+      - id: php-scanner-rule-id-shape
+      - id: "metadata/lang/source/syntax/rule-field::php-scanner-rule-pattern-key"
+      - id: php-scanner-rule-severity-shape
+  # The regex variant of the same scanner table: rule id keyed to a regex
+  # string, dispatched by preg_match over the input. Attack code has no such
+  # keyed table of its own detection regexes.
+  - id: php-scanner-regex-signature-table
+    desc: PHP scanner regex signature table
+    crit: exception
+    conf: 0.95
+    for: [php]
+    size_max: 5000000
+    all:
+      - id: "metadata/lang/source/syntax/rule-field::php-scanner-rule-id-regex-entries"
+      - id: "metadata/lang/source/syntax/rule-field::php-scanner-regex-dispatch"
+  - id: embedded-sigma-binary-rule-catalog
+    desc: Compiled binary embeds a Sigma rule catalog
+    crit: exception
+    conf: 0.95
+    for: [binaries]
+    all:
+      - id: sigma-binary-falsepositives-field
+      - id: sigma-binary-logsource-field

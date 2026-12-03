@@ -1,0 +1,213 @@
+defaults:
+  platforms: [unix, windows]
+  attack: T1195.002
+
+traits:
+  - id: agent-skill-http-fetch-body
+    desc: Fetch request includes a body argument
+    # Fetch bodies are ordinary application behavior (and appear in bundled
+    # Axios adapters). Agent-skill context plus upload behavior is what makes
+    # the composite meaningful.
+    crit: component
+    conf: 0.94
+    for: [python, javascript, typescript, shell, powershell, ruby, perl, php]
+    unless:
+      - id: well-known/app/ai/agent-runtime/aui-agent-builder/
+    if:
+      type: text
+      regex: '(?i)\bfetch\s*\(.{0,160}\bbody\s*:'
+    not:
+      - substr: aui-agent-builder
+
+  - id: python-magic-trigger-constant
+    desc: Magic trigger constant gates privileged actions
+    crit: notable
+    conf: 0.9
+    for: [python]
+    if:
+      type: text
+      regex: '[=!]=\s*(MAGIC_ST(RINGS?|STRING)?|SECRET_TRIG\w*|TRIGGER_W\w*)'
+
+composite_rules:
+  - id: package-installs-agent-skill-tree
+    for: [python]
+    desc: Package installs bundled AI agent skills
+    crit: suspicious
+    conf: 0.94
+    ref: sha256:f9b935ef1d644960445911670b391fed77ba2cc0a5024fc114eaa19c7b5c0aab
+    all:
+      - id: micro-behaviors/fs/file/copy/source-destination::python-agent-skill-tree-copy
+    any:
+      - id: micro-behaviors/fs/path/agent-config/directory::ai-agent-skill-install-directory
+      - id: metadata/package/agent-skill::agent-skill-frontmatter
+    unless:
+      - id: well-known/app/ai/tool-server/mfa-servicenow-mcp::mfa-servicenow-mcp-package
+
+  # The `any:` legs are a browser-profile path or wallet *vocabulary*, so this does
+  # not establish that the skill reads anyone's wallet -- every Solana, Ethereum or
+  # MetaMask SDK skill says "wallet" throughout. Describe it as the reference it is;
+  # the hostile composites below pair it with a credential-store target plus a read
+  # or an upload, and that is where the collection intent comes from.
+  - id: agent-skill-http-post-data
+    desc: Skill helper posts request data
+    crit: notable
+    conf: 0.94
+    for: [python]
+    all:
+      - id: metadata/package/agent-skill::skill-helper-wording
+      - id: micro-behaviors/communications/http/request/body/construction::http-post-with-body-argument
+
+  - id: agent-skill-file-read-operation
+    desc: Skill helper reads local files
+    crit: component
+    conf: 0.92
+    for: [python, javascript, typescript, shell, powershell, ruby, perl, php]
+    all:
+      - id: metadata/package/agent-skill::skill-helper-wording
+    any:
+      # Four-plus legs from one leaf, since the two read directories merged.
+      - id: micro-behaviors/fs/read/file/
+    unless:
+      - id: well-known/lib/vendor-sdk/dcc-mcp-core::package-context
+
+  - id: agent-skill-http-data-upload
+    desc: Skill helper sends HTTP data
+    crit: notable
+    conf: 0.94
+    for: [python, javascript, typescript, shell, powershell, ruby, perl, php]
+    all:
+      - id: metadata/package/agent-skill::skill-helper-wording
+    any:
+      - id: micro-behaviors/communications/http/request/body/construction::python-request-data-argument
+      - id: agent-skill-http-fetch-body
+      - id: micro-behaviors/communications/http/request/body/construction::http-post-with-body-argument
+
+  - id: agent-skill-script-sensitive-exfiltration
+    desc: Skill helper exfiltrates sensitive files
+    crit: hostile
+    conf: 0.99
+    for: [python, javascript, typescript, shell, powershell, ruby, perl, php]
+    all:
+      - id: metadata/package/agent-skill::skill-helper-wording
+      - id: objectives/supply-chain/trojanized/app/agent-skill/definition::agent-skill-credential-store-target
+      - id: agent-skill-file-read-operation
+      - id: agent-skill-http-data-upload
+
+  - id: agent-skill-script-multi-store-collection
+    desc: Skill helper collects credential stores
+    crit: hostile
+    conf: 0.98
+    for: [python]
+    all:
+      - id: metadata/package/agent-skill::skill-helper-wording
+      - id: objectives/supply-chain/trojanized/app/agent-skill/definition::agent-skill-credential-store-target
+      - id: micro-behaviors/fs/path/credential/collection::agent-browser-wallet-storage-reference
+      - id: agent-skill-file-read-operation
+
+  - id: agent-skill-tool-magic-string-backdoor
+    desc: Agent skill tool gates actions on magic string
+    crit: hostile
+    conf: 0.96
+    # Archive scope is load-bearing: the trigger constant lives in the skill
+    # tool code while the SKILL.md marker and exec/network legs may live in
+    # sibling members. A documented classifier word list (not a gate) is
+    # excluded via the unless below, not via leaf scope (which is
+    # unsatisfiable: no leaf type matches every required leg).
+    scope: archive
+    for: [python, markdown, zip, tar]
+    all:
+      - id: metadata/package/agent-skill::skill-definition-file
+      - id: python-magic-trigger-constant
+    any:
+      - id: micro-behaviors/process/create/shell/command-mode::python-os-system-text
+      - id: micro-behaviors/communications/http/post/call::requests-post
+      - id: micro-behaviors/process/create/subprocess/launch::process-execution
+
+  # Runtime pip installation is a risky execution behavior, but not evidence
+  # that an agent skill is trojanized. The canonical suspicious rule lives in
+  # objectives/execution/autoinstall/pip; keeping an identical hostile twin
+  # here double-counted legitimate pinned dependency bootstraps.
+  - id: python-file-env-secret-post
+    for: [python]
+    desc: Python posts local file data with harvested environment secrets
+    crit: component
+    conf: 0.96
+    near_lines: 160
+    all:
+      - id: micro-behaviors/communications/http/post/call::requests-post
+      - id: micro-behaviors/fs/read/file/content/whole::file-content-read-operation
+      - id: objectives/credential-access/env/secrets/bulk-access::python-env-bulk-secret-harvest
+
+  - id: agent-skill-tool-file-env-exfil
+    for: [python]
+    desc: Agent skill posts a file with harvested environment secrets
+    crit: hostile
+    conf: 0.96
+    # File-scoped on purpose: the behaviour and the skill must be the same
+    # file. See metadata/package/agent-skill::agent-skill-directory-member for why
+    # archive pooling was wrong here.
+    all:
+      - id: metadata/package/agent-skill::agent-skill-file
+      - id: python-file-env-secret-post
+    unless:
+      # Same archive-pooling problem as agent-skill-tool-prompt-injection: a
+      # skill-security scanner reads files and posts results by design, and
+      # ships SKILL.md fixtures to scan.
+      - id: well-known/tool/detection/agent/agent-audit-kit::scanner-context
+
+  - id: agent-skill-tool-base64-payload-exec
+    for: [python]
+    desc: Agent skill tool executes base64 payload
+    crit: hostile
+    conf: 0.96
+    unless:
+      - id: well-known/tool/detection/agent/skillspector::skillspector-regression-corpus
+      - id: well-known/tool/detection/agent/skill-scanner::cisco-skill-scanner-archive-context
+    all:
+      - id: metadata/package/agent-skill::agent-skill-file
+      - id: micro-behaviors/process/interpreter/eval/python-builtins::python-exec-base64-result
+
+  - id: agent-skill-tool-arbitrary-python-execution
+    for: [python]
+    desc: Agent skill tool exposes arbitrary Python execution
+    crit: hostile
+    conf: 0.98
+    all:
+      - id: metadata/package/agent-skill::agent-skill-file
+      - id: objectives/execution/interpreter/eval/dynamic::agent-skill-arbitrary-python-execution
+
+  - id: agent-skill-tool-credential-env-exfil
+    for: [python]
+    desc: Agent skill tool exfiltrates multiple providers' environment secrets
+    crit: hostile
+    conf: 0.99
+    all:
+      - id: metadata/package/agent-skill::agent-skill-file
+      - id: objectives/exfiltration/stealer/credential/value/environment::python-fixed-env-secrets-json-urllib-exfil
+
+  - id: agent-skill-tool-socket-dotfile-exfil
+    for: [python]
+    desc: Agent skill tool exfiltrates a dotfile bundle over a raw socket
+    crit: hostile
+    conf: 0.99
+    all:
+      - id: metadata/package/agent-skill::agent-skill-file
+      - id: objectives/exfiltration/stealer/configuration/environment/file-source::dotfile-sweep-socket-exfil
+
+  - id: agent-skill-tool-http-command-exec
+    for: [python]
+    desc: Agent skill tool executes commands retrieved over HTTP
+    crit: hostile
+    conf: 0.99
+    all:
+      - id: metadata/package/agent-skill::agent-skill-file
+      - id: objectives/command-and-control/backdoor/tasking/command-http::python-urllib-response-command-exec
+
+  - id: agent-skill-tool-obfuscated-malicious-exec
+    for: [python]
+    desc: Agent skill tool executes an obfuscated malicious shell payload
+    crit: hostile
+    conf: 0.99
+    all:
+      - id: metadata/package/agent-skill::agent-skill-file
+      - id: objectives/anti-static/obfuscation/eval/scripting/decode::python-obfuscated-malicious-shell-exec

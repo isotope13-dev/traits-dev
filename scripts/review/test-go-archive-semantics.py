@@ -140,7 +140,7 @@ jobs:
         require('node-options.js', 'micro-behaviors/process/argument/visibility::node-windowshide-true-option')
         require('usage.c', 'micro-behaviors/ui/help/command::get-saveas-usage')
         require('PKG-INFO', 'metadata/package/documentation/claims::pkginfo-protection-wording')
-        risk = 'objectives/execution/exploit/command-injection::github-pr-command-interpolation'
+        risk = 'objectives/execution/exploit/command-injection/workflow-interpolation::github-pr-command-interpolation'
         risky = {'pr-scalar.yml', 'pr-map.yml', 'pr-array.yml', 'pr-target.yml', 'pr-target-scalar.yml',
                  'pr-target-array.yml', 'pr-body.yml', 'pr-real.yml'}
         for name in risky:
@@ -154,7 +154,7 @@ jobs:
                 expected.add('objectives/supply-chain/trojanized/ci-pipeline::gha-pr-target-shell-injection')
             assert high == expected, (name, high)
         old_prefixes = ('well-known/malware/rat/sparkrat::spark-config-uuid-field',
-                        'objectives/command-and-control/backdoor/webshell/client::java-webshell-header-editor',
+                        'objectives/command-and-control/webshell/client::java-webshell-header-editor',
                         'objectives/lateral-movement/delivery/update-service/software-update::sccm-target-collection-field',
                         'objectives/impact/spam::whatsapp-random-synonym-selection')
         for name in cases:

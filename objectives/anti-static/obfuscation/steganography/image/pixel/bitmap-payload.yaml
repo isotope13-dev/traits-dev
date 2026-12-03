@@ -1,0 +1,234 @@
+defaults:
+  platforms: [windows]
+  for: [pe, dll]
+  attack: T1027.003
+  mbc: B0032.001
+
+traits:
+  - id: harvest-atlas-fragments-token
+    desc: HarvestAtlasFragments method token
+    crit: notable
+    conf: 0.98
+    if:
+      type: text
+      exact: HarvestAtlasFragments
+
+composite_rules:
+  # HOSTILE (T1027.003 Steganography): the bitmap pixel-payload extractor
+  # feeding a reflective in-memory loader. The payload is hidden in the pixels
+  # of a resource bitmap, reconstructed byte-by-byte at runtime, then passed to
+  # a reflective invocation chain. No benign program combines packed code,
+  # resource-pixel extraction, and reflective dispatch. This catches GetPixel
+  # variants regardless of whether they enumerate types, instantiate through
+  # Activator, reverse member names, or dispatch through InvokeMember.
+  - id: dotnet-bitmap-stego-reflective-loader
+    desc: .NET bitmap payload reflective execution
+    crit: hostile
+    conf: 0.99
+    # A large, feature-rich assembly (a commercial UI/reporting suite,
+    # multiple MB, thousands of types) can independently ship heavy bitmap
+    # pixel manipulation (custom-drawn controls, skinning) AND unrelated
+    # reflection-based plugin/type loading ANYWHERE in its code, with no
+    # connection between the two. DevExpress.Utils -- a real, large legacy
+    # WinForms component library test fixture -- combines exactly these
+    # unconnected features and reads as this loader without near_bytes.
+    # A genuine stego loader keeps pixel-read, resource/type lookup, and
+    # reflective dispatch in one tight loader stub; require that proximity.
+    near_bytes: 8192
+    all:
+      - id: dotnet-bitmap-pixel-payload-extraction
+      - id: metadata/binary/code/entropy::high-code-entropy
+      - id: micro-behaviors/metaprogramming/reflection/inspect/member::dotnet-reflection-invoke-references
+    downgrade:
+      any:
+        - id: well-known/app/system/crayens/
+    unless:
+      # DevExpress's WinForms/WPF skinning engine (DevExpress.Utils,
+      # DevExpress.XtraEditors) legitimately does per-pixel bitmap access for
+      # custom-drawn controls plus heavy reflection for its design-time
+      # infrastructure -- observed at normal (unpacked) IL entropy, not the
+      # packed body this rule targets.
+      - id: well-known/lib/ui/devexpress/
+
+  - id: dotnet-bitmap-pixel-payload-extraction
+    desc: .NET bitmap pixel payload extraction
+    crit: suspicious
+    conf: 0.94
+    near_bytes: 8192
+    all:
+      - id: metadata/lang/compiler/managed::dotnet-assembly
+      - id: micro-behaviors/ui/graphics/image::dotnet-bitmap-type-token
+      - id: micro-behaviors/data/embedded/resource::dotnet-resourcemanager
+      - id: micro-behaviors/ui/graphics/image::getpixel-api-name
+    any:
+      - id: harvest-atlas-fragments-token
+      - id: micro-behaviors/metaprogramming/reflection/inspect/member::dotnet-reflection-invoke-references
+      - id: metadata/binary/section/entropy::dotnet-large-high-entropy-text
+    downgrade:
+      any:
+        - id: well-known/app/system/crayens/
+    unless:
+      # Jitbit's compiled macro player embeds screenshot templates, reads
+      # pixels for image matching, and also ships reflection-based command UI.
+      # Those independent features do not reconstruct an executable payload.
+      - id: well-known/app/productivity/jitbit-macro-recorder::known-binary-context
+      - id: well-known/lib/ui/devexpress/
+
+  # Keep the code/metadata loader markers together; structural PE/resource
+  # facts and IL call sites can sit outside a tight 8 KiB window.
+  - id: dotnet-bitmap-resourcereader-reflection-cluster
+    desc: Nearby ResourceReader, Bitmap, and AppDomain markers
+    crit: component
+    conf: 0.95
+    for: [pe]
+    near_bytes: 8192
+    all:
+      - id: micro-behaviors/ui/graphics/image::dotnet-bitmap-type-token
+      - id: micro-behaviors/data/embedded/resource::dotnet-resource-reader
+      - id: micro-behaviors/process/interpreter/runtime/clr::appdomain-currentdomain
+      - id: micro-behaviors/metaprogramming/reflection/invoke::invoke-member-token
+      - id: metadata/lang/source/naming/function/symbol-name::dotnet-create-instance-method-name
+
+  - id: dotnet-bitmap-resourcereader-reflective-loader
+    desc: .NET ResourceReader bitmap reflective loader
+    crit: hostile
+    conf: 0.96
+    for: [pe]
+    all:
+      - id: metadata/lang/compiler/managed::dotnet-assembly
+      - id: metadata/signature/absent::unsigned-missing-signature-record
+      - id: metadata/binary/resource/entropy::clr-resource-size-and-entropy
+      - id: dotnet-bitmap-resourcereader-reflection-cluster
+      - id: micro-behaviors/metaprogramming/reflection/inspect/class/assembly::dotnet-appdomain-load-instance-tokens
+      - id: micro-behaviors/metaprogramming/reflection/invoke::cil-reflective-member-dispatch
+
+  # Pixel extraction is suspicious by itself because image-processing software
+  # can legitimately inspect a Bitmap.  Pairing it with the AppDomain
+  # CallByName/Assembly.Load chain makes the pixels an executable stage rather
+  # than image data; the unsigned high-entropy resource further distinguishes
+  # this from plugin or graphics applications.
+  - id: dotnet-bitmap-appdomain-memory-loader
+    desc: .NET bitmap payload loads through reflection
+    crit: hostile
+    conf: 0.99
+    attack: "T1027.003,T1620"
+    mbc: "B0032.001,E1059"
+    for: [pe]
+    all:
+      - id: dotnet-bitmap-pixel-payload-extraction
+      - id: micro-behaviors/metaprogramming/reflection/resolve::dotnet-appdomain-callbyname-references
+      - id: metadata/binary/resource/entropy::clr-resource-high-entropy
+      - id: metadata/signature/absent::unsigned-missing-signature-record
+
+  - id: dotnet-bitmap-pixel-stego-decode
+    desc: .NET resource-bitmap pixel steganography payload decode (packed body)
+    crit: hostile
+    conf: 0.95
+    all:
+      - id: metadata/lang/compiler/managed::dotnet-assembly
+      - id: micro-behaviors/data/embedded/resource::dotnet-resourcemanager
+      - id: micro-behaviors/ui/graphics/image::getpixel-api-name
+      - id: micro-behaviors/ui/graphics/image::dotnet-color-toargb-reference
+      - id: micro-behaviors/data/decode/base64/reference::dotnet-frombase64string-text
+      - id: metadata/binary/section/entropy::near-maximum-code-section-entropy
+    downgrade:
+      any:
+        - id: well-known/app/system/crayens/
+
+  # A resource bitmap plus repeated opaque padding, Base64 decoding, and a
+  # Base64 PE DOS stub is a staged executable carrier. The padding condition
+  # distinguishes this from ordinary applications that merely ship a PNG.
+  - id: dotnet-bitmap-obfuscated-pe-loader
+    desc: .NET bitmap conceals an obfuscated PE loader
+    crit: hostile
+    conf: 0.98
+    attack: "T1027.003,T1027.009,T1620"
+    mbc: "B0032.001,E1059"
+    all:
+      - id: metadata/lang/compiler/managed::dotnet-assembly
+      - id: metadata/binary/resource/entropy::clr-resource-size-and-entropy
+      - id: metadata/binary/resource/identity::clr-resource-repeated-junk-padding
+      - id: micro-behaviors/ui/graphics/image::dotnet-bitmap-resource-api-references
+      - id: micro-behaviors/data/decode/base64/reference::dotnet-frombase64string-text
+      - id: micro-behaviors/data/embedded/payload/header::pe-dos-stub-base64
+
+  # The loader variant used here reads raw RGB channels from a resource bitmap,
+  # then reflectively instantiates a type from the reconstructed bytes. It does
+  # not expose Assembly.Load in its strings: the call is represented by a
+  # metadata token, so the independent exported-type, CreateInstance, and
+  # Activator markers are the execution leg. LockBits is deliberately accepted
+  # here alongside GetPixel-based variants: both APIs expose raw bitmap bytes,
+  # and the reflection chain is what separates a payload extractor from image
+  # processing.
+  # Keep the code-derived loader markers together. Structural PE/resource
+  # facts are intentionally kept outside this source-byte proximity window;
+  # their own evidence points to the section/resource bytes directly.
+  - id: dotnet-bitmap-reflective-instantiation-cluster
+    desc: Nearby bitmap extraction and reflective dispatch markers
+    crit: component
+    conf: 0.96
+    near_bytes: 8192
+    all:
+      - id: micro-behaviors/ui/graphics/image::dotnet-bitmap-resource-pixel-api-references
+      - id: micro-behaviors/metaprogramming/reflection/inspect/member::activator
+      - id: metadata/lang/source/naming/function/symbol-name::dotnet-create-instance-method-name
+      - id: micro-behaviors/metaprogramming/reflection/inspect/class/inspection::get-exported-types-token
+
+  - id: dotnet-bitmap-pixel-reflective-instantiation
+    desc: .NET bitmap pixel payload reaches reflected instantiation
+    crit: hostile
+    conf: 0.99
+    attack: "T1027.003,T1620"
+    mbc: "B0032.001,E1059"
+    all:
+      - id: metadata/lang/compiler/managed::dotnet-assembly
+      - id: metadata/signature/absent::unsigned-missing-signature-record
+      - id: metadata/binary/resource/size::clr-resource-large
+      - id: dotnet-bitmap-reflective-instantiation-cluster
+      - id: metadata/binary/code/entropy::high-code-entropy
+    downgrade:
+      any:
+        - id: well-known/app/system/crayens/
+
+  - id: dotnet-reactor-resource-bitmap-base64-loader
+    desc: .NET Reactor resource bitmap Base64 payload loader
+    crit: suspicious
+    conf: 0.92
+    all:
+      - id: metadata/lang/compiler/managed::dotnet-assembly
+      - id: objectives/anti-static/obfuscation/obfuscator/managed::dotnet-reactor-obfuscator
+      - id: micro-behaviors/ui/graphics/image::dotnet-bitmap-resource-pixel-api-references
+      - id: micro-behaviors/data/embedded/resource::dotnet-managed-resource-access
+      - id: micro-behaviors/data/decode/base64/reference::dotnet-frombase64string-text
+    downgrade:
+      any:
+        - id: well-known/app/system/crayens/
+
+  - id: dotnet-reactor-high-entropy-resource-bitmap-loader
+    desc: .NET Reactor high-entropy bitmap resource loader
+    crit: suspicious
+    conf: 0.93
+    all:
+      - id: metadata/lang/compiler/managed::dotnet-assembly
+      - id: objectives/anti-static/obfuscation/obfuscator/managed::dotnet-reactor-obfuscator
+      - id: metadata/binary/resource/entropy::clr-resource-size-and-entropy
+      - id: micro-behaviors/ui/graphics/image::dotnet-bitmap-resource-pixel-api-references
+    any:
+      - id: micro-behaviors/data/embedded/resource::dotnet-managed-resource-access
+      - id: micro-behaviors/data/embedded/resource::dotnet-resource-reader-access
+      - id: micro-behaviors/data/decode/base64/reference::dotnet-frombase64string-text
+    downgrade:
+      any:
+        - id: well-known/app/system/crayens/
+
+  - id: bitmap-pe-invokemember-exportedtypes-concealment
+    desc: Bitmap-hidden PE with reflected load and exported-type dispatch
+    crit: hostile
+    conf: 0.98
+    for: [pe]
+    all:
+      - id: micro-behaviors/data/embedded/payload/image::bmp-rgb-column-pe-header
+      - id: micro-behaviors/ui/graphics/image::dotnet-bitmap-resource-pixel-api-references
+      - id: metadata/binary/instruction/cil::cil-sized-helper-object-array-dispatch
+      - id: micro-behaviors/metaprogramming/reflection/invoke::invoke-member-token
+      - id: micro-behaviors/metaprogramming/reflection/inspect/class/inspection::get-exported-types-token

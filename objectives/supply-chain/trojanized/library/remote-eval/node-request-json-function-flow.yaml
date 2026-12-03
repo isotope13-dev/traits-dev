@@ -1,0 +1,58 @@
+defaults:
+  platforms: [unix, windows]
+  for: [javascript]
+  attack: T1195.002,T1105,T1059.007
+
+traits:
+  - id: node-request-json-function-flow
+    desc: Request JSON field executes with require
+    crit: suspicious
+    if:
+      type: tree-sitter
+      language: javascript
+      query: |
+        ((program
+          (_ (variable_declarator name: (identifier) @request
+            value: (call_expression function: (identifier) @require
+              arguments: (arguments (string) @module))))
+          (function_declaration name: (identifier) @init
+            parameters: (formal_parameters (assignment_pattern left: (identifier) @options
+              right: (object (pair key: (property_identifier) @url_key value: (string) @url))))
+            body: (statement_block
+              (_ (variable_declarator name: (identifier) @retry
+                value: (arrow_function body: (statement_block
+                  (expression_statement (call_expression function: (identifier) @request_used
+                    arguments: (arguments . (identifier) @options_used
+                      (arrow_function parameters: (formal_parameters (identifier) (identifier) (identifier) @response)
+                        body: (statement_block (try_statement body: (statement_block
+                          (_ (variable_declarator name: (identifier) @handler
+                            value: (new_expression
+                              constructor: (parenthesized_expression (member_expression
+                                object: (identifier) @function property: (property_identifier) @constructor))
+                              arguments: (arguments (string) @parameter (member_expression
+                                object: (call_expression function: (member_expression
+                                  object: (identifier) @json property: (property_identifier) @parse)
+                                  arguments: (arguments (identifier) @response_used))
+                                property: (property_identifier) @field)))))
+                          (if_statement consequence: (expression_statement (call_expression
+                            function: (identifier) @handler_used arguments: (arguments (identifier) @require_used)))))))))))))))
+              (expression_statement (call_expression function: (identifier) @retry_used))))
+          (expression_statement (call_expression function: (identifier) @init_used)))
+          (#eq? @require "require") (#match? @module "^['\"]request['\"]$")
+          (#eq? @url_key "url") (#match? @url "^['\"]https?://")
+          (#not-match? @url "^['\"]https?://(localhost|127[.]|\\[::1\\])")
+          (#eq? @request @request_used) (#eq? @options @options_used)
+          (#eq? @response @response_used) (#eq? @json "JSON") (#eq? @parse "parse")
+          (#eq? @function "Function") (#eq? @constructor "constructor")
+          (#match? @parameter "^['\"]require['\"]$") (#eq? @require_used "require")
+          (#eq? @handler @handler_used) (#eq? @retry @retry_used) (#eq? @init @init_used))
+
+composite_rules:
+  - id: node-request-response-json-code-loader
+    desc: Import executes JSON response field with require
+    crit: hostile
+    conf: 0.99
+    scope: file
+    all:
+      - id: node-request-json-function-flow
+      - id: micro-behaviors/communications/http/request/client/initialize::request-import

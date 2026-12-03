@@ -26,7 +26,7 @@ def main():
     lure_pipe = 'objectives/credential-access/phishing/mfa::lua-mfa-lure-to-process-input'
     native = 'micro-behaviors/process/deploy/interpreter-command::lua-module-native-interpreter-helper'
     hidden = 'micro-behaviors/ui/window/visibility::lua-hide-window-call'
-    concealed = 'objectives/execution/payload/file-exec/command/hidden-window::lua-concealed-curl-batch-stage'
+    concealed = 'objectives/execution/file-exec/command/hidden-window::lua-concealed-curl-batch-stage'
     mail = 'objectives/lateral-movement/worm/email::wsh-outlook-address-mailer'
     cases = {}
 

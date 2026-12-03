@@ -8,7 +8,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 CLEAVE = os.environ.get('CLEAVE', str(ROOT.parent / 'cleave/target/release/cleave'))
-RULE = 'objectives/impact/dos/flood::vbs-unbounded-modal-message-loop'
+RULE = 'objectives/impact/dos/resource::vbs-unbounded-modal-message-loop'
 SOURCE = 'Do\n result = MsgBox("Try again", 0, "Prompt")\nLoop\n'
 cases = [
     ('unconditional', SOURCE, True),

@@ -1,0 +1,116 @@
+# Direct-action and resident DOS COM infectors. The bytes are the DOS
+# services themselves: find a host, write into it, or save and replace the
+# INT 21h vector. Names and campaign markers are not part of the match.
+# MOV AH,imm8 and MOV AX,imm16 are separate patterns: a hex alternative
+# shorter than 3 concrete bytes is rejected.
+defaults:
+  platforms: [windows, unix]
+  for: [dos_com, static-lib]
+  attack: T1080
+  size_max: 65536
+
+traits:
+  - id: dos-int21-create-com-intercept
+    for: [dos_com, static-lib, data]
+    desc: DOS intercepts COM creation for infection
+    crit: notable
+    conf: 0.96
+    if:
+      type: hex
+      pattern: "80 FC 3C 75 ?? FA E8 ?? ?? FB CA 02 00"
+
+  - id: dos-com-suffix-case-check
+    for: [dos_com, static-lib, data]
+    desc: DOS checks uppercase and lowercase COM suffixes
+    crit: notable
+    conf: 0.94
+    if:
+      type: hex
+      pattern: "BB 43 4F B9 63 6F 3B C3 74 ?? 3B C1 74"
+
+  - id: dos-create-write-resident-image
+    for: [dos_com, static-lib, data]
+    desc: DOS writes resident image on COM creation
+    crit: suspicious
+    conf: 0.97
+    if:
+      type: hex
+      pattern: "B4 3C B9 00 00 9C 2E FF 1E ?? ?? 2E A3 ?? ?? B4 40 2E 8B 1E ?? ?? B9 C4 03 81 E9 00 01 0E 1F BA 00 01 9C 2E FF 1E ?? ??"
+
+composite_rules:
+  # Resident infector that fetches the old vector straight from the IVT
+  # (no AH=35h) but still installs a handler filtering EXEC calls.
+  # Untyped dumps and .a-named COM bodies sniff as data.
+  - id: dos-exec-hook-infector
+    for:
+    - dos_com
+    - static-lib
+    - data
+    desc: DOS exec hook with host-write strategy
+    crit: hostile
+    conf: 0.94
+    all:
+    - id: micro-behaviors/os/msdos/interrupt/vector-hook::dos-low-copy-vector-store
+    - id: micro-behaviors/os/msdos/interrupt/vector-hook::dos-int21-exec-intercept
+    - id: objectives/impact/infect/dos/file::dos-host-altering-write-admission
+    any:
+    - id: micro-behaviors/fs/write/file/handle/int21::dos-int21-write-call
+    - id: micro-behaviors/fs/search/command::dos-int21-find-first-call
+    needs: 1
+    unless:
+    - id: micro-behaviors/fs/write/file/append::dos-encrypted-body-append-header-redirect
+
+  # Low-memory vector installation co-occurs with an E9 write-filter body.
+  # The matcher does not bind the installed address to the filter. Damaged
+  # bodies can retain both profiles while installing an invalid target.
+  - id: dos-e9-write-hook-infector
+    desc: DOS vector-install and E9 infection-filter code
+    crit: hostile
+    conf: 0.96
+    for: [dos_com, data]
+    all:
+      - id: micro-behaviors/os/msdos/interrupt/vector-hook::dos-low-copy-vector-store
+      - id: micro-behaviors/os/msdos/interrupt/vector-hook::dos-int21-e9-write-trigger
+
+  - id: dos-create-hook-com-infector
+    for: [dos_com, static-lib, data]
+    desc: DOS resident create hook writes its image to COM files
+    crit: hostile
+    conf: 0.98
+    all:
+      - id: micro-behaviors/os/msdos/interrupt/vector-hook::dos-int21-set-vector-ah
+      - id: dos-int21-create-com-intercept
+      - id: dos-com-suffix-case-check
+      - id: dos-create-write-resident-image
+
+  # COM appender patch pass on an already-open handle: read the host's
+  # first bytes, append the body at EOF, rewind, write the entry jump, and
+  # restore the timestamp. Encrypted infectors often hide only the open.
+  - id: dos-ivt-int21-resident-infector
+    for:
+    - dos_com
+    - static-lib
+    - data
+    - text
+    desc: DOS IVT hook with host-write strategy
+    crit: hostile
+    conf: 0.94
+    all:
+    - id: micro-behaviors/os/msdos/interrupt/vector-hook::dos-ivt-int21-swap
+    - id: micro-behaviors/fs/write/file/handle/int21::dos-int21-write-call
+    - id: objectives/impact/infect/dos/file::dos-host-altering-write-admission
+    needs: 1
+    any:
+    - id: micro-behaviors/os/msdos/interrupt/vector-hook::dos-int21-exec-intercept
+    - id: objectives/impact/infect/dos/interrupt/stealth::dos-int21-fcb-find-intercept
+    - id: micro-behaviors/os/msdos/interrupt/service-call::int21-dir-search-intercept
+    unless:
+    - id: micro-behaviors/fs/write/file/append::dos-encrypted-body-append-header-redirect
+
+  - id: dos-open-exec-hook
+    desc: DOS infects on open and execute
+    crit: hostile
+    conf: 0.94
+    all:
+      - id: objectives/impact/infect/dos/file::dos-cmp-open-update
+      - id: micro-behaviors/os/msdos/interrupt/service-call::dos-exec-service-compare

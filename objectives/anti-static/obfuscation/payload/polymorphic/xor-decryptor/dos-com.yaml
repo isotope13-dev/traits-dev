@@ -1,0 +1,345 @@
+# Real-mode DOS decryptor stubs emitted by mutation engines and hand-written
+# encrypted viruses: position-independent delta-offset setup (CALL $+3 / POP
+# BP / SUB BP,imm) followed by XOR/ADD/ROR loops that reveal the program's own
+# encrypted body at run time. The engines that generate these stubs live in
+# ../generator. Kit names are not matched.
+#
+# Scope: these are short, unanchored 16-bit patterns. They are only
+# meaningful where the whole file is real-mode code (dos_com) or an
+# untyped dump of one (data). Scanning `static-lib` made them fire on
+# modern x86-64 object code, whose encoding space subsumes them: an
+# `E8 00 00 00 00` RIP-relative call followed by `5B` (pop rbx) and
+# `48 81 C4 E8 00 00 00` (add rsp,0E8h) both match the delta-offset
+# stub, and REX-prefixed instructions feed the register-XOR loop —
+# libvorbisfile_linux_amd64.a in veandco/go-sdl2 was convicted as a
+# "DOS encrypted virus body" on exactly those coincidences. The one
+# DOS-in-static-lib conviction that needs static-lib scope
+# (dos-additive-encrypted-infector, now in impact/infect/virus/encrypted)
+# keeps that scope on its decoder leg, dos-additive-immediate-word-loop, and
+# requires four independent INT 21h interception shapes.
+defaults:
+  platforms: [windows, unix]
+  for: [dos_com, data]
+  size_max: 65536
+  attack: T1027.014
+
+traits:
+  # DOS-version guards can separate CALL/POP BP from its base correction.
+  - id: dos-appended-xor-bp-loop
+    desc: DOS appended fixed-key XOR loop via BP
+    crit: suspicious
+    conf: 0.99
+    for: [dos_com]
+    if:
+      type: hex
+      pattern: "93 93 93 93 90 93 E8 00 00 5D 81 ED 08 01 8D 86 24 01 B9 00 00 B3 7F 8B F8 03 F9 2E 30 1D 41 81 F9 86 07 76 F2"
+      offset: 0x834
+
+  # Ash.817 rotates the byte key by the current CX countdown on every pass.
+  # The exact entry-referenced loader is decoded by FileFacts for behavior
+  # analysis; the key byte itself is stored after the encrypted region.
+  - id: dos-countdown-rotate-xor-loop
+    desc: DOS countdown-rotated XOR decryptor loop
+    crit: suspicious
+    conf: 0.98
+    for: [dos_com]
+    if:
+      type: hex
+      pattern: "3E 8A 86 36 04 8D B6 36 01 B9 FE 02 30 04 D2 C0 46 E2 F9 C3"
+      offset: 0x16b7
+
+  # Ash.708 uses an entry-referenced, fixed-key byte XOR loop over the rest
+  # of the file. FileFacts recognizes the bounded loader and exposes the
+  # decoded body for behavior analysis.
+  - id: dos-appended-fixed-xor-bx-byte-loop
+    desc: DOS appended BX fixed-key XOR byte loop
+    crit: suspicious
+    conf: 0.99
+    for: [dos_com]
+    if:
+      type: hex
+      pattern: "E8 00 00 5D 81 ED 0B 01 8D 9E 2A 01 53 8A 86 22 01 B9 9E 02 30 07 43 E2 FB C3 ?? 58 5B 59 CD 21 5B C3"
+      offset: 0x16a9
+
+  # LR.3728.b's entry stub incrementally XORs a relocated decoder, which
+  # then reveals two bounded regions. FileFacts validates both stages and
+  # reconstructs the full COM image for ordinary behavior analysis.
+  - id: dos-two-stage-incrementing-xor-stub
+    desc: DOS incrementing-XOR relocated decoder stub
+    crit: notable
+    conf: 0.98
+    for: [dos_com]
+    if:
+      type: hex
+      pattern: "33 F6 81 C6 54 19 32 E4 80 C4 ?? B9 37 00 2E 30 24 46 80 C4 C2 E2 F7 EB 0D"
+      offset: 0x182e
+
+  # VCL.Lythium.502 captures its entry-relative address and XORs 227 words
+  # at a fixed body offset with the word stored beside the decoder.
+  - id: dos-pic-fixed-key-word-xor-copy-loop
+    desc: DOS PIC XOR word-copy decoder loop
+    crit: suspicious
+    conf: 0.99
+    for: [dos_com]
+    if:
+      type: hex
+      pattern: "8D B6 33 01 8B FE B9 E3 00 AD 33 86 12 01 AB E2 F8 C3"
+      offset: 0x152e
+
+  # Zamol.2153's resident body was independently recovered from two
+  # discontiguous regions using the key byte at 077Ah OR 35h.
+  - id: dos-discontiguous-fixed-xor-loop
+    desc: DOS decodes two regions with fixed XOR
+    crit: suspicious
+    conf: 0.99
+    for: [dos_com]
+    if:
+      type: hex
+      pattern: "9C 57 BF BD 07 2E A0 7A 07 0C 35 2E 30 05 47 81 FF 69 08 7C F6 BF 7D 00 2E 30 05 47 81 FF 27 04 7C F6 5F 9D C3"
+      offset: 0x5eb
+
+  # The loader resolves its appended payload from the entry jump, XORs
+  # 0x2D3 words with 0x9EA2 through a stack-based trampoline, and enters the
+  # decoded body. Keep this rare layout exact; it is not a key-search rule.
+  - id: dos-fixed-key-stack-word-xor
+    desc: DOS decodes appended words with fixed XOR
+    crit: suspicious
+    conf: 0.99
+    for: [dos_com]
+    if:
+      type: hex
+      pattern: "B9 (D3 02|D0 02) FA 50 E8 0D 00 FC FF (FA|9B) 06 36 58 05 02 00 50 CA 02 00 5B 8D 57 05 2E 89 17 2E 8C 4F 02 9C 2E FF 1F C3 00 2E 89 27 83 C3 2C 8B E3 58 58 35 A2 9E 50 EB 00"
+      offset: 0x16b0
+
+  # Rolling-key loop: XOR BYTE CS:[SI],AH, then reload AH from the byte just
+  # written (key = previous plaintext), INC SI / DEC CX. The key schedule
+  # lives in the two CS-prefixed accesses, not in an immediate.
+  - id: dos-rolling-xor-loop
+    desc: DOS rolling-XOR decryptor loop
+    crit: notable
+    conf: 0.9
+    if:
+      type: hex
+      pattern: "2E 30 24 [0-2] (E3|E2) [0-8] 2E 8A 24 [0-2] 46 49"
+
+  # Word decoder with a rolling key: LODSW / XOR AX,DX / ROR DX,1 / STOSW /
+  # LOOP. SI and DI may alias for in-place decoding or differ for a copy.
+  - id: dos-rolling-xor-word-loop
+    desc: DOS rolling word-XOR decryptor loop
+    crit: notable
+    conf: 0.94
+    if:
+      type: hex
+      pattern: "AD 33 C2 D1 CA AB E2 ??"
+
+  # Some rolling word-XOR decoders rotate and add the loop count into their
+  # key after each word, then store through STOSW.
+  - id: dos-rolling-xor-word-count-loop
+    desc: DOS count-mixed rolling word-XOR loop
+    crit: notable
+    conf: 0.94
+    if:
+      type: hex
+      pattern: "AD 33 C2 D1 C2 (01 CA|03 D1) AB E2 ??"
+
+  # Fixed-key word XOR copied with LODSW/STOSW and a CX loop.
+  - id: dos-fixed-key-xor-word-copy-loop
+    desc: DOS fixed-key word-XOR copy loop
+    crit: notable
+    conf: 0.92
+    if:
+      type: hex
+      pattern: "AD 33 C2 AB E2 ??"
+
+  # Fixed-key in-place decoder over CS:[BX], advancing by words and using LOOP
+  # or a conditional exit around a short backward jump.
+  - id: dos-fixed-key-xor-word-bx-loop
+    desc: DOS fixed-key XOR word loop through BX
+    crit: notable
+    conf: 0.94
+    if:
+      type: hex
+      pattern: "(2E 31 07 83 C3 02 49 74 ?? EB ??|2E 31 07 83 C3 02 E2 F8|2E 31 17 83 C3 02 E2 F8|2E 31 1F 83 C3 02 E2 F8|2E 31 2F 83 C3 02 E2 F8|2E 31 37 83 C3 02 E2 F8|2E 31 3F 83 C3 02 E2 F8|2E 31 07 43 43 E2 F9|2E 31 17 43 43 E2 F9)"
+
+  # BP-relative key byte XORed into each buffer byte via [BX] or LODSB/STOSB.
+  - id: dos-bp-relative-key-xor-byte-loop
+    desc: DOS BP-relative key byte XOR decryptor loop
+    crit: notable
+    conf: 0.94
+    if:
+      type: hex
+      pattern: "(8A 2F 3E 32 AE ?? ?? 88 2F 43 3B D8 75 F2|AC 3E 32 86 ?? ?? AA E2 F7)"
+
+  # Fixed-key loop: XOR BYTE CS:[BP+SI],imm8 over CX bytes, JCXZ/LOOP
+  # controlled, DEC CX / INC SI stepping, short JMP back to the XOR.
+  - id: dos-fixed-key-xor-loop
+    desc: DOS fixed-key XOR decryptor loop
+    crit: notable
+    conf: 0.9
+    if:
+      type: hex
+      pattern: "2E 80 32 ?? [0-2] (E3|E2) [0-8] 49 46 EB"
+
+  # In-place XOR [SI],imm8 loops sometimes self-modify the short branch byte
+  # they use as the first payload byte, then DEC DX/JNZ back to the XOR.
+  - id: dos-self-modifying-xor-si-dx-loop
+    desc: DOS self-modifying XOR [SI] decryptor loop
+    crit: notable
+    conf: 0.94
+    if:
+      type: hex
+      pattern: "80 34 ?? [0-8] 46 4A 75 ??"
+
+  # Wordwise in-place decoder with a BP-relative buffer and key. The loop
+  # advances SI by two bytes and XORs each word with DX.
+  - id: dos-fixed-key-xor-word-si-loop
+    desc: DOS in-place word-XOR decoder
+    crit: notable
+    conf: 0.94
+    if:
+      type: hex
+      pattern: "8D B6 ?? ?? [0-1] 8B 96 ?? ?? B9 ?? ?? 31 14 46 46 E2"
+
+  # A compact overlapping-word decoder XORs [SI] with an immediate, advances
+  # one byte, and counts down SP. The one-byte stride makes the loop decrypt
+  # each byte in place despite using a word XOR instruction.
+  - id: dos-fixed-key-xor-overlap-word-si-loop
+    desc: DOS overlapping-word XOR decryptor loop
+    crit: notable
+    conf: 0.94
+    if:
+      type: hex
+      pattern: "81 34 ?? ?? 46 4C 75 ??"
+
+  # Copying decoder: LODSB / XOR AL,[absolute key] / STOSB / LOOP after
+  # SI, DI and CX are initialized. The key and loop displacement vary.
+  - id: dos-xor-copy-decoder-loop
+    desc: DOS fixed-key XOR copy decoder
+    crit: notable
+    conf: 0.9
+    if:
+      type: hex
+      pattern: "BE ?? ?? 8B FE B9 ?? ?? AC 32 06 ?? ?? AA E2"
+
+  # Cascading loop: each byte is XORed with its already-decrypted predecessor
+  # (MOV AL,[SI] / MOV AH,[SI-1] / XOR AL,AH / MOV [SI],AL), walking down.
+  - id: dos-cascade-xor-loop
+    desc: DOS cascading-XOR decryptor loop
+    crit: notable
+    conf: 0.9
+    if:
+      type: hex
+      pattern: "8A 04 8A 64 FF 32 C4 88 04"
+
+  # Wordwise Cascade loop: each word is XORed with two position-dependent
+  # register keys (XOR [DI],reg16 twice), advancing one byte per pass so the
+  # word operations overlap, and counting down SP. SP as a loop counter is a
+  # decryptor tell: ordinary code counts with CX and LOOP.
+  - id: dos-register-key-word-xor-di-loop
+    desc: DOS register-keyed word-XOR decryptor loop
+    crit: notable
+    conf: 0.92
+    if:
+      type: hex
+      pattern: "31 (05|0D|15|1D|25|2D|35|3D) 31 (05|0D|15|1D|25|2D|35|3D) 47 4C 75"
+
+  # Cascade 1661 tests its encryption flag and initializes the overlapping
+  # word decoder with its 0x65a-byte body length. Displacements are relative
+  # to the position-independent image base.
+  - id: dos-cascade-1661-decoder-setup
+    desc: DOS Cascade 1661 decoder setup
+    crit: notable
+    conf: 0.98
+    if:
+      type: hex
+      pattern: "2E F6 84 93 01 01 74 0F 8D BC B6 01 BC 5A 06"
+
+  # Artem-style real-mode stubs patch a RETF byte into the XOR opcode, then
+  # execute the patched instruction as the first step of an in-place loop.
+  # The original file therefore contains RETF where the running code uses
+  # XOR [SI],AL.
+  - id: dos-patched-retf-xor-loop
+    desc: DOS patches RETF into XOR loop
+    crit: notable
+    conf: 0.97
+    if:
+      type: hex
+      pattern: "CB 04 46 3B F1 75 F9 C6 06 ?? ?? CB C3"
+
+  - id: dos-patched-retf-xor-call
+    desc: DOS patches an instruction before calling it
+    crit: notable
+    conf: 0.95
+    if:
+      type: hex
+      pattern: "C6 06 ?? ?? 30 E8 ?? ??"
+
+  # Copying word decoder: LODSW, swap bytes, XOR with a 16-bit immediate,
+  # swap back, STOSW, LOOP, then RET into the revealed body. The key is a
+  # 16-bit immediate or held in BX (XOR AX,BX); the loop displacement varies. Carried by DOS viruses that start with an
+  # HTML header, which file typing reports as html.
+  - id: dos-swapped-word-xor-copy-loop
+    desc: DOS byte-swapped word-XOR copy decoder
+    crit: suspicious
+    conf: 0.97
+    for: [dos_com, data, html]
+    if:
+      type: hex
+      pattern: "AD 86 E0 (35 ?? ??|33 C3) 86 E0 AB E2 ?? C3"
+
+composite_rules:
+  - id: dos-xor-loop-dispatch
+    desc: DOS XOR decryptor loop
+    crit: notable
+    conf: 0.9
+    any:
+      - id: dos-rolling-xor-loop
+      - id: dos-rolling-xor-word-loop
+      - id: dos-rolling-xor-word-count-loop
+      - id: dos-fixed-key-xor-word-copy-loop
+      - id: dos-fixed-key-xor-word-bx-loop
+      - id: dos-bp-relative-key-xor-byte-loop
+      - id: dos-fixed-key-xor-loop
+      - id: objectives/impact/infect/dos/encrypted-overwrite::dos-call-xor-dta-overwrite-code
+      - id: dos-self-modifying-xor-si-dx-loop
+      - id: dos-fixed-key-xor-word-si-loop
+      - id: dos-fixed-key-xor-overlap-word-si-loop
+      - id: dos-xor-copy-decoder-loop
+      - id: dos-cascade-xor-loop
+      - id: dos-register-key-word-xor-di-loop
+      - id: micro-behaviors/data/bitwise/xor-forms/instruction::dos-register-byte-xor-loop
+      - id: dos-countdown-rotate-xor-loop
+      - id: dos-appended-fixed-xor-bx-byte-loop
+      - id: dos-appended-two-stage-incrementing-xor
+      - id: dos-discontiguous-fixed-xor-loop
+      - id: dos-pic-fixed-key-word-xor-copy-loop
+
+  - id: dos-patched-retf-xor-decryptor
+    desc: DOS uses a self-modifying XOR decoder
+    crit: suspicious
+    conf: 0.96
+    all:
+      - id: dos-patched-retf-xor-loop
+      - id: dos-patched-retf-xor-call
+
+  # XOR plus an indirect entry or exception guard suggests concealment,
+  # but does not establish infection; legitimate protectors also use it.
+  - id: dos-xor-loop-with-call-or-guard
+    desc: DOS XOR loop with call or guard
+    crit: suspicious
+    conf: 0.93
+    all:
+      - id: dos-xor-loop-dispatch
+    any:
+      - id: objectives/anti-static/obfuscation/payload/polymorphic/decryptor::dos-delta-offset-dispatch
+      - id: objectives/anti-analysis/debugger-detect/exception::dos-int0-div-trigger
+      - id: metadata/binary/code/control-transfer::dos-register-setup-near-call
+
+  - id: dos-appended-two-stage-incrementing-xor
+    desc: DOS decodes an appended body through two incrementing-XOR stages
+    crit: suspicious
+    conf: 0.99
+    for: [dos_com]
+    all:
+      - id: dos-two-stage-incrementing-xor-stub
+      - id: metadata/binary/code/control-transfer::entry-near-jump-bytes

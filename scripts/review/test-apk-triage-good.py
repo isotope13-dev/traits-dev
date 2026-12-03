@@ -65,7 +65,7 @@ def main():
     wallet = 'objectives/credential-access/wallet/mnemonic::android-multi-wallet-phrase-ui-capture'
     auth = 'objectives/credential-access/capture/input::android-authenticator-ui-capture'
     vibration = 'micro-behaviors/hardware/input/vibration::dex-android-vibrate-call'
-    sms = 'micro-behaviors/communications/messaging/send::dex-sms-send-text-call'
+    sms = 'micro-behaviors/communications/messaging/send/sms::dex-sms-send-text-call'
     focus = {combined, data, system, shared, plankton, wallet, auth, vibration, sms}
     plants = member('a3d8ad248d32', 'classes2.dex')
     minion = member('0f60c23a5b24')

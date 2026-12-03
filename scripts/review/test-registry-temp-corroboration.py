@@ -8,7 +8,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 CLEAVE = os.environ.get('CLEAVE', str(ROOT.parent / 'cleave/target/release/cleave'))
-RULE = 'objectives/execution/payload/file-exec/command/chmod::postinstall-temp-dropper'
+RULE = 'objectives/execution/file-exec/command/background::postinstall-temp-dropper'
 with tempfile.TemporaryDirectory(prefix='registry-temp-') as tmp:
     for name, extra, expected in (
         ('uncorroborated', {}, 'NOT MATCHED'),

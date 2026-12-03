@@ -8,7 +8,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 CLEAVE = os.environ.get('CLEAVE', str(ROOT.parent / 'cleave/target/release/cleave'))
-RULE = 'objectives/impact/infect/binary/dos/file::dos-searched-header-and-image-write'
+RULE = 'objectives/impact/infect/dos/file::dos-searched-header-and-image-write'
 # A synthetic instruction stream: find-first, seek start, three-byte write,
 # a near call, and a second write sized using the COM load address.
 FIND = bytes.fromhex('b4 4e b9 00 00 8d 56 2b cd 21')

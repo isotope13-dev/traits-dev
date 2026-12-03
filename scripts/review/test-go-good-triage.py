@@ -63,7 +63,7 @@ func send(endpoint string) {
 
         launch = "micro-behaviors/process/thread/create::go-goroutine-launch-call"
         debugger = "micro-behaviors/process/debug/detect::go-debugger-present-helper-call"
-        hypervisor = "micro-behaviors/os/virtualization/hypervisor::go-cpuid-hypervisor-report-call"
+        hypervisor = "micro-behaviors/os/virtualization/detect::go-cpuid-hypervisor-report-call"
         timing = "micro-behaviors/time/query::go-rdtsc-delta-helper-call"
         decrypt = "micro-behaviors/crypto/decrypt/transform/call::go-lsa-decrypt-helper-call"
         read = "micro-behaviors/mem/read/arbitrary::go-readva-helper-call"
@@ -77,7 +77,7 @@ func send(endpoint string) {
         require("remote-thread.go", allocated, source_write)
         reject("unrelated-thread.go", allocated)
         require("tspkg.go", decrypt, read,
-                "objectives/credential-access/memory::go-tspkg-credential-decryption")
+                "objectives/credential-access/memory/lsass::go-tspkg-credential-decryption")
         exfil = "objectives/exfiltration/stealer/configuration/environment/process::go-env-http-exfiltration"
         require("environment-upload.go", exfil)
         reject("unrelated-environment.go", exfil,

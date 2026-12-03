@@ -1,0 +1,157 @@
+defaults:
+  platforms:
+  - linux
+  - macos
+  - windows
+  for:
+  - javascript
+  - typescript
+  attack: T1059
+traits:
+- id: node-inline-socket-shell-bridge
+  desc: Inline Node script bridges socket and shell
+  crit: notable
+  conf: 0.99
+  attack: T1059.007,T1095
+  mbc: B0030.002
+  for: [javascript, typescript, json, package.json]
+  if:
+    type: yara
+    source: |
+      rule node_inline_socket_shell_bridge {
+        strings:
+          $net = /require\s*\(\s*['"]net['"]\s*\)/
+          $cp = /require\s*\(\s*['"]child_process['"]\s*\)/
+          $connect = /\.connect\s*\(\s*\d{2,5}\s*,\s*['"][^'"]+['"]/
+          $shell = /spawn\s*\(\s*['"](\/bin\/(ba)?sh|cmd\.exe)['"]/
+          $dynamic_shell = /cmd\s*=\s*[^;]{0,120}(\/bin\/(ba)?sh|cmd\.exe)/
+          $dynamic_spawn = /spawn\s*\(\s*cmd\s*,/
+          $stdin = /\.pipe\s*\(\s*\w+\.stdin\s*\)/
+          $stdout = /\w+\.stdout\.pipe\s*\(\s*\w+(?:\.\w+)?\s*\)/
+        condition:
+          $net and $cp and $connect and $stdin and $stdout and
+          ($shell or ($dynamic_shell and $dynamic_spawn)) and filesize < 12000
+      }
+composite_rules:
+- id: cmd-shell-rfc1918-bridge
+  desc: Node cmd shell bridged to private endpoint
+  crit: hostile
+  conf: 0.95
+  all:
+  - id: micro-behaviors/fs/path/application/interpreter::cmd-exe-image-name
+  - id: micro-behaviors/communications/ip/private-range::rfc1918-host-string
+  any:
+  - id: 
+      objectives/command-and-control/reverse-shell/stream-bridge/stdio-duplex::node-net-connect-shell-pipe-bridge
+  - id: node-socket-callback-shell-bridge
+  - id: 
+      objectives/command-and-control/reverse-shell/stream-bridge/stdio-duplex::node-bash-socket-port-reverse-shell
+  - id: 
+      objectives/command-and-control/reverse-shell/stream-bridge/stdio-duplex::node-dynamic-import-reverse-shell
+
+- id: node-bash-socket-port-reverse-shell
+  desc: Node bash spawn with Socket.connect port and host
+  crit: hostile
+  conf: 0.97
+  mbc: B0030.002
+  all:
+  - id: micro-behaviors/process/create/shell/interpreter::node-spawn-bash-shell
+  - id: 
+      micro-behaviors/communications/socket/connect/attempt::socket-connect-port-host
+  - id: micro-behaviors/communications/socket/create::net-socket-connect-method
+  - id: micro-behaviors/data/parse/vocabulary::reverse-shell-terminology
+  unless:
+  - id: well-known/tool/detection/llm-scanner::llm-scanner-context
+
+- id: node-dynamic-import-reverse-shell
+  desc: Node dynamically imported command shell bridged to socket
+  crit: hostile
+  conf: 0.99
+  mbc: B0030.002
+  attack: T1059.007
+  all:
+  - id: micro-behaviors/os/module/load/name::js-computed-import
+  - id: micro-behaviors/process/create/shell/command-string/child-process::js-object-exec-call
+  - id: 
+      micro-behaviors/communications/socket/connect/tcp::node-net-socket-connect
+  - id: micro-behaviors/process/stdio/relay::node-duplex-stdio-pipe-pair
+  near_bytes: 2048
+  unless:
+  - id: well-known/tool/detection/llm-scanner::llm-scanner-context
+
+- id: node-net-connect-shell-pipe-bridge
+  desc: Node shell relays input and output streams
+  crit: hostile
+  conf: 0.99
+  mbc: B0030.002
+  all:
+  - id: micro-behaviors/communications/socket/connect/endpoint::net-connect-port
+  - id: 
+      micro-behaviors/fs/path/application/interpreter::unix-shell-executable-path
+  - id: micro-behaviors/process/stdio/relay::node-duplex-stdio-pipe-pair
+  any:
+  - id: 
+      micro-behaviors/process/create/subprocess/launch::node-command-launch-evidence
+  - id: micro-behaviors/process/create/exec::js-child-process
+  unless:
+  - id: well-known/tool/detection/llm-scanner::llm-scanner-context
+  near_bytes: 4096
+
+  downgrade:
+    scope: archive
+    any:
+    - id: well-known/tool/detection/cleave::cleave-traits-package-identity
+
+- id: node-socket-callback-shell-bridge
+  desc: Socket connection callback relays command-shell streams
+  crit: hostile
+  conf: 0.98
+  mbc: B0030.002
+  all:
+  - id: micro-behaviors/process/stdio/relay::node-socket-connect-callback-stdio
+  - id: 
+      micro-behaviors/fs/path/application/interpreter::source-command-shell-reference
+  - id: metadata/import/builtin::require-child-process
+  any:
+  - id: 
+      micro-behaviors/process/create/subprocess/launch::node-command-launch-evidence
+  - id: micro-behaviors/process/create/exec::js-child-process
+  near_bytes: 4096
+
+- id: node-socket-spawn-shell-bridge
+  desc: Node socket callback relays a spawned command shell
+  crit: hostile
+  conf: 0.99
+  mbc: B0030.002
+  attack: T1059.007,T1095
+  all:
+  - id: micro-behaviors/process/stdio/relay::connect-callback-duplex-stdio-pipes
+  - id: 
+      micro-behaviors/process/create/shell/interpreter::node-spawn-command-shell
+  - id: 
+      micro-behaviors/communications/socket/create::net-socket-connect-method
+  - id: metadata/import/builtin::require-child-process
+  any:
+  - id: micro-behaviors/communications/socket/connect/attempt::socket-connect-port-host
+  - id: micro-behaviors/communications/socket/connect/attempt::node-connect-port-host-values
+  near_bytes: 4096
+  unless:
+  - id: well-known/tool/detection/llm-scanner::llm-scanner-context
+  downgrade:
+    scope: archive
+    any:
+    - id: well-known/tool/detection/cleave::cleave-traits-package-identity
+
+- id: node-event-callback-shell-bridge
+  desc: Socket events bridge command-shell input and output
+  crit: hostile
+  conf: 0.98
+  mbc: B0030.002
+  all:
+  - id: 
+      micro-behaviors/communications/socket/connect/tcp::node-net-socket-connect
+  - id: 
+      micro-behaviors/process/create/shell/interpreter::node-spawn-command-shell
+  - id: micro-behaviors/process/stdio/write::node-data-handler-stdin-write
+  - id: micro-behaviors/process/stdio/relay::child-output-callback-relays-data
+  - id: metadata/import/builtin::require-child-process

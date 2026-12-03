@@ -1,0 +1,74 @@
+# A PE VERSIONINFO filename mismatch is a neutral provenance observation.
+# It becomes masquerade evidence only when an objective composite combines it
+# with payload-concealment or other attack-specific signals.
+defaults:
+  for: [pe]
+  platforms: [windows]
+
+traits:
+  - id: pe-basename-differs-from-original-filename
+    desc: PE basename differs from OriginalFilename
+    crit: baseline
+    conf: 0.85
+    if:
+      type: value
+      path: file.basename
+      ne: pe.version.original_filename
+      not:
+        - regex: '^[0-9]{6,}$'
+
+  # This filtered mismatch observation excludes recognized packaging contexts;
+  # it does not normalize every architecture suffix (e.g. WinRing0x64.sys).
+  # Multi-architecture release builds commonly append the target architecture
+  # to VERSIONINFO while shipping the same generic on-disk basename.  That is
+  # provenance, not masquerade; retain the mismatch observation but keep it
+  # out of loader composites that need a renamed payload signal.
+  - id: pe-original-filename-mismatch
+    desc: PE filename differs from OriginalFilename
+    crit: notable
+    conf: 0.9
+    if:
+      id: pe-basename-differs-from-original-filename
+    unless:
+      # Embedded-extractor names and WiX MSI File table keys are not deployed
+      # filenames. One basename exclusion only: numeric or content-hash
+      # extraction names, date-stamped specimen-store names
+      # (<date>_<hash>_<label>), bare content hashes, and ABI-versioned DLLs
+      # are conventional packaging or collector-assigned names, not fabricated
+      # executable identities. The unanchored hash alternative matches bare
+      # hex basenames and hashes embedded in specimen-store names alike.
+      # (^fls relaxes a 12-byte class to fit the length budget; fls-prefixed
+      # 30-char basenames are already vanishingly rare.)
+      - type: path
+        basename: true
+        regex: '(@0x[0-9a-f]+$|[0-9]*-?embedded-?[0-9a-f]+|^pe_.*0x[0-9a-f]+|^fls.{27}$|[0-9a-f]{32,})'
+      # Numeric or content-hash extraction names, date-stamped specimen-store
+      # names (<date>_<hash>_<label>), and ABI-versioned DLLs are conventional
+      # packaging or collector-assigned names, not fabricated executable
+      # identities. The hash alternative also matches bare hex basenames with
+      # no extension, the convention of content-addressed specimen stores.
+      - type: value
+        path: pe.version.original_filename
+        regex: '^[^./\\]+$'
+      - type: value
+        path: pe.version.original_filename
+        regex: '\s+(x86|x64|arm64|aarch64)$'
+      - id: known-nondeployed-filename-context
+      # dotnet publish names the apphost after the app and stamps
+      # OriginalFilename with the managed assembly (uiguide-companion.exe
+      # vs uiguide-companion.dll). The corehost PDB path is the host stub.
+      - id: well-known/lib/runtime/managed/dotnet-runtime::dotnet-singlefile-host-context
+
+composite_rules:
+  - id: known-nondeployed-filename-context
+    desc: Recognized PE extraction or release-name context
+    crit: exception
+    conf: 1.0
+    scope: outer
+    any:
+      - id: well-known/app/utility/ccleaner::ccleaner-icarus-sfx-context
+      - id: well-known/app/media/camtasia::camtasia-known-app-context
+      - id: well-known/app/media/fraunhofer-iis-mp3-acm::fraunhofer-mp3-acm-identity
+      # Action1's MSI exposes cabinet members under extraction coordinates;
+      # those container-local names are not deployed PE basenames.
+      - id: well-known/dual-use/remote-admin/action1::action1-version-resource-context

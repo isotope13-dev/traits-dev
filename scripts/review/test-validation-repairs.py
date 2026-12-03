@@ -9,7 +9,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 CLEAVE = str(Path(os.environ.get('CLEAVE', ROOT.parent / 'cleave/target/release/cleave')).resolve())
-LIKE = 'objectives/impact/ui/manipulation/social/clickjacking::coordinate-bound-like-frame-trap'
+LIKE = 'objectives/impact/ui/social/clickjacking::coordinate-bound-like-frame-trap'
 CONSTRUCTED = 'micro-behaviors/ui/controls/widget::constructed-like-iframe-coordinate-position'
 MARKUP = 'micro-behaviors/ui/controls/widget::markup-like-iframe-coordinate-position'
 AUDIT = 'objectives/evasion/security-bypass/disable-service::shell-replaces-auditd-command'

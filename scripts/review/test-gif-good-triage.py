@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 MASK = 'objectives/evasion/masquerade/image::gif-conceals-xor-pe'
 STAGE = 'objectives/execution/payload/image-map::encrypted-socket-buffer-execution'
 FAMILY = 'well-known/malware/rat/miniduke::command-backdoor'
-SINK = 'objectives/execution/exploit/command-injection::js-filename-quote-shell-breakout'
+SINK = 'objectives/execution/exploit/command-injection/breakout-literal::js-filename-quote-shell-breakout'
 
 
 def main():

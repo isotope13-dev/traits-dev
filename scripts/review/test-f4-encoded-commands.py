@@ -9,11 +9,11 @@ import subprocess
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SHELL = "objectives/execution/payload/script-eval/transformed/shell"
+SHELL = "objectives/execution/script-eval/transformed/shell"
 PIPELINE = f"{SHELL}::decoded-command-runs-remote-shell"
 HTTP_PIPELINE = f"{SHELL}::decoded-http-command-runs-remote-shell"
 POWERSHELL_PIPELINE = (
-    "objectives/execution/payload/script-eval/network/decoded::"
+    "objectives/execution/payload/network-script-eval/decoded::"
     "powershell-launches-encoded-web-pipeline"
 )
 FETCH = f"{SHELL}::python-decoded-http-command"

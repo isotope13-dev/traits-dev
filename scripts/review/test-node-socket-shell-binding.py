@@ -8,7 +8,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 CLEAVE = os.environ.get('CLEAVE', str(ROOT.parent / 'cleave/target/release/cleave'))
-RULE = 'objectives/command-and-control/reverse-shell/stream-bridge::node-bound-net-socket-shell-relay'
+RULE = 'objectives/command-and-control/reverse-shell/stream-bridge/stdio-duplex::node-bound-net-socket-shell-relay'
 SOURCE = '''var net = require('net');
 var spawn = require('child_process').spawn;
 function bridge(port, host) {

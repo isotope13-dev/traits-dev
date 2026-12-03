@@ -7,7 +7,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 CLEAVE = os.environ.get('CLEAVE', str(ROOT.parent / 'cleave/target/release/cleave'))
-RULE = 'objectives/command-and-control/backdoor/webshell/command::post-command-passthru'
+RULE = 'objectives/command-and-control/webshell/command::post-command-passthru'
 with tempfile.TemporaryDirectory(prefix='request-sink-') as tmp:
     for name, content, expected in (
         ('small.php', "<?php passthru($_POST['cmd']); ?>\n", 'MATCHED'),

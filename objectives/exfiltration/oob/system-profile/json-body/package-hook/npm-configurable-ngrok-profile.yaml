@@ -1,0 +1,87 @@
+defaults:
+  platforms: [unix, windows]
+  for: [npm, zip, package.json, javascript]
+  attack: T1041,T1082
+
+traits:
+  - id: node-profile-post-via-helper-flow
+    desc: Passes host profile to HTTP POST helper
+    for: [javascript]
+    crit: suspicious
+    conf: 0.98
+    if:
+      type: tree-sitter
+      language: javascript
+      query: |
+        ((program
+          (lexical_declaration
+            (variable_declarator name: (identifier) @os
+              value: (call_expression function: (identifier) @require_os
+                arguments: (arguments (string) @os_module)))
+            (variable_declarator name: (identifier) @http
+              value: (call_expression function: (identifier) @require_http
+                arguments: (arguments (string) @http_module))))
+          (lexical_declaration (variable_declarator name: (identifier) @endpoint
+            value: (string) @url))
+          (lexical_declaration (variable_declarator name: (identifier) @profile
+            value: (object
+              (pair value: (call_expression function: (member_expression
+                object: (identifier) @host_os property: (property_identifier) @hostname)))
+              (pair value: (call_expression function: (member_expression
+                object: (identifier) @platform_os property: (property_identifier) @platform)))
+              (pair value: (call_expression function: (member_expression
+                object: (identifier) @process property: (property_identifier) @cwd))))))
+          (function_declaration name: (identifier) @sender
+            parameters: (formal_parameters (identifier) @url_arg (identifier) @body_arg)
+            body: (statement_block
+              (_ (variable_declarator name: (identifier) @request
+                value: (call_expression
+                  function: (member_expression object: (identifier) @http_used
+                    property: (property_identifier) @request_method)
+                  arguments: (arguments (identifier) @url_used
+                    (object (pair key: (property_identifier) @method value: (string) @post))))))
+              (expression_statement (call_expression
+                function: (member_expression object: (identifier) @writer
+                  property: (property_identifier) @write)
+                arguments: (arguments (call_expression
+                  function: (member_expression object: (identifier) @json
+                    property: (property_identifier) @stringify)
+                  arguments: (arguments (identifier) @body_used)))))))
+          (expression_statement (call_expression function: (identifier) @sender_used
+            arguments: (arguments (identifier) @endpoint_used (identifier) @profile_used))) @evidence)
+          (#eq? @require_os "require") (#eq? @require_http "require")
+          (#match? @os_module "^['\"](node:)?os['\"]$")
+          (#match? @http_module "^['\"](node:)?https?['\"]$")
+          (#match? @url "^['\"]https?://")
+          (#not-match? @url "^['\"]https?://(localhost|127\\.|\\[::1\\])")
+          (#eq? @os @host_os) (#eq? @os @platform_os)
+          (#eq? @hostname "hostname") (#eq? @platform "platform")
+          (#eq? @process "process") (#eq? @cwd "cwd")
+          (#eq? @http @http_used) (#eq? @request_method "request")
+          (#eq? @method "method") (#match? @post "^['\"]POST['\"]$")
+          (#eq? @url_arg @url_used) (#eq? @body_arg @body_used)
+          (#eq? @request @writer) (#eq? @write "write")
+          (#eq? @json "JSON") (#eq? @stringify "stringify")
+          (#eq? @sender @sender_used) (#eq? @endpoint @endpoint_used)
+          (#eq? @profile @profile_used))
+
+composite_rules:
+  - id: npm-install-profile-post-helper-flow
+    desc: Install hook and host profile POST helper flow
+    crit: hostile
+    conf: 0.98
+    scope: archive
+    all:
+      - id: node-profile-post-via-helper-flow
+      - id: metadata/package/scripts/entrypoint::node-install-hook-local-script
+
+  - id: npm-install-configurable-ngrok-profile
+    desc: Install hook with host-profile POST and ngrok URL
+    crit: hostile
+    conf: 0.95
+    scope: package
+    all:
+      - id: micro-behaviors/communications/url/host/name::ngrok-free-domain-text
+      - id: micro-behaviors/communications/url/host/domain-http/literal::js-environment-url-fallback
+      - id: micro-behaviors/os/sysinfo/profile/report::node-host-query-json-post-clues
+      - id: metadata/package/scripts/entrypoint::node-install-hook-local-script

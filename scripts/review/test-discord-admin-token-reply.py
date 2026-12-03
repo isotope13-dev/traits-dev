@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 CLEAVE = os.environ.get('CLEAVE', str(ROOT.parent / 'cleave/target/release/cleave'))
 ADMIN = 'micro-behaviors/data/collection/array::hardcoded-admin-id-insert-if-absent'
 SELECT = 'micro-behaviors/communications/messaging/receive::admin-gated-target-refresh-selection'
-REPLY = 'micro-behaviors/communications/messaging/send::target-token-refresh-attachment-reply'
+REPLY = 'micro-behaviors/communications/messaging/send/attachment::target-token-refresh-attachment-reply'
 HOSTILE = 'objectives/command-and-control/backdoor/control/discord::discord-hardcoded-admin-token-control'
 SOURCE = '''
 class Bot {

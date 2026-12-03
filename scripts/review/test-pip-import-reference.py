@@ -7,7 +7,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 CLEAVE = os.environ.get('CLEAVE', '../cleave/target/release/cleave')
-RULE = 'metadata/import/package::python-pip-module-import'
+RULE = 'metadata/import/package/pypi-package::python-pip-module-import'
 with tempfile.TemporaryDirectory(prefix='pip-import-probe-') as directory:
     for name, statement, matches in [('pip', 'import pip', True), ('pipeline', 'import pipeline', False)]:
         target = Path(directory) / (name + '.py')

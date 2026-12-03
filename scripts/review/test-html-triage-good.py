@@ -10,7 +10,7 @@ import tempfile
 
 
 OVERLAY = "objectives/impact/ui/manipulation/overlay::created-hidden-like-iframe-pointer-trap"
-CLICK = "objectives/impact/ui/manipulation/social/clickjacking::"
+CLICK = "objectives/impact/ui/social/clickjacking::"
 TRAPS = {OVERLAY, CLICK + "pointer-following-like-iframe-self-removing",
          CLICK + "mousemove-tracked-like-iframe-self-removing"}
 C2 = "objectives/command-and-control/remote-command/dispatch/social-media::"

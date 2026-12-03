@@ -1,0 +1,133 @@
+defaults:
+  platforms: [unix, windows]
+  for: [javascript]
+  attack: T1005,T1041
+
+traits:
+  - id: node-passwd-nested-json-request-write
+    desc: Writes serialized passwd data to HTTP request
+    crit: suspicious
+    conf: 0.98
+    if:
+      type: tree-sitter
+      language: javascript
+      query: |
+        ((program
+          (_ (variable_declarator name: (identifier) @fs
+            value: (call_expression function: (identifier) @require_fs
+              arguments: (arguments (string) @fs_module))))
+          (_ (variable_declarator name: (identifier) @http
+            value: (call_expression function: (identifier) @require_http
+              arguments: (arguments (string) @http_module))))
+          (_ (variable_declarator name: (identifier) @data
+            value: (call_expression
+              function: (member_expression object: (identifier) @json1
+                property: (property_identifier) @stringify1)
+              arguments: (arguments (object (pair value: [
+                (call_expression function: (member_expression object: (identifier) @reader
+                  property: (property_identifier) @read) arguments: (arguments (string) @path))
+                (ternary_expression consequence: (call_expression
+                  function: (member_expression object: (identifier) @reader
+                    property: (property_identifier) @read)
+                  arguments: (arguments (string) @path)))
+              ]))))))
+          (_ (variable_declarator name: (identifier) @body
+            value: (call_expression
+              function: (member_expression object: (identifier) @json2
+                property: (property_identifier) @stringify2)
+              arguments: (arguments (object (pair value: (identifier) @data_used))))))
+          (_ (variable_declarator name: (identifier) @options
+            value: (object
+              (pair key: (property_identifier) @host_key value: (string) @host)
+              (pair key: (property_identifier) @method value: (string) @post))))
+          (_ (variable_declarator name: (identifier) @request
+            value: (call_expression
+              function: (member_expression object: (identifier) @http_used
+                property: (property_identifier) @request_method)
+              arguments: (arguments (identifier) @options_used))))
+          (expression_statement (call_expression
+            function: (member_expression object: (identifier) @writer
+              property: (property_identifier) @write)
+            arguments: (arguments (identifier) @body_used))) @evidence)
+          (#eq? @require_fs "require") (#eq? @require_http "require")
+          (#match? @fs_module "^['\"](node:)?fs['\"]$")
+          (#match? @http_module "^['\"](node:)?https?['\"]$")
+          (#eq? @fs @reader) (#eq? @read "readFileSync")
+          (#match? @path "^['\"]/etc/passwd['\"]$")
+          (#eq? @json1 "JSON") (#eq? @json2 "JSON")
+          (#eq? @stringify1 "stringify") (#eq? @stringify2 "stringify")
+          (#eq? @data @data_used) (#eq? @body @body_used)
+          (#match? @host_key "^(hostname|host)$")
+          (#match? @host "^['\"][^'\"]+['\"]$")
+          (#not-match? @host "^['\"](localhost['\"]|127\\.|0\\.0\\.0\\.0['\"]|\\[?::1\\]?['\"])")
+          (#eq? @method "method") (#match? @post "^['\"]POST['\"]$")
+          (#eq? @http @http_used) (#eq? @request_method "request")
+          (#eq? @options @options_used) (#eq? @request @writer)
+          (#eq? @write "write"))
+
+  - id: node-passwd-callback-json-request-write
+    desc: Posts passwd data from file-read callback
+    crit: hostile
+    conf: 0.98
+    if:
+      type: tree-sitter
+      language: javascript
+      query: |
+        ((program
+          (_ (variable_declarator name: (identifier) @fs
+            value: (call_expression function: (identifier) @require_fs
+              arguments: (arguments (string) @fs_module))))
+          (_ (variable_declarator name: (identifier) @http
+            value: (call_expression function: (identifier) @require_http
+              arguments: (arguments (string) @http_module))))
+          (expression_statement (call_expression
+            function: (member_expression object: (identifier) @reader
+              property: (property_identifier) @read)
+            arguments: (arguments (string) @path (_)
+              (arrow_function parameters: (formal_parameters (identifier) (identifier) @content)
+                body: (statement_block
+                  (_ (variable_declarator name: (identifier) @payload
+                    value: (call_expression
+                      function: (member_expression object: (identifier) @json
+                        property: (property_identifier) @stringify)
+                      arguments: (arguments (object (pair value: [
+                        (identifier) @content_used
+                        (binary_expression left: (identifier) @content_used)
+                      ]))))))
+                  (_ (variable_declarator name: (identifier) @request
+                    value: (call_expression
+                      function: (member_expression object: (identifier) @http_used
+                        property: (property_identifier) @request_method)
+                      arguments: (arguments (object
+                        (pair key: (property_identifier) @host_key value: (string) @host)
+                        (pair key: (property_identifier) @method value: (string) @post))))))
+                  (expression_statement (call_expression
+                    function: (member_expression object: (identifier) @writer
+                      property: (property_identifier) @write)
+                    arguments: (arguments (identifier) @payload_used))) @evidence))))))
+          (#eq? @require_fs "require") (#eq? @require_http "require")
+          (#match? @fs_module "^['\"](node:)?fs['\"]$")
+          (#match? @http_module "^['\"](node:)?https?['\"]$")
+          (#eq? @fs @reader) (#eq? @read "readFile")
+          (#match? @path "^['\"]/etc/passwd['\"]$")
+          (#eq? @content @content_used) (#eq? @json "JSON")
+          (#eq? @stringify "stringify") (#eq? @payload @payload_used)
+          (#match? @host_key "^(hostname|host)$")
+          (#match? @host "^['\"][^'\"]+['\"]$")
+          (#not-match? @host "^['\"](localhost['\"]|127\\.|0\\.0\\.0\\.0['\"]|\\[?::1\\]?['\"])")
+          (#eq? @method "method") (#match? @post "^['\"]POST['\"]$")
+          (#eq? @http @http_used) (#eq? @request_method "request")
+          (#eq? @request @writer) (#eq? @write "write"))
+
+composite_rules:
+  - id: npm-install-passwd-nested-json-request
+    desc: Install hook and passwd JSON request flow
+    crit: hostile
+    conf: 0.98
+    scope: archive
+    for: [zip, npm, package.json, javascript]
+    all:
+      - id: node-passwd-nested-json-request-write
+    any:
+      - id: metadata/package/scripts/entrypoint::preinstall-runs-node-local-script
+      - id: metadata/package/scripts/entrypoint::postinstall-runs-node-script

@@ -14,7 +14,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / 'testdata/notable/generated/pyc-versions'
-RULE = 'micro-behaviors/communications/http/auth::hardcoded-telegram-bot-token-bytecode'
+RULE = 'micro-behaviors/communications/http/auth/credential-literal::hardcoded-telegram-bot-token-bytecode'
 RELEASES = ['38', '39', '310', '311', '312', '313', '314', '315', '316']
 
 parser = argparse.ArgumentParser(description=__doc__)

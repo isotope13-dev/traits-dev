@@ -1,0 +1,72 @@
+# A local HttpListener is commonly used for development and administration.
+# It becomes a webshell when an HTTP command field is handed to PowerShell's
+# dynamic evaluator and the output is returned in the response page.
+# A listener that accepts a posted script needs further execution and response
+# evidence before it can be identified as a remote command backdoor.
+defaults:
+  platforms: [windows]
+  for: [powershell]
+  attack: T1505.003,T1059.001
+  mbc: B0030
+
+traits:
+  - id: powershell-http-command-form
+    desc: PowerShell HTTP command form
+    crit: notable
+    conf: 0.97
+    if:
+      type: text
+      regex: '(?is)<form[^>]{0,160}action=["'']?/[^>]{0,160}>.{0,500}name=["'']?command\b'
+
+  - id: powershell-request-command-eval
+    desc: PowerShell evaluates request URL command
+    crit: suspicious
+    conf: 0.99
+    if:
+      type: text
+      regex: '(?is)\$REQUEST\.Url\.Query.{0,900}Invoke-Expression[^\r\n]{0,120}\$FORMFIELD\b'
+
+  - id: powershell-http-request-body-read
+    desc: PowerShell reads HTTP request body stream
+    crit: notable
+    conf: 0.94
+    if:
+      type: text
+      regex: '(?i)\$\w{1,24}\.(InputStream|HasEntityBody)\b'
+
+composite_rules:
+  - id: powershell-httplistener-command-webshell
+    desc: PowerShell HttpListener executes request-supplied commands
+    crit: hostile
+    conf: 0.995
+    all:
+      - id: micro-behaviors/communications/http/server/managed::powershell-httplistener
+      - id: powershell-http-command-form
+      - id: powershell-request-command-eval
+
+  - id: powershell-httplistener-posted-script-exec
+    desc: PowerShell HTTP listener runs posted script in a child
+    crit: suspicious
+    conf: 0.9
+    all:
+      - id: micro-behaviors/communications/http/server/managed::powershell-httplistener
+      - id: powershell-http-request-body-read
+      - id: micro-behaviors/data/decode/base64/call::powershell-frombase64string
+      - id: micro-behaviors/fs/path/application/interpreter::powershell-executable-token
+    any:
+      - id: micro-behaviors/process/create/cmdlet::start-process-call
+      - id: micro-behaviors/process/create/subprocess/configure::powershell-processstartinfo-object
+
+  - id: powershell-wildcard-posted-script-agent
+    desc: Wildcard listener with script staging and response
+    crit: hostile
+    conf: 0.97
+    all:
+      - id: powershell-httplistener-posted-script-exec
+      - id: micro-behaviors/communications/http/server/managed::powershell-http-wildcard-prefix
+      - id: micro-behaviors/communications/http/server/managed::powershell-http-response-stream-write
+      - id: micro-behaviors/fs/write/file/full/bytes::write-all-bytes
+      - id: micro-behaviors/os/security/policy/execution-bypass::powershell-policy-bypass-text
+    any:
+      - id: micro-behaviors/process/create/subprocess/launch::powershell-diagnostics-process-start
+      - id: micro-behaviors/process/create/cmdlet::start-process-call

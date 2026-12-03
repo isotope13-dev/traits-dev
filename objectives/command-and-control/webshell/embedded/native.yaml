@@ -1,0 +1,200 @@
+# An exploit-helper payload that writes a request-driven PHP command endpoint
+# into a server's web tree. The embedded PHP and endpoint path are carrier-
+# independent; the syscall sequence below covers Python shellcraft helpers.
+defaults:
+  platforms: [unix]
+  for: [source, python]
+  attack: T1505.003
+  mbc: B0030
+
+traits:
+  # A raw HTTP body passed through a variable into PHP eval is already a
+  # complete webshell dispatch primitive. Keep this carrier-broad so native
+  # implants, generators, and compiled loaders are covered even when the PHP
+  # payload never exists as a standalone .php file.
+  - id: embedded-php-raw-input-eval
+    desc: Embedded PHP evaluates raw request body
+    crit: suspicious
+    conf: 0.99
+    platforms: [windows, unix]
+    for: [scripts, source, binaries, -php, -class, -pyc, -beam, -wasm, -static-lib]
+    if:
+      type: text
+      regex: '(?is)<\?php.{0,320}php://input.{0,320}\beval\s*\(\s*\$[A-Za-z_][A-Za-z0-9_]*'
+    downgrade:
+      any:
+        - id: well-known/tool/detection/defensive-scanner-context::published-defensive-scanner-context
+        - id: well-known/tool/detection/agent/skillspector::skillspector-regression-corpus
+        - id: well-known/tool/offensive/payload-corpus::payloadsallthethings-release-member
+        - id: metadata/path/directory::test-directory-component
+  - id: embedded-php-request-command
+    desc: Embedded PHP request-command payload
+    crit: suspicious
+    conf: 0.99
+    platforms:
+    - windows
+    - unix
+    for:
+    - scripts
+    - source
+    - -php
+    downgrade:
+      any:
+        - id: metadata/package/testing/presence/upload-fixture::javascript-upload-webshell-test-context
+        - id: metadata/lang/source/shape::python-markdown-string-module
+        - id: embedded-php-documentation-context
+        - id: well-known/tool/detection/websec-validator::websec-validator-probe-context
+    unless:
+      - id: embedded-php-test-or-corpus-context
+      - id: metadata/path/directory::test-directory-component
+      - id: metadata/package/testing/presence/scripted::perl-test-harness-file
+      - id: metadata/file/format/security-corpus::attack-test-or-docstring-source
+    if:
+      type: text
+      regex: (?is)<\?php.{0,80}\b(system|exec|passthru|eval)\b.{0,60}\$_(GET|POST|SERVER)\s*\[
+  - id: php-endpoint-file-path
+    desc: Absolute PHP endpoint file path
+    crit: component
+    conf: 0.9
+    if:
+      type: literal
+      kind: string
+      regex: '^([/A-Za-z0-9._-]+/){2,}[A-Za-z0-9._-]+\.php$'
+
+  - id: shellcraft-open-file-syscall
+    desc: Shellcode open-file syscall
+    crit: suspicious
+    conf: 0.94
+    for: [python]
+    if:
+      type: symbol
+      kind: call
+      exact: shellcraft.syscall
+      arg:
+        kind: identifier
+        name: SYS_open
+
+  - id: shellcraft-write-file-syscall
+    desc: Shellcode write-file syscall
+    crit: suspicious
+    conf: 0.94
+    for: [python]
+    if:
+      type: symbol
+      kind: call
+      exact: shellcraft.syscall
+      arg:
+        kind: identifier
+        name: SYS_write
+
+  - id: shellcraft-close-file-syscall
+    desc: Shellcode close-file syscall
+    crit: suspicious
+    conf: 0.94
+    for: [python]
+    if:
+      type: symbol
+      kind: call
+      exact: shellcraft.syscall
+      arg:
+        kind: identifier
+        name: SYS_close
+
+composite_rules:
+  - id: uploaded-php-request-command-webshell
+    desc: Client uploads a PHP request-command webshell
+    crit: hostile
+    conf: 0.99
+    attack: T1505.003,T1105
+    for: [python]
+    near_bytes: 2048
+    all:
+      - id: embedded-php-request-command
+      - id: micro-behaviors/communications/http/post/call::requests-post
+      - id: micro-behaviors/communications/http/request/multipart::python-multipart-empty-name-tuple
+      - id: micro-behaviors/fs/path/extension::python-server-script-literal
+
+  - id: memory-mapped-php-webshell
+    desc: Memory mapping receives an embedded PHP webshell
+    crit: hostile
+    conf: 0.99
+    platforms: [windows, unix]
+    for: [elf, macho, pe, c]
+    all:
+      - id: embedded-php-raw-input-eval
+      - id: micro-behaviors/mem/copy::native-memory-copy
+    any:
+      - id: micro-behaviors/mem/map::mmap
+      - id: micro-behaviors/mem/map::win32-file-mapping
+      - id: micro-behaviors/mem/map::win32-file-mapping-pair-source
+
+  - id: css-masquerading-php-webshell
+    desc: Embedded PHP webshell masquerades as created CSS
+    crit: hostile
+    conf: 0.99
+    platforms: [windows, unix]
+    for: [scripts, source, binaries, -php, -class, -pyc, -beam, -wasm, -static-lib]
+    all:
+      - id: embedded-php-raw-input-eval
+      - id: micro-behaviors/communications/http/response/status::http-201-framework-status
+      - id: micro-behaviors/communications/http/header/content-type::css-header
+
+  - id: shellcraft-php-webshell-drop
+    for: [python]
+    desc: Shellcode builder drops a request-driven PHP command webshell
+    crit: hostile
+    conf: 0.99
+    all:
+      - id: embedded-php-request-command
+      - id: php-endpoint-file-path
+      - id: shellcraft-open-file-syscall
+      - id: shellcraft-write-file-syscall
+      - id: shellcraft-close-file-syscall
+    near_bytes: 4096
+
+  - id: native-php-webshell-drop
+    desc: Native payload drops a PHP command webshell
+    crit: hostile
+    conf: 0.99
+    for: [c]
+    all:
+      - id: embedded-php-request-command
+      - id: php-endpoint-file-path
+      - id: micro-behaviors/fs/file/open/call::native-open-file-call
+      - id: micro-behaviors/fs/write/file/handle/call::native-write-file-call
+      - id: micro-behaviors/fs/file/handle::native-close-file-call
+    near_bytes: 4096
+
+  - id: shell-php-webshell-drop
+    desc: Shell script drops an embedded PHP webshell
+    crit: hostile
+    conf: 0.99
+    platforms: [windows, unix]
+    for: [shell]
+    all:
+      - id: embedded-php-request-command
+      - id: micro-behaviors/fs/write/file/redirect::shell-echo-file-write
+
+  # Test, corpus, and catalog files that quote the PHP command as inert data.
+  # One grouped exception keeps the parent's suppressor count low.
+  - id: embedded-php-test-or-corpus-context
+    for: [source, python, javascript]
+    desc: Test, corpus, or security-catalog file quotes a PHP request command
+    crit: exception
+    any:
+      - id: metadata/package/testing/corpus/labeled::inert-security-input-module
+      - id: metadata/package/testing/security-tests/scanner/cases::rust-php-taint-parser-tests
+      - id: metadata/file/catalog/pattern-rules/source-table::js-security-rule-catalog-context
+      - id: metadata/file/catalog/pattern-rules/source-table::js-exploit-playbook-catalog-context
+      - id: metadata/file/catalog/pattern-rules/source-table::js-waf-rule-documentation-catalog
+      - id: metadata/file/format/threat-intelligence::sqlite-article-corpus
+
+  - id: embedded-php-documentation-context
+    desc: Documentation contains PHP command examples
+    crit: exception
+    platforms: [windows, unix]
+    for: [python, markdown, javascript, c, shell, kotlin, text]
+    any:
+      - id: metadata/package/documentation/security-testing/methodology::fenced-security-methodology-skill
+      - id: metadata/package/documentation/security-catalog::paired-vulnerable-secure-code-fixtures
+      - id: metadata/package/documentation/source::fenced-example-walkthrough

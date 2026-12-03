@@ -22,11 +22,11 @@ recon = (repo / 'testdata/hostile/generated/ruby-bad-review/recon-helper/sample.
 identity = (repo / 'testdata/hostile/generated/ruby-bad-review/identity-staging/sample.rb').read_text()
 manifest = json.loads((repo / 'testdata/hostile/generated/hostile-seven-review/dependency-bundle/package.json').read_text())
 ids = {
- 'runner': 'objectives/execution/payload/file-exec/command/fetch::ruby-unverified-download-pty-eval-toolkit',
+ 'runner': 'objectives/execution/file-exec/command/fetch/script::ruby-unverified-download-pty-eval-toolkit',
  'pty': 'micro-behaviors/process/tty/pty::ruby-pty-shell-identity-environment-writes',
  'collector': 'objectives/credential-access/files/secret-sweep::ruby-credential-store-host-environment-inventory',
  'identity': 'micro-behaviors/communications/http/request/encoded::ruby-base64-user-platform-post-body-flow',
- 'staging': 'objectives/exfiltration/stealer/system-info/profile/host-report::ruby-encoded-user-profile-post-staging',
+ 'staging': 'objectives/exfiltration/stealer/system-info/host-report/request::ruby-encoded-user-profile-post-staging',
  'token': 'micro-behaviors/os/env/write::decoded-token-environment-assignment',
  'deps': 'metadata/package/dependencies/composition::npm-credential-store-capture-upload-dependencies',
 }

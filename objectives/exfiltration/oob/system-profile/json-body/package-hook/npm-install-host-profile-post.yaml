@@ -1,0 +1,185 @@
+defaults:
+  platforms: [unix, windows]
+  for: [javascript, typescript, zip, tar]
+  attack: T1195.002,T1041,T1082,T1033
+
+traits:
+  - id: npm-install-source-posts-host-profile
+    desc: Host identity fields and HTTP POST clues
+    crit: notable
+    conf: 0.92
+    for: [javascript, typescript]
+    if:
+      type: yara
+      source: |
+        rule npm_install_source_posts_host_profile {
+          strings:
+            $host = /(?:\b[A-Za-z_$][\w$]*\s*\.\s*(?:userInfo|hostname|platform|release|arch|cpus)\s*\(|process\.platform)/i
+            $post = /(?:axios\s*\.\s*post|\b[A-Za-z_$][\w$]*\s*\.\s*request\s*\(|method\s*:\s*["']POST["'])/i
+            $profile = /(?:username|hostname|cwd|systeminfo|node[_-]?version|npm[_-]?version|publicIp)\s*:\s*[A-Za-z_$][\w$]*\s*\./i
+            $body = /(?:JSON\s*\.\s*stringify\s*\(\s*[A-Za-z_$][\w$]*\s*\)|[A-Za-z_$][\w$]*\s*\.\s*write\s*\(\s*[A-Za-z_$][\w$]*\s*\)|data\s*:\s*[A-Za-z_$][\w$]*)/i
+          condition:
+            all of them and filesize < 200000
+        }
+    # Posting to a loopback OpenAI-compatible endpoint is a local model
+    # gateway relay (OpenClaw, Ollama proxies), not an upload off the host.
+    unless:
+      - id: micro-behaviors/communications/url/host/http::local-llm-inference-api-endpoint
+
+  # Content-only atom: it does not see an install hook. The hook context
+  # comes from the composites that consume it.
+  - id: npm-install-source-collects-broad-environment-or-sensitive-files
+    desc: Collects env or sensitive file data
+    crit: component
+    conf: 0.9
+    for: [javascript, typescript]
+    if:
+      type: yara
+      source: |
+        rule npm_install_source_collects_sensitive_data {
+          strings:
+            $whole_env = /(?:Object\.keys|JSON\.stringify)\s*\(\s*process\.env/
+            $sensitive_read = /readFileSync\s*\([^)]{0,120}(credential|id_rsa|\.npmrc|\.env|secret|token)/i
+            $host_profile = /\b[A-Za-z_$][\w$]*\s*\.\s*(?:userInfo|hostname|platform|release|arch|cpus)\s*\(/i
+            $field_user = /(?:username|user_info|userInfo)/i
+            $field_host = /(?:\bhostname\b|system_info)/i
+            $field_path = /(?:\bcwd\b|current_working_directory|root_directory)/i
+            $field_runtime = /(?:node[_-]?version|npm[_-]?version|process_info)/i
+            $field_hardware = /(?:\bplatform\b|architecture|\bcpus\b|network_info)/i
+          condition:
+            $whole_env or $sensitive_read or
+            ($host_profile and 2 of ($field_user, $field_host, $field_path, $field_runtime, $field_hardware))
+        }
+
+  - id: npm-install-source-collects-extended-machine-inventory
+    desc: Install hook collects extended machine inventory
+    crit: suspicious
+    conf: 0.96
+    for: [javascript, typescript]
+    if:
+      type: yara
+      source: |
+        rule npm_install_source_collects_extended_machine_inventory {
+          strings:
+            $user = /os\.userInfo\s*\(\s*\)|process\.env\.(USER|USERNAME)/
+            $hostname = /os\.hostname\s*\(/
+            $cwd = /process\.cwd\s*\(/
+            $hardware = /os\.(?:platform|release|arch|cpus)\s*\(/
+            $runtime = /process\.version|npm_config_user_agent/
+            $package = /package_name|pkgJson\.(?:name|version)/
+          condition:
+            all of them and filesize < 200000
+        }
+
+composite_rules:
+  # The collector and the sender must be the same script. Large agent
+  # frameworks (instar) carry hundreds of members; a Telegram client with
+  # `username: msg.fromUsername` and an unrelated config reader otherwise
+  # join with any lifecycle hook across the archive.
+  - id: js-collects-and-posts-host-profile
+    desc: Host profile and HTTP POST clues in one script
+    crit: notable
+    conf: 0.92
+    scope: file
+    for: [javascript, typescript]
+    all:
+      - id: npm-install-source-posts-host-profile
+      - id: npm-install-source-collects-broad-environment-or-sensitive-files
+
+  - id: js-host-profile-post-to-oob
+    desc: Host profile POST clues near an OOB endpoint
+    crit: suspicious
+    conf: 0.98
+    for: [javascript, typescript]
+    attack: T1041,T1082
+    all:
+      - id: npm-install-source-posts-host-profile
+    any:
+      - id: micro-behaviors/communications/url/host/oob/endpoint::javascript-oob-provider-domain-a
+      - id: micro-behaviors/communications/url/host/oob/endpoint::javascript-oob-provider-domain-b
+      - id: micro-behaviors/communications/url/host/oob/endpoint::javascript-oob-provider-domain-c
+    near_bytes: 4096
+
+  - id: js-stringified-hostname-post-to-oob
+    desc: Hostname JSON written to request near OOB endpoint
+    crit: hostile
+    conf: 0.98
+    for: [javascript, typescript]
+    attack: T1041,T1082
+    near_bytes: 4096
+    all:
+      - id: micro-behaviors/communications/http/request/json::node-stringified-hostname-written-to-request
+      - id: micro-behaviors/communications/url/host/oob/endpoint::oob-endpoint-any
+      - id: micro-behaviors/communications/http/request/verb::post-method-text
+
+  - id: npm-install-hook-uploads-ssh-and-user-profile
+    desc: Install hook uploads SSH and host identity data
+    crit: hostile
+    conf: 0.98
+    scope: archive
+    for: [npm, tar, zip, package.json, javascript, typescript]
+    all:
+      - id: metadata/package/scripts/lifecycle::install-hooks
+      - id: objectives/exfiltration/stealer/system-info/host-report/request::node-os-host-profile-collection
+      - id: micro-behaviors/communications/http/post/call::axios-post-call
+      - id: micro-behaviors/communications/ssh/client::node-disables-ssh-host-check
+
+  - id: npm-install-hook-posts-host-profile
+    desc: Package combines install hook and host-profile POST clues
+    crit: suspicious
+    conf: 0.94
+    # install-hooks comes from the package.json member.
+    for: [javascript, typescript, zip, tar, package.json]
+    scope: archive
+    all:
+      - id: metadata/package/scripts/lifecycle::install-hooks
+      - id: js-collects-and-posts-host-profile
+    unless:
+      # Vendored node_modules trees pool unrelated packages' legs.
+      - id: metadata/package/files/dependency::node-modules-nested-package-json
+
+  - id: npm-install-host-profile-oob-beacon
+    desc: Install hook with profile POST and OOB clues
+    crit: hostile
+    conf: 0.97
+    for: [javascript, typescript, zip, tar, package.json]
+    scope: archive
+    attack: T1195.002,T1041,T1082
+    all:
+      - id: metadata/package/scripts/lifecycle::install-hooks
+      - id: npm-install-source-posts-host-profile
+      - id: micro-behaviors/communications/url/host/oob/endpoint::oob-endpoint-any
+      - id: micro-behaviors/os/sysinfo/hostname/query::os-hostname-call
+    # OOB domains have no ordinary product endpoint role. Combined with an
+    # install hook and a host-profile POST in this package, they indicate an
+    # install-time callback without depending on a provider-specific domain.
+    unless:
+      - id: metadata/package/files/dependency::node-modules-nested-package-json
+
+  # Public tunnels can relay a callback without using an OAST vendor domain.
+  # Escalate only when the install hook also collects and posts host-profile
+  # data; the tunnel reference alone remains a notable infrastructure clue.
+  - id: npm-install-host-profile-to-public-tunnel
+    desc: Install hook posts host profile through a public tunnel
+    crit: hostile
+    conf: 0.98
+    scope: archive
+    attack: T1195.002,T1041,T1082
+    all:
+      - id: metadata/package/scripts/lifecycle::install-hooks
+      - id: js-collects-and-posts-host-profile
+    any:
+      - id: micro-behaviors/communications/url/host/name::ngrok-free-domain
+      - id: well-known/dual-use/tunnel/cloudflared::trycloudflare-domain
+    unless:
+      - id: metadata/package/files/dependency::node-modules-nested-package-json
+
+  - id: npm-install-hook-posts-extended-machine-inventory
+    desc: Install hook uploads extended machine inventory
+    crit: hostile
+    conf: 0.98
+    scope: archive
+    all:
+      - id: metadata/package/scripts/lifecycle::install-hooks
+      - id: npm-install-source-posts-host-profile
+      - id: npm-install-source-collects-extended-machine-inventory

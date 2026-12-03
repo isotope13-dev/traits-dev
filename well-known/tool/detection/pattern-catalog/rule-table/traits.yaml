@@ -1,0 +1,172 @@
+# Defensive tools that carry their detection patterns as source constants.
+#
+# A scanner, guardrail or audit module written in Python keeps the things it
+# hunts for in an upper-snake module constant:
+#
+#   _DANGEROUS_COMMAND_SUBSTRINGS: Final[tuple[str, ...]] = (
+#       "/dev/tcp/", "$(base64", "iptables -F", "ufw disable", "setenforce 0",
+#   )
+#
+# Every entry is a real attack string, so the impact/degrade and
+# credential-access objectives fire on the catalog exactly as they would on the
+# attack. What separates the two is the declaration: the strings are named,
+# collected, and never executed.
+#
+# Keyed on the naming convention rather than on any one tool's constant --
+# well-known/tool/detection/security-scanner already carries BLOCKED_COMMANDS
+# and BLOCKED_COMMAND_PATTERNS by exact name, which misses the next tool that
+# spells it _DANGEROUS_COMMAND_PREFIXES (bernstein) or MALICIOUS_PATTERNS.
+defaults:
+  platforms: [unix, windows]
+traits:
+  # The Rust spelling: a scanner keeps its rules as a table of tuples --
+  # (id, regex, severity, description) -- so a severity enum sits beside every
+  # attack pattern it catalogs. symbi-runtime's src/skills/scanner.rs lists its
+  # reverse-shell, exfiltration and privilege patterns exactly this way, which
+  # is why the netcat and /dev/tcp objectives fire on the scanner itself.
+  # Several entries are required: one `Severity::Critical` is an ordinary enum
+  # use, a table of them is a catalog.
+  - id: rust-scan-severity-rule-table
+    for: [rust]
+    crit: notable
+    conf: 0.92
+    size_min: 200
+    count_min: 3
+    desc: Rust scanner severity rule table
+    if:
+      # No alternation: the bare substring matches `ScanSeverity::Critical`
+      # and `Severity::Critical` alike, and `count_min` then means what it
+      # says -- three rows of a table, not three ways to spell one row.
+      type: text
+      substr: 'Severity::Critical'
+
+  - id: python-vulnerability-pattern-catalog
+    size_max: 5000000
+    desc: Python vulnerability pattern catalog
+    crit: notable
+    conf: 0.94
+    for:
+    - python
+    if:
+      type: text
+      regex: 'VULNERABILITY_PATTERNS\s*='
+
+  # A detection-rule declaration: the module states rules as data carrying
+  # severity verdicts (skilltotal's scanners list their clipper,
+  # exfiltration and hijack patterns as RuleSpec rows with
+  # `severity=Severity.*`, which is why the multi-chain address objectives
+  # fire on the scanner itself). Either half alone is weak -- one Severity
+  # use is an ordinary enum, one RuleSpec an ordinary call -- so the
+  # composite below requires both.
+  - id: rulespec-declaration
+    desc: Detection rule spec declaration
+    crit: notable
+    conf: 0.9
+    size_min: 200
+    for: [python]
+    if:
+      type: symbol
+      exact: RuleSpec
+
+  - id: severity-verdict-assignment
+    desc: Severity enum verdict assignment
+    crit: notable
+    conf: 0.9
+    size_min: 200
+    for: [python]
+    if:
+      type: text
+      regex: 'severity\s*=\s*Severity\.[A-Za-z]+'
+
+  - id: python-taint-sink-map
+    size_max: 5000000
+    desc: Python static taint sink map
+    crit: notable
+    conf: 0.96
+    for:
+    - python
+    if:
+      type: text
+      regex: '\bSINKS\s*:\s*(Dict|dict)\s*\['
+
+  - id: integration-secret-pattern-catalog
+    size_max: 5000000
+    desc: Integration secret pattern catalog
+    crit: notable
+    conf: 0.93
+    for:
+    - python
+    if:
+      type: text
+      regex: "INTEGRATION_PATTERNS[\\s\\S]{0,800}(DISCORD_TOKEN|SLACK_TOKEN|GITHUB_TOKEN)"
+
+  - id: defensive-prompt-pattern-vars
+    for: [scripts, source, documents]
+    size_max: 5000000
+    desc: Defensive prompt pattern variables
+    crit: notable
+    conf: 0.95
+    if:
+      type: text
+      regex: PROMPT_INJECTION_(PATTERNS|MARKERS)
+      case_insensitive: true
+
+  # A rule-catalogue module declares each detection as area(...) with its
+  # patterns, a counter-example tuple and a sample tuple. The attack strings
+  # are the rule text it ships, not commands the module runs.
+  - id: rule-catalogue-area-call
+    for: [python]
+    crit: notable
+    conf: 0.9
+    count_min: 10
+    desc: Rule catalogue area() declarations
+    if:
+      type: text
+      substr: 'area("'
+
+  - id: rule-catalogue-counter-field
+    for: [python]
+    crit: notable
+    conf: 0.9
+    count_min: 10
+    desc: Rule catalogue counter-example tuples
+    if:
+      type: text
+      substr: 'counter=('
+
+  - id: rule-catalogue-examples-field
+    for: [python]
+    crit: notable
+    conf: 0.9
+    count_min: 10
+    desc: Rule catalogue sample tuples
+    if:
+      type: text
+      substr: 'examples=('
+
+composite_rules:
+  # A rule-catalogue module: the three declarations above appear together in
+  # each area(...) rule entry, and nothing in ordinary Python code uses the
+  # counter= and examples= keyword pair.
+  - id: rule-catalogue-module
+    for: [python]
+    size_min: 200
+    desc: Python rule catalogue with examples and counter-examples
+    crit: exception
+    conf: 0.95
+    all:
+      - id: rule-catalogue-area-call
+      - id: rule-catalogue-counter-field
+      - id: rule-catalogue-examples-field
+  # A rule-spec table beside severity verdicts: the module declares
+  # detection rules as data, so attack-pattern strings inside it are the
+  # scanner's subject matter, not behavior of the enclosing file.
+  - id: detection-rulespec-table
+    for: [python]
+    size_min: 200
+    desc: Python detection rule spec table
+    crit: exception
+    conf: 0.95
+    all:
+      - id: rulespec-declaration
+      - id: severity-verdict-assignment

@@ -30,7 +30,7 @@ def main():
     cases = [
         ('independent.py', 'import socket, subprocess\ns = socket.socket()\ndata = s.recv(1024)\nprint(data)\nsubprocess.call("printf ok", shell=True)\n', None, 3),
         ('received.py', 'import socket, subprocess\ns = socket.socket()\ncommand = s.recv(1024).decode()\nsubprocess.call(command, shell=True)\n', REMOTE, 5),
-        ('received-system.py', 'import socket, os\ns = socket.socket()\ncommand = s.recv(1024).decode()\nos.system(command)\n', 'objectives/command-and-control/remote-command/dispatch/command::recv-result-command-execution', 5),
+        ('received-system.py', 'import socket, os\ns = socket.socket()\ncommand = s.recv(1024).decode()\nos.system(command)\n', 'objectives/command-and-control/remote-command/dispatch/command/socket::recv-result-command-execution', 5),
         ('schedule.groovy', 'class Schedule { String crontabString; String label = "ssh executor shell" }\n', None, 3),
         ('cron.groovy', 'def command = "crontab /tmp/job"\ncommand.execute()\n', CRON, 5),
         ('debug.m', '#import <Foundation/Foundation.h>\n#if defined(DEBUG) || defined(NI_DEBUG)\nint attached(int flags) { return (flags & P_TRACED) != 0; }\n#endif\n', TRACED, 3),

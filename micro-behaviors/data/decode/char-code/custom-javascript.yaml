@@ -1,0 +1,131 @@
+defaults:
+  platforms: [unix, windows]
+  for: [javascript, typescript]
+  attack: T1140
+traits:
+  - id: js-hex-pair-fromcharcode-decoder
+    desc: Decodes hex pairs into characters
+    crit: notable
+    conf: 0.94
+    # Pairwise hex decoding is neutral by itself. Execution context is supplied
+    # by objectives that combine it with remote retrieval and an eval sink.
+    if:
+      type: text
+      regex: 'String\.fromCharCode\s*\(\s*parseInt\s*\([^;\r\n]{0,100},\s*16\s*\)\s*\)'
+
+  - id: fromcharcode-large-offset-expression
+    desc: Rebuilds characters with large-offset arithmetic
+    crit: notable
+    conf: 0.96
+    # A large decimal literal subtracted by a variable is outside the normal
+    # String.fromCharCode range and is a compact runtime string decoder. Keep
+    # the atom capability-focused; execution of its result is objective
+    # evidence supplied by composites.
+    if:
+      type: text
+      regex: 'String\.fromCharCode\s*\(\s*\d{6,}\s*-\s*[A-Za-z_$][A-Za-z0-9_$]*'
+
+  - id: js-fixed-step-three-loop
+    desc: JavaScript loop increments by three
+    crit: baseline
+    conf: 0.9
+    if:
+      type: text
+      regex: 'for\s*\([^)]{1,240}\+=\s*3\s*\)\s*\{'
+
+  - id: js-octal-parseint
+    desc: parseInt parses an octal string
+    crit: notable
+    conf: 0.96
+    unless:
+      - id: metadata/build/minifier::js-large-minified-bundle
+    if:
+      type: symbol
+      kind: call
+      exact: parseInt
+      arg:
+        index: 1
+        kind: number
+        value: 8
+
+  - id: js-charcode-byte-mask
+    desc: Masks character code to one byte
+    crit: notable
+    conf: 0.94
+    if:
+      type: text
+      regex: '\.charCodeAt\([^)]{0,60}\)\s*&\s*(255|0xff)\b'
+
+  - id: js-multi-charcode-decoder
+    desc: Repeated multi-argument fromCharCode calls
+    crit: notable
+    conf: 0.9
+    count_min: 5
+    if:
+      type: text
+      # Keep both arguments inside the same call. The former dot wildcard
+      # crossed a closing parenthesis and counted commas in following code.
+      regex: 'String\.fromCharCode\([^)]{0,80},[^)]{0,80}\)'
+    not:
+      - substr: "String.fromCharCode(Number.parseInt(v.slice(1)"
+      - substr: "bytesToString:function(n){for(var x=[],e=0;e<n.length;e++)x.push("
+      - substr: "/*! markdown-it 14.1.0 https://github.com/markdown-it/markdown-it"
+      - substr: 'String.fromCharCode(55349,56320+'
+
+  - id: js-offset-array-fromcharcode-decode
+    desc: Rebuilds characters from offset array values
+    crit: notable
+    conf: 0.95
+    # Indexed character-code helpers occur in both benign bundles and
+    # script decoders; keep the operation neutral and let surrounding
+    # execution context determine intent.
+    if:
+      type: text
+      regex: 'String\.fromCharCode\([^)]{0,50}\[[A-Za-z_$][\w$]*\]\s*[+-]\s*\d{1,3}\s*[),]'
+
+  # Signed modulo wraps a running value into a fixed range: ((x % N) + N) % N.
+  # Angle, index, and clock arithmetic use it too, so the atom is a component.
+  # Only the composite below turns it into decoder evidence with a character
+  # rebuild in the same window.
+  - id: js-signed-modulo-normalize
+    desc: Signed modulo wraps a value into range
+    crit: component
+    conf: 0.8
+    if:
+      type: text
+      regex: '\)\s*\+\s*\d{2,4}\)\s*%\s*\d{2,4}'
+
+composite_rules:
+  # Signed-modulo rolling-key decoders rebuild each character from a code
+  # unit with fromCharCode while stepping a coefficient table. The window keeps
+  # the character rebuild and the modular step in one routine.
+  - id: js-mod-normalized-charcode-decoder
+    desc: Rebuilds characters through signed modulo arithmetic
+    crit: notable
+    conf: 0.9
+    near_bytes: 512
+    all:
+      - id: js-signed-modulo-normalize
+      - id: micro-behaviors/data/string/conversion::fromcharcode-call
+
+  - id: js-octal-charcode-loop
+    desc: Octal loop rebuilds chars with fromCharCode
+    crit: notable
+    conf: 0.96
+    near_bytes: 512
+    all:
+      - id: js-fixed-step-three-loop
+      - id: js-octal-parseint
+      - id: micro-behaviors/data/string/conversion::fromcharcode-call-text
+
+  - id: js-charcode-mask-unescape-decoder
+    desc: CharCode mask near JavaScript unescape
+    crit: notable
+    conf: 0.96
+    # A line-based window turns a large one-line vendor routine (for example
+    # MD5's UTF-8 helper) into a decoder match. Byte proximity keeps the
+    # observation tied to a compact decode expression instead.
+    near_bytes: 256
+    all:
+      - id: js-charcode-byte-mask
+      - id: micro-behaviors/data/decode/url::js-unescape-call

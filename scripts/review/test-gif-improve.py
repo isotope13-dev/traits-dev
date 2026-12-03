@@ -12,9 +12,9 @@ MAGIC = 'metadata/file/magic/identity::gif-magic-header'
 TAG = 'micro-behaviors/data/embedded/payload/media::php-open-tag-in-media'
 CALL = 'micro-behaviors/data/embedded/payload/media::php-request-command-call'
 PIPE = 'micro-behaviors/data/embedded/payload/media::php-request-pipe-command-call'
-COMMAND = 'objectives/command-and-control/backdoor/webshell/command::media-php-request-command-webshell'
-EVAL = 'objectives/command-and-control/backdoor/webshell/eval::media-php-request-eval-webshell'
-OLD = 'objectives/command-and-control/backdoor/webshell/exec::media-php-command-webshell'
+COMMAND = 'objectives/command-and-control/webshell/command::media-php-request-command-webshell'
+EVAL = 'objectives/command-and-control/webshell/eval::media-php-request-eval-webshell'
+OLD = 'objectives/command-and-control/webshell/exec::media-php-command-webshell'
 BASE = bytes.fromhex('47494638396101000100800000000000ffffff2c00000000010001000002024401003b')
 
 
@@ -43,7 +43,7 @@ def main():
         cases[name] = data, set(required), set(forbidden), no_hostile
 
     add('fake-prefix.gif', b'GIF89a\n<?php system($_POST["task"]); ?>',
-        ['objectives/command-and-control/backdoor/webshell/embedded::gif-prefixed-php-command-webshell',
+        ['objectives/command-and-control/webshell/embedded::gif-prefixed-php-command-webshell',
          'objectives/evasion/masquerade/extension-mismatch::gif-prefixed-php-as-image'])
     add('ordinary89.gif', BASE, [MAGIC], no_hostile=True)
     add('ordinary87.gif', b'GIF87a' + BASE[6:], [MAGIC], no_hostile=True)

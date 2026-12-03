@@ -1,0 +1,149 @@
+defaults:
+  platforms: [unix]
+  attack: T1489
+  mbc: B0047
+  for: [shell]
+traits:
+  - id: miner-process-kill-primary
+    desc: Kills xmrig/kworkerds miner processes
+    crit: suspicious
+    conf: 0.95
+    if:
+      type: text
+      regex: kill[^;]{0,30}(xmrig|kworkerds)
+  - id: miner-process-kill-secondary
+    desc: Kills cryptonight miner processes
+    crit: suspicious
+    conf: 0.95
+    if:
+      type: text
+      regex: kill[^;]{0,30}cryptonight
+  - id: competitor-path-removal
+    desc: Removes known malware paths
+    crit: suspicious
+    conf: 0.9
+    if:
+      type: text
+      regex: rm\s+-rf?\s+(/tmp/kworkerds|/var/tmp/xmrig|/tmp/systemd|/tmp/java)
+  # A kill or removal names the miner on the same command line. `mine` must
+  # end a word: the letters also sit inside `adminer`.
+  - id: docker-container-kill-miner-xmr-mine
+    desc: Kills Docker containers mentioning xmr or mine
+    crit: suspicious
+    conf: 0.8
+    if:
+      type: text
+      regex: 'docker\s+(kill|rm)\b[^\r\n;]{0,30}(xmr|mine)\b'
+  # A listing that greps for the miner name kills nothing by itself. Only a
+  # pipeline that ends in kill or rm acts on the matched containers.
+  - id: docker-ps-pipeline-kill-miner-xmr-mine
+    desc: Docker listing for miners piped to kill
+    crit: suspicious
+    conf: 0.8
+    if:
+      type: text
+      regex: 'docker\s+ps\b[^\r\n;]{0,30}(xmr|mine)\b[^\r\n;]{0,60}\b(kill|rm)\b'
+  - id: docker-container-kill-miner-monero
+    desc: Kills Docker containers with monero clues
+    crit: suspicious
+    conf: 0.8
+    if:
+      type: text
+      regex: docker\s+(ps|kill|rm)[^\r\n;]{0,30}monero
+  - id: docker-container-kill-secondary
+    desc: Docker command with crypto keyword
+    crit: notable
+    conf: 0.8
+    if:
+      type: text
+      regex: docker\s+(ps|kill|rm)[^\r\n;]{0,30}crypto
+  - id: mining-pool-kill-primary
+    desc: "Kills mining pool connections"
+    crit: suspicious
+    conf: 0.95
+    if:
+      type: text
+      regex: pkill[^;]{0,50}(moneropool|xmrpool)
+  - id: mining-pool-kill-secondary
+    desc: 'Kills mining pool connections'
+    crit: suspicious
+    conf: 0.95
+    if:
+      type: text
+      regex: grep[^;]{0,50}(stratum\.f2pool|monerohash)
+composite_rules:
+  - id: miner-process-kill
+    desc: Kills known miner processes
+    crit: suspicious
+    conf: 0.95
+    any:
+      - id: miner-process-kill-primary
+      - id: miner-process-kill-secondary
+
+  - id: docker-container-kill
+    desc: Kills Docker containers
+    crit: notable
+    conf: 0.8
+    any:
+      - id: docker-container-kill-miner-xmr-mine
+      - id: docker-ps-pipeline-kill-miner-xmr-mine
+      - id: docker-container-kill-miner-monero
+      - id: docker-container-kill-secondary
+
+  - id: mining-pool-kill
+    desc: Kills mining pool connections
+    crit: suspicious
+    conf: 0.95
+    any:
+      - id: mining-pool-kill-primary
+      - id: mining-pool-kill-secondary
+
+  - id: miner-botkill
+    desc: Cryptominer botkill behavior
+    crit: hostile
+    conf: 0.95
+    near_lines: 30
+    all:
+      - id: micro-behaviors/process/terminate/kill::mass-pkill
+      - id: miner-process-kill
+      - id: micro-behaviors/fs/delete/directory::mass-tmp-removal
+      - id: competitor-path-removal
+
+  - id: miner-botkill-alt
+    desc: Cryptominer botkill (ps pattern)
+    crit: hostile
+    conf: 0.95
+    near_lines: 30
+    all:
+      - id: micro-behaviors/process/terminate/kill::mass-kill-pattern
+      - id: miner-process-kill
+      - id: micro-behaviors/fs/delete/directory::mass-tmp-removal
+      - id: competitor-path-removal
+
+  # `killall` and the miner name are often split across a name table and the
+  # call (`killall -9 " .. name`). The shell regex that wants them on one
+  # line never sees that. Twelve lines is enough for the table plus the call.
+  - id: script-killall-named-miner
+    desc: Script killall targets a named miner
+    crit: hostile
+    conf: 0.96
+    for: [lua, shell, python, perl, ruby, php, scripts]
+    near_lines: 12
+    all:
+      - id: micro-behaviors/process/terminate/command::killall-with-signal
+      - id: well-known/app/finance/xmrig::xmrig-product
+    unless:
+      - id: well-known/tool/detection/pattern-catalog/command-guard::command-pattern-guard-catalog
+
+  # Removes a rival's known paths and scrubs its cron entries while targeting
+  # its processes: competitor cleanup before installing a replacement.
+  - id: competitor-cleanup-cron-scrub
+    desc: Removes rival malware paths and cron entries
+    crit: hostile
+    conf: 0.95
+    all:
+    - id: competitor-path-removal
+    - id: micro-behaviors/os/autorun/cron/modify::crontab-sed-removal
+    any:
+    - id: micro-behaviors/process/enumerate/grep::ps-grep-targeting
+    - id: micro-behaviors/fs/attributes/chattr::chattr-command

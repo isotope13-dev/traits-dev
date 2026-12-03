@@ -16,12 +16,12 @@ import subprocess
 
 
 ROOT = Path(__file__).resolve().parents[2]
-NETWORK = "objectives/execution/payload/interpreter-stdin/network/shell"
-REVERSED = "objectives/execution/payload/script-eval/transformed/shell::js-reversed-command-runs-remote-shell"
+NETWORK = "objectives/execution/interpreter-stdin/network/shell"
+REVERSED = "objectives/execution/script-eval/transformed/shell::js-reversed-command-runs-remote-shell"
 CASES = {
-    "hostile/raw-ip-postinstall/package.json": f"{NETWORK}::postinstall-raw-ip-fetch-into-shell",
-    "hostile/raw-ip-preinstall/package.json": f"{NETWORK}::preinstall-raw-ip-fetch-into-shell",
-    "hostile/raw-ip-exec.cjs": f"{NETWORK}::node-curl-pipe-shell-exec",
+    "hostile/raw-ip-postinstall/package.json": f"{NETWORK}/command::postinstall-raw-ip-fetch-into-shell",
+    "hostile/raw-ip-preinstall/package.json": f"{NETWORK}/command::preinstall-raw-ip-fetch-into-shell",
+    "hostile/raw-ip-exec.cjs": f"{NETWORK}/process-call::node-curl-pipe-shell-exec",
     "hostile/reversed-command.cjs": REVERSED,
     "hostile/reversed-wget-command.cjs": REVERSED,
     "suspicious/private-ip-postinstall/package.json": None,

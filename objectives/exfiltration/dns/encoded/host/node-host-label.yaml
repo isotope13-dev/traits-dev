@@ -1,0 +1,107 @@
+# Bind standard imports, hostname source and actual DNS-query argument.
+# Import aliases, variable names, method variants and domains may vary.
+#
+# Value provenance, not tree shape: the resolver's argument derives from
+# `Buffer.from(<hostname>).toString("hex")` through any binding, `.slice()`
+# or concatenation. The former tree-sitter query unrolled each of those shapes
+# by hand and walked every top-level statement for 5 s per minified bundle.
+defaults:
+  platforms: [unix, windows]
+  for: [javascript, typescript]
+  attack: T1048.003,T1082
+composite_rules:
+  - id: node-hex-host-identifier-dns-query
+    desc: Sends hex-encoded hostname in DNS queries
+    crit: suspicious
+    conf: 0.98
+    all:
+      - id: metadata/import/npm/os
+      - id: metadata/import/npm/dns
+      - id: micro-behaviors/communications/dns/resolver/invocation::node-hex-buffer-query
+    any:
+      - id: micro-behaviors/os/sysinfo/hostname/transform::node-hostname-buffer
+
+  - id: node-hex-hostname-dns-beacon
+    desc: Hex-encoded hostname exfiltrated through DNS A query
+    crit: hostile
+    conf: 0.97
+    mbc: E1041
+    near_bytes: 2048
+    all:
+      - id: micro-behaviors/communications/dns/resolver/invocation::node-hex-buffer-query
+      - id: micro-behaviors/communications/dns/resolver/record::dns-resolve4
+    any:
+      - id: micro-behaviors/os/sysinfo/hostname/transform::node-hostname-buffer
+      - id: micro-behaviors/os/sysinfo/hostname/query::node-inline-os-hostname-call
+
+  # DNS lookup of a hostname-derived label is only suspicious by itself.
+  # Combining that data flow with an OAST destination establishes disclosure.
+  - id: node-hex-hostname-oast-dns-exfil
+    desc: Exfiltrates hex hostname through OAST DNS
+    crit: hostile
+    conf: 0.99
+    mbc: E1041
+    all:
+      - id: node-hex-host-identifier-dns-query
+      - id: micro-behaviors/communications/dns/resolver/address::dns-lookup-call
+      - id: micro-behaviors/communications/url/host/oob/endpoint::oob-endpoint-any
+
+  - id: node-hex-hostname-in-oob-http-host
+    desc: Hex hostname in request host near OOB endpoint
+    crit: hostile
+    conf: 0.98
+    near_bytes: 4096
+    all:
+      - id: node-hex-hostname-in-http-request-host
+      - id: micro-behaviors/communications/url/host/oob/endpoint::oob-endpoint-any
+
+
+traits:
+  - id: node-hex-hostname-in-http-request-host
+    desc: Hex hostname used in HTTP request host
+    crit: suspicious
+    conf: 0.97
+    if:
+      type: tree-sitter
+      language: javascript
+      query: |
+        ((program
+          (lexical_declaration (variable_declarator name: (identifier) @http
+            value: (call_expression function: (identifier) @require_http
+              arguments: (arguments (string (string_fragment) @http_module)))))
+          (lexical_declaration (variable_declarator name: (identifier) @os
+            value: (call_expression function: (identifier) @require_os
+              arguments: (arguments (string (string_fragment) @os_module)))))
+          (lexical_declaration (variable_declarator name: (identifier) @host
+            value: (call_expression function: (member_expression object: (identifier) @os_used property: (property_identifier) @hostname))))
+          (function_declaration name: (identifier) @encoder parameters: (formal_parameters (identifier) @input)
+            body: (statement_block (return_statement (call_expression
+              function: (member_expression object: (call_expression
+                function: (member_expression object: (identifier) @buffer property: (property_identifier) @from)
+                arguments: (arguments (identifier) @used_input)) property: (property_identifier) @tostring)
+              arguments: (arguments (string (string_fragment) @hex))))))
+          (lexical_declaration (variable_declarator name: (identifier) @options
+            value: (object (pair key: (property_identifier) @hostkey value: (template_string
+              (template_substitution (call_expression function: (identifier) @encoder_used
+                arguments: (arguments (identifier) @host_used))) (string_fragment) @suffix)))))
+          (lexical_declaration (variable_declarator value: (call_expression
+            function: (member_expression object: (identifier) @http_used property: (property_identifier) @request)
+            arguments: (arguments (identifier) @options_used)))))
+          (#eq? @require_http "require")
+          (#eq? @require_os "require")
+          (#match? @http_module "^(node:)?https?$")
+          (#match? @os_module "^(node:)?os$")
+          (#eq? @http @http_used)
+          (#eq? @os @os_used)
+          (#eq? @hostname "hostname")
+          (#eq? @host @host_used)
+          (#eq? @encoder @encoder_used)
+          (#eq? @input @used_input)
+          (#eq? @buffer "Buffer")
+          (#eq? @from "from")
+          (#eq? @tostring "toString")
+          (#eq? @hex "hex")
+          (#eq? @hostkey "hostname")
+          (#match? @suffix "^\\.")
+          (#eq? @request "request")
+          (#eq? @options @options_used))

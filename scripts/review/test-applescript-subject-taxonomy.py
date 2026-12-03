@@ -26,7 +26,7 @@ with tempfile.TemporaryDirectory(prefix='applescript-subject-') as tmp:
         'micro-behaviors/os/module/load/path::load-script-posix-file',
         'micro-behaviors/communications/url/open::open-location-cmd',
         'micro-behaviors/os/handler/open::open-g-flag',
-        'micro-behaviors/process/create/shell/command-string::shell-command-text-reference',
+        'micro-behaviors/process/create/shell/command-string/apple-event::shell-command-text-reference',
         'well-known/app/system/apple/macos-system-binaries::osacompile-cmd',
     }
     assert expected <= ids, expected - ids

@@ -427,6 +427,10 @@ repository operation even when a shell supplies the interface.
   and dispatch. `os/kernel/driver` covers driver loading.
   `os/application/target` groups named target applications by their function.
   Mentioning a browser in a target list does not identify the scanned program.
+- Under `process/hook/interception`, use `command` for shell command-name
+  overrides and exported command functions, `symbol` for dynamic symbol
+  interposition, `native` for machine-code and import-table hooks, and `runtime`
+  for language runtime and method interception.
 - `time/{query,sleep,timing,schedule}` distinguishes reading a clock, waiting,
   testing elapsed time, and scheduling. An analysis-specific timing gate can
   indicate an objective.
@@ -465,6 +469,9 @@ both remain unknown.
   binding. A route string, a POST, or a hunting query that describes theft
   supplies too little alone. Use a transport branch when the evidence
   distinguishes the carrier and leaves the item open.
+- Under `exfiltration/dns/encoded`, use `host` for host or user identity and
+  local execution context, `secret` for credentials or environment contents,
+  and `payload` when the encoded data is not identified.
 - Under `exfiltration/stealer`, ask what item the rule requires to leave. A
   selected private key remains a key whether read from a file, environment, or
   keychain. A complete credential database is a record. A whole environment
@@ -477,7 +484,7 @@ both remain unknown.
   [Leaves](#leaves).
 
 A host profile sent by webhook during package install belongs under
-`exfiltration/stealer/system-info/profile`. The webhook and install hook remain
+`exfiltration/stealer/system-info/host-report`. The webhook and install hook remain
 supporting evidence.
 
 ##### Acquisition keys
@@ -655,15 +662,16 @@ carries an install id. A language or platform alone does not choose a child.
 
 - `execution/payload` follows the sink. Use `process-inject` for execution in
   another process, `image-map` for a local image mapped for execution,
-  `memory-branch` for local transfer into executable memory, `module-load` for a
-  loaded module, `script-eval` for source evaluation, and `interpreter-stdin`
-  for source passed to an interpreter by stdin.
+  `memory-branch` for local transfer into executable memory and `module-load`
+  for a loaded module. Use `execution/interpreter-stdin` for source passed to
+  an interpreter by stdin, `execution/script-eval` for source evaluation, and
+  `execution/payload/network-script-eval` for network response evaluation.
 - Under `execution/payload/memory-branch/shellcode`, use `source` when source
   syntax and source-level call relationships distinguish the loader. Use
   `runtime` when native or binary facts, runtime API sequences, or execution
   status evidence distinguish it. Keep the split based on the evidence needed
   for the claim, so a source-level native API chain stays under `source`.
-- Under `execution/payload/interpreter-stdin/network`, `shell` covers fetched
+- Under `execution/interpreter-stdin/network`, `shell` covers fetched
   content passed through a shell pipeline or shell command. `interpreter`
   covers CLI pipelines that feed a language interpreter such as Node, Python,
   or Perl. `stream` covers application APIs that supply response data through
@@ -674,7 +682,7 @@ carries an install id. A language or platform alone does not choose a child.
   `embedded` for a resource, `transformed` for reconstructed input, and `input`
   when origin remains open. Loading a decoded network response still identifies
   the network source.
-- Under `execution/payload/file-exec`, `command` requires shell-mediated launch,
+- Under `execution/file-exec`, `command` requires shell-mediated launch,
   `spawn` a child-process API, `replace` image replacement, and `installer` an
   installer transaction. The `detached` children distinguish
   `archive-extraction`, `remote-download`, `install-hook`, `runtime-loader`, and
@@ -701,7 +709,7 @@ carries an install id. A language or platform alone does not choose a child.
   this order. Use `dev-tcp`, `netcat`, `pty`, `fd-redirect`, then
   `stream-bridge`. Inherited descriptors and explicit copying between streams
   are different mechanisms.
-- In `command-and-control/backdoor/webshell/request`, loading code wins over
+- In `command-and-control/webshell/request`, loading code wins over
   evaluation, which wins over OS command execution. Use `code-load`, `eval`, or
   `command` accordingly. With only the input surface, choose `query`, `body`,
   `form`, `header`, `cookie`, or `parameter`. In a tunnel, SOCKS framing wins
@@ -1065,7 +1073,7 @@ detection. Recheck the matcher's file-type cap and the compatibility of
 composite legs with their scope after a move.
 [Targets](RULES.md#targets) and [scope and proximity](RULES.md#scope-and-proximity)
 
-The authoring budget leaves room below cleave's 93-rule ceiling. Strict
+The authoring budget leaves room below cleave's 90-rule ceiling. Strict
 validation also checks width, depth, names, and fragmentation. More than 150
 immediate children triggers a width finding. Depth is counted below the kingdom
 and reviewed past five ranks. In behavior and objective branches, ten or more

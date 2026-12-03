@@ -11,11 +11,11 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 IDS = {
     'loader': {
-        'objectives/execution/payload/file-exec/detached/runtime-loader::ruby-detached-unverified-temp-stage',
+        'objectives/execution/file-exec/detached/runtime-loader::ruby-detached-unverified-temp-stage',
         'objectives/evasion/process/hidden/execution::ruby-remote-stage-null-stdio-detachment',
     },
     'portal': {
-        'objectives/execution/exploit/command-injection::ruby-portalname-command-injection-module',
+        'objectives/execution/exploit/command-injection/exploit-delivery::ruby-portalname-command-injection-module',
         'objectives/evasion/masquerade/image::ruby-exploit-shell-upload-as-jpeg',
     },
     'couch': {
@@ -50,7 +50,7 @@ def main():
     portal = (base / 'portalname-exploit.rb').read_text()
     couch = (base / 'couchdb-exploit.rb').read_text()
     wan = (ROOT / 'testdata/hostile/generated/wan-credential-injection/setwan-substitution.rb').read_text()
-    injection = {'objectives/execution/exploit/command-injection::ruby-portalname-command-injection-module'}
+    injection = {'objectives/execution/exploit/command-injection/exploit-delivery::ruby-portalname-command-injection-module'}
     image = IDS['portal'] - injection
     cases = {
         'loader.rb': (loader, IDS['loader'], set()),

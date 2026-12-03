@@ -14,7 +14,7 @@ STREAM = "micro-behaviors/fs/write/stream::node-write-stream-executable-mode"
 EXEC = "micro-behaviors/fs/chmod/executable/mode::node-chmod-make-executable"
 FACTOR = "micro-behaviors/communications/http/request/body/credential::js-login-body-twofactor-assignment"
 BIN = "metadata/package/entrypoint/command::bin-field-declared"
-DROPPER = "objectives/execution/payload/file-exec/spawn/runtime::node-passworded-archive-pe-dropper"
+DROPPER = "objectives/execution/file-exec/spawn/archive::node-passworded-archive-pe-dropper"
 
 
 def main():

@@ -7,7 +7,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 CLEAVE = os.environ.get('CLEAVE', str(ROOT.parent / 'cleave/target/release/cleave'))
-CONFIG = 'micro-behaviors/process/config/launch::rust-wscript-command'
+CONFIG = 'micro-behaviors/process/config/launch/command::rust-wscript-command'
 EXEC = 'micro-behaviors/process/create/subprocess/reference::shell-execution-comp'
 with tempfile.TemporaryDirectory(prefix='script-host-config-') as tmp:
     path = Path(tmp) / 'main.rs'

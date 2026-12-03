@@ -14,7 +14,7 @@ args = parser.parse_args()
 shortcut = 'objectives/persistence/login/startup/shortcut::windows-shortcut-obfuscated-argument-inject'
 root_shell = 'objectives/privilege-escalation/elevation-control/setuid/shell::compiled-root-shell-history-suppression'
 ssh_log = 'objectives/credential-access/capture/input::ssh-client-plaintext-password-logging'
-php_template = 'objectives/command-and-control/backdoor/webshell/embedded::phpsploit-header-eval-backdoor-template'
+php_template = 'objectives/command-and-control/webshell/embedded::phpsploit-header-eval-backdoor-template'
 shell_source_id = 'micro-behaviors/process/interpreter/eval/source::shell-source-command'
 shortcut_source = '''import os
 for root, dirs, files in os.walk("."):

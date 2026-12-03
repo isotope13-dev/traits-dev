@@ -1,0 +1,239 @@
+# A fixed-address fetch and chmod are clues. A separate structural rule
+# binds the fetched output to the chmod target before claiming the relation.
+defaults:
+  platforms: [unix]
+  for: [shell]
+  attack: T1105
+
+traits:
+  - id: shell-curl-output-chmod-binding
+    desc: Curl output and chmod target are identical
+    crit: notable
+    conf: 0.95
+    unless:
+      - id: metadata/lang/source/naming/function/command::shell-curl-function-definition
+      - {type: symbol, kind: function, exact: chmod}
+    if:
+      type: tree-sitter
+      language: shell
+      query: |
+        ([
+          (program
+            (command name: (command_name) @client
+              argument: (word) @output_flag . argument: (_) @destination) @download
+            .
+            (command name: (command_name) @chmod
+              argument: (word) @mode . argument: (_) @armed))
+          (list
+            (command name: (command_name) @client
+              argument: (word) @output_flag . argument: (_) @destination) @download
+            (command name: (command_name) @chmod
+              argument: (word) @mode . argument: (_) @armed))
+        ] @sequence
+          (#eq? @client "curl")
+          (#match? @download "https?://")
+          (#match? @download "(^|\\s)['\\x22]?(https?://[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}|--(resolve|connect-to))")
+          (#not-match? @download "(^|[:/])(127\\.|10\\.|192\\.168\\.|172\\.(1[6-9]|2[0-9]|3[01])\\.|169\\.254\\.|localhost|\\[::1\\])")
+          (#match? @output_flag "^(-o|--output)$")
+          (#eq? @chmod "chmod")
+          (#match? @mode "^([ugoax]*\\+x|0?[0-7]{0,2}[1357][0-7]{0,2})$")
+          (#eq? @destination @armed))
+
+
+  - id: shell-wget-output-chmod-binding
+    desc: Wget output and chmod target are identical
+    crit: notable
+    conf: 0.95
+    unless:
+      - {type: symbol, kind: function, exact: wget}
+      - {type: symbol, kind: function, exact: chmod}
+    if:
+      type: tree-sitter
+      language: shell
+      query: |
+        ([
+          (program
+            (command name: (command_name) @client
+              argument: (word) @output_flag . argument: (_) @destination) @download
+            .
+            (command name: (command_name) @chmod
+              argument: (word) @mode . argument: (_) @armed))
+          (list
+            (command name: (command_name) @client
+              argument: (word) @output_flag . argument: (_) @destination) @download
+            (command name: (command_name) @chmod
+              argument: (word) @mode . argument: (_) @armed))
+        ] @sequence
+          (#eq? @client "wget")
+          (#match? @download "https?://")
+          (#match? @download "(^|\\s)['\\x22]?(https?://[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3})")
+          (#not-match? @download "(^|[:/])(127\\.|10\\.|192\\.168\\.|172\\.(1[6-9]|2[0-9]|3[01])\\.|169\\.254\\.|localhost|\\[::1\\])")
+          (#match? @output_flag "^(-O|--output-document)$")
+          (#eq? @chmod "chmod")
+          (#match? @mode "^([ugoax]*\\+x|0?[0-7]{0,2}[1357][0-7]{0,2})$")
+          (#eq? @destination @armed))
+
+
+  - id: shell-curl-chmod-direct-sequence
+    desc: Shell directly sequences curl and chmod
+    crit: notable
+    conf: 0.95
+    unless:
+      - id: metadata/file/parent/scripts/
+      - id: metadata/lang/source/naming/function/command::shell-curl-function-definition
+      - {type: symbol, kind: function, exact: chmod}
+    if:
+      type: tree-sitter
+      language: shell
+      query: |
+        ([
+          (program
+            (command name: (command_name) @client)
+            .
+            (command name: (command_name) @chmod))
+          (list
+            (command name: (command_name) @client)
+            (command name: (command_name) @chmod))
+        ] @evidence
+          (#eq? @client "curl")
+          (#eq? @chmod "chmod"))
+
+  - id: shell-wget-chmod-direct-sequence
+    desc: Shell directly sequences wget and chmod
+    crit: notable
+    conf: 0.95
+    unless:
+      - id: metadata/file/parent/scripts/
+      - {type: symbol, kind: function, exact: wget}
+      - {type: symbol, kind: function, exact: chmod}
+    if:
+      type: tree-sitter
+      language: shell
+      query: |
+        ([
+          (program
+            (command name: (command_name) @client)
+            .
+            (command name: (command_name) @chmod))
+          (list
+            (command name: (command_name) @client)
+            (command name: (command_name) @chmod))
+        ] @evidence
+          (#eq? @client "wget")
+          (#eq? @chmod "chmod"))
+
+
+composite_rules:
+
+
+  - id: shell-exec-bit-grant
+    desc: Shell grants executable permissions
+    scope: file
+    any:
+      - id: micro-behaviors/fs/chmod/executable/mode::script-grants-execute-permission
+      - id: micro-behaviors/fs/chmod/executable/mode::shell-chmod-any
+
+  - id: shell-pinned-fetch-chmod-clues
+    desc: Pinned or raw-IP fetch and chmod clues
+    crit: suspicious
+    conf: 0.9
+    scope: file
+    # Require the fetch, exec-bit grant, and pinned-host leg within one
+    # staging block so unrelated helpers and text in large scripts cannot
+    # co-occur across hundreds of lines.
+    near_lines: 30
+    all:
+      - id: micro-behaviors/communications/http/download/cli/curl-wget::fetch-output-flag-script
+      - id: shell-exec-bit-grant
+    any:
+      - id: micro-behaviors/communications/http/curl/command::shell-curl-host-resolution-override
+      - id: micro-behaviors/communications/ip/literal::direct-ip-http-client
+    needs: 1
+
+  - id: shell-direct-bound-curl-chmod
+    desc: Direct curl output and chmod target match
+    crit: suspicious
+    conf: 0.95
+    scope: file
+    near_bytes: 0
+    all:
+      - id: shell-curl-output-chmod-binding
+      - id: shell-curl-chmod-direct-sequence
+
+  - id: shell-direct-bound-wget-chmod
+    desc: Direct wget output and chmod target match
+    crit: suspicious
+    conf: 0.95
+    scope: file
+    near_bytes: 0
+    all:
+      - id: shell-wget-output-chmod-binding
+      - id: shell-wget-chmod-direct-sequence
+
+  - id: shell-pinned-curl-output-chmod
+    desc: Fixed-address curl output receives execute permission
+    crit: hostile
+    conf: 0.96
+    scope: file
+    all:
+      - id: shell-direct-bound-curl-chmod
+    any:
+      - id: micro-behaviors/communications/http/curl/command::shell-curl-host-resolution-override
+      - id: micro-behaviors/communications/ip/literal::direct-ip-http-client
+
+  - id: shell-ip-wget-output-chmod
+    desc: Direct-IP wget output receives execute permission
+    crit: hostile
+    conf: 0.96
+    scope: file
+    all:
+      - id: shell-direct-bound-wget-chmod
+      - id: micro-behaviors/communications/ip/literal::public-or-shared-ipv4-http-url
+
+  - id: shell-quoted-bound-download-chmod
+    desc: Quoted shell command contains bound fetch and chmod
+    crit: suspicious
+    conf: 0.93
+    scope: file
+    near_bytes: 2
+    all:
+      - id: micro-behaviors/process/create/shell/command-mode::shell-command-quoted-body
+    any:
+      - id: shell-curl-output-chmod-binding
+      - id: shell-wget-output-chmod-binding
+
+  - id: shell-quoted-fixed-download-chmod
+    desc: Quoted shell command fetches and arms fixed-address output
+    crit: hostile
+    conf: 0.95
+    scope: file
+    all:
+      - id: shell-quoted-bound-download-chmod
+    any:
+      - id: micro-behaviors/communications/http/curl/command::shell-curl-host-resolution-override
+      - id: micro-behaviors/communications/ip/literal::direct-ip-http-client
+
+  - id: python-shell-literal-bound-download-chmod
+    desc: Python executes shell literal with bound fetch and chmod
+    crit: suspicious
+    conf: 0.94
+    for: [python, shell]
+    scope: file
+    near_bytes: 2
+    all:
+      - id: micro-behaviors/process/create/shell/command-string/system-api::python-shell-literal-command-argument
+    any:
+      - id: shell-curl-output-chmod-binding
+      - id: shell-wget-output-chmod-binding
+
+  - id: python-shell-literal-fixed-download-chmod
+    desc: Python runs fixed-address fetch and chmod command
+    crit: hostile
+    conf: 0.95
+    for: [python, shell]
+    scope: file
+    all:
+      - id: python-shell-literal-bound-download-chmod
+    any:
+      - id: micro-behaviors/communications/http/curl/command::shell-curl-host-resolution-override
+      - id: micro-behaviors/communications/ip/literal::direct-ip-http-client

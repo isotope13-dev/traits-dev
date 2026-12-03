@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 
 repo = Path(__file__).resolve().parents[2]
-trait = 'objectives/impact/infect/binary/dos/interrupt::dos-resident-exec-four-byte-appender'
+trait = 'objectives/impact/infect/dos/interrupt/hook::dos-resident-exec-four-byte-appender'
 parts = {
     'vector': bytes.fromhex('33 C0 8E D8 BE 84 00 BF DE 00 B1 02 F3 A5 E8 DA 00 FA C7 44 FC 84 00 8C 44 FE FB'),
     'exec': bytes.fromhex('80 FC 4B 74 08'),

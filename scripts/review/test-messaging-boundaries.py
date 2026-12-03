@@ -10,8 +10,8 @@ CLEAVE = os.environ.get('CLEAVE', '../cleave/target/release/cleave')
 RULES = (
     'micro-behaviors/data/control-flow/event-callback::connection-update-handler-registration',
     'metadata/lang/source/syntax/conditional::connection-open-comparison',
-    'micro-behaviors/communications/messaging/send::sendmessage-source-url-reference',
-    'micro-behaviors/communications/messaging/send::sendmessage-media-type-reference',
+    'micro-behaviors/communications/messaging/send/message::sendmessage-source-url-reference',
+    'micro-behaviors/communications/messaging/send/attachment::sendmessage-media-type-reference',
 )
 CASES = (
     ('match', '''socket.on("connection.update", handler);

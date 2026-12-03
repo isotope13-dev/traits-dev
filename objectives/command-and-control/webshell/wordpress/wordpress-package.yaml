@@ -1,0 +1,133 @@
+# WordPress plugins are a common supply-chain delivery vehicle. These rules
+# describe behavior that is hostile regardless of which plugin author or
+# package registry supplied it; they are intentionally not nested under the
+# supply-chain taxonomy.
+defaults:
+  platforms: [unix, windows]
+  for: [php]
+  attack: T1505.003,T1105
+
+traits:
+# Renamed and re-pitched to match its matcher. The id said "update url
+# rewrite" and the desc "rewrites update download URLs" at crit suspicious --
+# but the matcher is the bare string `urlencode`, the PHP builtin that every
+# plugin building a URL calls. Two ordinary wp.org plugins
+# (hummingbird-performance 3.20.0 and quiz-master-next 11.2.4) were scored
+# suspicious for calling it. It is a leg of `wordpress-shortcode-remote-eval`
+# (hostile) below, which supplies the shortcode hook, the remote fetch and the
+# eval; on its own it says nothing.
+- id: php-urlencode-call
+  desc: Calls urlencode on a value
+  crit: baseline
+  conf: 0.95
+  if:
+    type: text
+    substr: urlencode
+
+composite_rules:
+- id: wordpress-shortcode-remote-eval
+  desc: WordPress shortcode fetches and evaluates remote content
+  crit: hostile
+  conf: 0.99
+  # Do not combine unrelated PHP files at the archive root.
+  scope: file
+  all:
+  - id: micro-behaviors/process/interpreter/eval/direct::wp-shortcode-eval-hook
+  - id: micro-behaviors/communications/http/request/wordpress::wp-remote-get
+  - id: micro-behaviors/process/interpreter/eval/direct::eval-call
+  - id: micro-behaviors/fs/path/hidden::hidden-writable-path
+
+- id: wordpress-rest-shell-webshell
+  desc: Unauthenticated WordPress REST route executes shell commands
+  crit: hostile
+  conf: 0.99
+  # The comment below has always said these legs must be one PHP file.
+  # Listing `zip` in `for:` is what defeated it: the rule then evaluates on
+  # the plugin ARCHIVE, where member traits roll up and the legs come from
+  # unrelated files. `scope: file` is the enforcement.
+  scope: file
+  # One PHP file: the route, its permissive permission callback and the
+  # exec must be the same handler. Spread across a plugin they are a normal
+  # REST API plus an unrelated shell_exec.
+  all:
+  - id: micro-behaviors/communications/http/request/wordpress::rest-route-permissive-callback-context
+  - id: micro-behaviors/communications/http/request/wordpress::rest-permission-allows-all
+  - id: micro-behaviors/process/create/shell/command-mode::php-shell-exec
+  - id: micro-behaviors/communications/http/request/wordpress::register-rest-route
+  near_bytes: 2400
+
+# Cron plus an HTTP request (even with a "beacon" comment or hidden marker)
+# does not establish a webshell. Scheduling/request co-occurrence lives under
+# micro-behaviors/time/schedule/wordpress; the marker guard remains a stat fact.
+
+- id: wordpress-admin-db-credential-exfil
+  desc: WordPress plugin exfils password-bearing data
+  crit: hostile
+  conf: 0.99
+  # `scope: file` and no `zip`, which is what the comment below has always
+  # asked for. Listing `zip` in `for:` makes the rule evaluate on the plugin
+  # ARCHIVE, where member traits are rolled up and the four legs come from
+  # four unrelated files -- the exact pooling the comment warns about. Two
+  # wordpress.org plugins scored hostile: tenweb-speed-optimizer 2.33.5 and
+  # seraphinite-accelerator 2.29.14.
+  scope: file
+  # The four legs must be one PHP file: an exfil routine posts, encodes and
+  # reads the credential in the same place. Pooled across a plugin zip they
+  # are just normal plugin surface -- wp_remote_post for an API call, the
+  # word PASSWORD in a template or translation, base64_encode anywhere, and
+  # the current_user_can() admin check every settings page performs.
+  # wordpress.org's tenweb-speed-optimizer 2.33.5 scored hostile on it.
+  all:
+  - id: micro-behaviors/communications/http/request/wordpress::wp-remote-post
+  - id: micro-behaviors/data/format/credentials::password-upper
+  - id: micro-behaviors/data/encode/base64/primitive::php-base64-encode
+  - id: micro-behaviors/os/security/auth/rbac::wordpress-admin-capability-check
+  near_bytes: 2000
+
+- id: wordpress-theme-switch-webshell
+  desc: Theme-switch hook writes a shell payload
+  crit: hostile
+  conf: 0.99
+  for: [php, zip]
+  scope: archive
+  all:
+  - id: micro-behaviors/ui/window/theme::wordpress-after-switch-theme-reference
+  - id: micro-behaviors/fs/write/file/full/call::php-file-put-contents
+  - id: objectives/command-and-control/webshell/request/command/superglobal::php-request-shell-execution-alt
+
+- id: wordpress-admin-init-remote-shell
+  desc: Admin initialization hook fetches and executes a shell command
+  crit: hostile
+  conf: 0.99
+  # The comment below has always said these legs must be one PHP file.
+  # Listing `zip` in `for:` is what defeated it: the rule then evaluates on
+  # the plugin ARCHIVE, where member traits roll up and the legs come from
+  # unrelated files. `scope: file` is the enforcement.
+  scope: file
+  # One PHP file: a webshell hooks admin_init, fetches and executes in the
+  # same place. Pooled across a plugin zip these are just plugin surface --
+  # an admin_init hook, wp_remote_get for an API call, and shell_exec in some
+  # unrelated bundled tool. The same holds inside one big admin class (WP
+  # Database Backup: admin_init at the top, a mysqldump probe 2,400 lines
+  # later), so the three legs must also sit together.
+  near_bytes: 2048
+  all:
+  - id: micro-behaviors/os/application/hook/registration::wordpress-admin-init-hook
+  - id: micro-behaviors/communications/http/request/wordpress::wp-remote-get
+  - id: micro-behaviors/process/create/shell/command-mode::php-shell-exec
+
+- id: wordpress-update-mirror-hijack
+  desc: Plugin update metadata is redirected to a remote mirror
+  crit: hostile
+  conf: 0.98
+  scope: file
+  all:
+  - id: micro-behaviors/os/application/hook/registration::wordpress-plugin-update-filter
+  - id: php-urlencode-call
+  - id: micro-behaviors/fs/path/hidden::hidden-writable-path
+
+# An activation hook, an HTTP POST and a hidden temporary path do not
+# establish a backdoor or an activation-to-send relationship. In particular,
+# archive pooling combined the main plugin hook, a loopback scanner POST and
+# a checksum checker's /tmp/.x example in Ensomedia Security 1.1.13.
+# Keep their independent capability traits; no intent composite is justified.

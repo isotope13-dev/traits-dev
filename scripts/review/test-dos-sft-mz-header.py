@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 
 repo = Path(__file__).resolve().parents[2]
-trait = 'objectives/impact/infect/binary/dos/interrupt::dos-vector-sft-mz-header-rewrite'
+trait = 'objectives/impact/infect/dos/interrupt/hook::dos-vector-sft-mz-header-rewrite'
 parts = {
     'get-vector': bytes.fromhex('B8 21 35 CD 21'),
     'set-vector': bytes.fromhex('B8 21 24 FE C4 CD 21'),

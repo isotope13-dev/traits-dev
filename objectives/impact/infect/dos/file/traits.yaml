@@ -1,0 +1,413 @@
+# Direct-action and resident DOS COM infectors. The bytes are the DOS
+# services themselves: find a host, write into it, or save and replace the
+# INT 21h vector. Names and campaign markers are not part of the match.
+# MOV AH,imm8 and MOV AX,imm16 are separate patterns: a hex alternative
+# shorter than 3 concrete bytes is rejected.
+defaults:
+  platforms: [windows, unix]
+  for: [dos_com, static-lib]
+  attack: T1080
+  size_max: 65536
+
+traits:
+  - id: dos-com-mask-stosb
+    for: [dos_com, static-lib, data]
+    desc: DOS builds a COM search mask
+    crit: notable
+    conf: 0.9
+    if:
+      type: hex
+      pattern: "B0 2A [0-4] AA [0-8] B0 2E [0-6] AA [0-8] B0 43 [0-6] AA"
+
+  - id: dos-read-three-bytes
+    desc: DOS reads the first three bytes
+    crit: notable
+    conf: 0.88
+    if:
+      type: hex
+      pattern: "B4 3F [0-6] (B9 03 00|B1 03) [0-12] CD"
+
+  - id: dos-cmp-open-update
+    desc: DOS checks for an update open
+    crit: notable
+    conf: 0.9
+    if:
+      type: hex
+      pattern: "3D 02 3D"
+
+  - id: dos-xor-byte-loop
+    desc: DOS xor-decrypts a byte buffer
+    crit: notable
+    conf: 0.9
+    if:
+      type: hex
+      pattern: "8A 27 [0-2] 32 26 [0-4] 88 27 [0-2] 43"
+
+  - id: dos-hard-disk-call
+    desc: DOS calls the first hard disk
+    crit: notable
+    conf: 0.9
+    if:
+      type: hex
+      pattern: "B2 80 [0-8] CD 13"
+
+  - id: dos-ah-nine-minus-six
+    desc: DOS turns AH nine into a write
+    crit: notable
+    conf: 0.88
+    if:
+      type: hex
+      pattern: "B4 09 [0-4] 80 EC 06"
+
+  - id: dos-biased-service
+    desc: DOS subtracts 2020h from the service
+    crit: notable
+    conf: 0.9
+    if:
+      type: hex
+      pattern: "2D 20 20 [0-8] CD 21"
+
+  - id: dos-load-dpb
+    desc: DOS loads a disk parameter block
+    crit: notable
+    conf: 0.9
+    if:
+      type: hex
+      pattern: "26 C5 1F"
+
+  - id: dos-push-dpb-link
+    desc: DOS reads the next buffer link
+    crit: notable
+    conf: 0.9
+    if:
+      type: hex
+      pattern: "26 FF 77 FE"
+
+  - id: dos-copy-59
+    desc: DOS copies a 59-byte body
+    crit: notable
+    conf: 0.9
+    if:
+      type: hex
+      pattern: "B1 3B F3 A4"
+
+  - id: dos-marker-write-59
+    desc: DOS writes 59 bytes on a jump
+    crit: notable
+    conf: 0.9
+    if:
+      type: hex
+      pattern: "3D E9 40 [0-8] B9 3B 00 CD 21"
+
+  - id: dos-com-entry-ret-redirect
+    for: [dos_com, static-lib, data]
+    desc: COM redirects its entry point through RET
+    crit: notable
+    conf: 0.88
+    if:
+      type: hex
+      pattern: "BA ?? ?? 52 C3"
+      offset: 0
+
+  # Open the default DTA filename read/write; carry the returned handle in
+  # BX and turn DX=009Eh into DX=0100h, the program image, before writing.
+  # This binds the selected file to self-image overwriting at offset zero.
+  # The masked variant computes DX=BC1Bh-BB1Bh=0100h and AH=4Fh-0Fh=40h;
+  # its arbitrary transfer count is not part of the signature.
+  - id: dos-extension-scasb-patch
+    for: [dos_com, static-lib, data]
+    desc: DOS scans filename dot to patch extension
+    crit: notable
+    conf: 0.92
+    if:
+      type: hex
+      pattern: "B0 2E [0-4] F2 AE [0-4] (A5 A4|F3 A4|A4)"
+
+  # SillyO-style droppers carry a batch companion virus as data and write it
+  # into the files their INT 21h search finds. The batch text is a FOR loop
+  # whose body copies `%0`, the running script, over every match -- inert in
+  # a COM image unless the program writes it out.
+  - id: dos-embedded-batch-self-copy-loop
+    for: [dos_com, static-lib, data]
+    desc: DOS image carries a batch self-copy loop
+    crit: notable
+    conf: 0.92
+    size_max: 65536
+    if:
+      type: text
+      regex: '(?i)\bfor\s+%%[a-z]\s+in\s*\([^)\n]{0,40}\*\.\w{1,4}\)\s*do\s+(copy|type)\s+"?%0'
+
+composite_rules:
+  - id: dos-com-directory-infector
+    desc: DOS file search with host-altering write sequences
+    crit: hostile
+    conf: 0.96
+    for:
+    - dos_com
+    - static-lib
+    - data
+    size_max: 1048576
+    all:
+    - id: micro-behaviors/fs/search/command::dos-int21-find-first-call
+    - id: micro-behaviors/fs/write/file/handle/int21::dos-int21-write-call
+    - id: dos-host-altering-write-admission
+    any:
+    - id: micro-behaviors/fs/write/file/handle/int21::dos-image-or-extension-patched-file-write
+    - id: dos-seek-write-infector
+    unless:
+    - id: objectives/impact/infect/dos/companion::dos-com-companion-infector
+    - id: micro-behaviors/fs/file/rename::dos-rename-host-build-batch-wrapper
+    - id: micro-behaviors/fs/write/file/binary::dos-dta-cell-sized-own-image-overwrite-loop
+
+  - id: dos-batch-companion-dropper
+    for: [dos_com, static-lib, data]
+    desc: DOS program writes a self-copying batch virus
+    crit: hostile
+    conf: 0.95
+    size_max: 65536
+    all:
+      - id: dos-embedded-batch-self-copy-loop
+      - id: micro-behaviors/fs/search/command::dos-int21-find-first
+      - id: micro-behaviors/fs/write/file/handle/int21::dos-int21-write
+
+  # XOR-decoded COM bodies can hide all of the direct MOV AH,service
+  # signatures. A decoder, a COM target mask, and indirect buffer transfer
+  # through INT 21h provide a strong file-infection chain.
+  - id: dos-xor-indirect-com-infector
+    for: [dos_com, data]
+    desc: DOS XOR-decodes and writes COM infection payloads
+    crit: hostile
+    conf: 0.96
+    all:
+      - id: micro-behaviors/data/bitwise/xor-forms/indexed::dos-fixed-key-xor-loop
+      - id: micro-behaviors/fs/search/command::dos-executable-compatible-wildcard
+      - id: objectives/impact/infect/dos/interrupt/masked::dos-int21-indirect-ah-call
+      - id: objectives/impact/infect/dos/interrupt/masked::dos-int21-indirect-buffer-transfer
+
+  # Headerless COM bodies sniff as data; three distinct INT 21h service
+  # sequences (get vector, set vector, write/find) are not coincidental.
+  - id: dos-timestamped-file-write
+    desc: Host writes with timestamp-setting sequences
+    crit: hostile
+    conf: 0.95
+    all:
+    - id: micro-behaviors/fs/file/open/call::dos-int21-open-or-create-call
+    - id: micro-behaviors/fs/write/file/handle/int21::dos-int21-write-call
+    - id: micro-behaviors/fs/file/timestamp::dos-int21-set-file-time
+    - id: dos-host-altering-write-admission
+    any:
+    - id: micro-behaviors/fs/read/file/handle::dos-int21-read-call
+    - id: micro-behaviors/fs/file/seek::dos-int21-seek-call
+    needs: 1
+    unless:
+    - id: micro-behaviors/fs/write/file/append::dos-encrypted-body-append-header-redirect
+
+  # Admission supplies a host-altering strategy; the seek can rewind or append.
+  # Neither relocation nor an EOF seek is required by these alternatives.
+  - id: dos-seek-write-infector
+    desc: DOS host-write strategy with seek/write setup
+    crit: hostile
+    conf: 0.95
+    all:
+    - id: micro-behaviors/fs/file/seek::dos-seek-dispatch
+    - id: micro-behaviors/fs/write/file/handle/int21::dos-write-dispatch
+    - id: dos-host-altering-write-admission
+    any:
+    - id: micro-behaviors/fs/file/open/write::dos-open-update-dispatch
+    - id: dos-read-three-bytes
+    needs: 1
+    unless:
+    - id: micro-behaviors/fs/write/file/append::dos-encrypted-body-append-header-redirect
+
+  # Resident infector that patches the IVT directly, then filters EXEC or
+  # FCB directory calls in its handler and writes into files. Also untyped
+  # `data`: headerless resident bodies sniff that way, and filler-padded
+  # ones sniff as `text`. The store leg covers bodies that read the old
+  # vector far from where they patch it.
+  - id: dos-dpb-pointer
+    desc: DOS follows a disk buffer link
+    crit: notable
+    conf: 0.9
+    any:
+      - id: dos-load-dpb
+      - id: dos-push-dpb-link
+
+  - id: dos-dpb-chain-infector
+    desc: DOS patches through the disk buffers
+    crit: hostile
+    conf: 0.95
+    all:
+      - id: micro-behaviors/os/msdos/internal::list-of-lists-dispatch
+      - id: dos-dpb-pointer
+
+  - id: dos-decrypted-body-write
+    desc: DOS writes a decrypted body
+    crit: hostile
+    conf: 0.94
+    all:
+      - id: dos-xor-byte-loop
+      - id: micro-behaviors/fs/write/file/handle/int21::dos-write-dispatch
+
+  - id: dos-hard-disk-sector-write
+    desc: DOS writes a hard-disk sector
+    crit: hostile
+    conf: 0.94
+    all:
+      - id: dos-hard-disk-call
+      - id: dos-ah-nine-minus-six
+
+  - id: dos-biased-service-seek
+    desc: DOS seeks after a biased service
+    crit: hostile
+    conf: 0.93
+    all:
+      - id: dos-biased-service
+      - id: micro-behaviors/fs/file/seek::dos-seek-dispatch
+
+  - id: dos-tiny-body-write
+    desc: DOS copies and writes a 59-byte body
+    crit: hostile
+    conf: 0.93
+    all:
+      - id: dos-copy-59
+      - id: dos-marker-write-59
+
+  # Entry jumps and XOR loops can occur in both infectors and packers.
+  # The independently matched bytes do not establish a host write or that
+  # the jump lands on the decoder, so this combination is only suspicious.
+  - id: dos-parasitic-encrypted-infector
+    for: [dos_com, data]
+    desc: DOS entry jump with XOR decoder patterns
+    crit: suspicious
+    conf: 0.94
+    all:
+      - id: metadata/binary/code/control-transfer::entry-near-jump-bytes
+      - id: objectives/anti-static/obfuscation/payload/polymorphic/xor-decryptor::dos-xor-loop-dispatch
+    any:
+      - id: objectives/anti-static/obfuscation/payload/polymorphic/decryptor::dos-delta-offset-dispatch
+      - id: metadata/binary/code/control-transfer::dos-register-setup-near-call
+
+  - id: dos-com-entry-self-modifying-xor-decoder
+    for: [dos_com, data]
+    desc: COM redirects through a self-modifying XOR decoder
+    crit: suspicious
+    conf: 0.95
+    all:
+      - id: dos-com-entry-ret-redirect
+      - id: objectives/anti-static/obfuscation/payload/polymorphic/xor-decryptor::dos-self-modifying-xor-si-dx-loop
+
+  # Masked forms of the two halves: every service number is
+  # arithmetic-masked, so the search shows up as a COM search mask beside
+  # masked INT 21h loads, and the write as a sized transfer on the handle
+  # the masked open returned.
+  - id: dos-com-masked-search
+    for: [dos_com, static-lib, data]
+    desc: DOS masked calls search for COM files
+    crit: notable
+    conf: 0.9
+    all:
+      - id: micro-behaviors/fs/search/command::dos-executable-compatible-wildcard
+      - id: objectives/impact/infect/dos/interrupt/masked::dos-int21-masked-service-calls
+
+  - id: dos-com-masked-handle-transfer
+    for: [dos_com, static-lib, data]
+    desc: DOS masked calls transfer bytes on a handle
+    crit: notable
+    conf: 0.88
+    all:
+      - id: objectives/impact/infect/dos/interrupt/masked::dos-int21-masked-service-calls
+      - id: micro-behaviors/os/msdos/interrupt/service-call::int21-result-bx-cx-sequence
+
+  - id: dos-com-first-match-overwriter
+    for: [dos_com, data]
+    desc: DOS overwrites search result with its COM code
+    crit: hostile
+    conf: 0.99
+    all:
+      - id: micro-behaviors/fs/write/file/handle/int21::dos-com-self-image-handle-write
+    any:
+      - id: micro-behaviors/fs/search/command::dos-int21-find-first-call
+      - id: dos-com-masked-search
+    unless:
+      - id: dos-enumerated-read-extend-prepender
+
+  # Literal-service-number form (Trivial.23, 23 bytes): entry mask, DTA
+  # open/create, and interrupt-result-to-write-handle with no masking at
+  # all. Require image transfer or a destructive loop, not write setup alone.
+  - id: dos-com-entry-dta-overwriter
+    for: [dos_com, data, c]
+    desc: DOS overwrites files found by an entry mask
+    crit: hostile
+    conf: 0.95
+    all:
+      - id: micro-behaviors/fs/search/command::dos-entry-mask-find-first
+      - id: micro-behaviors/fs/file/open/call::dos-int21-open-dta-filename
+    any:
+      - id: micro-behaviors/fs/write/file/handle/int21::dos-image-or-extension-patched-file-write
+      - id: objectives/impact/infect/dos/interrupt/direct::dos-search-destroy-loop
+
+  - id: dos-xor-byte-loop-decoder
+    for: [dos_com]
+    desc: DOS XOR byte loop decodes a body
+    crit: notable
+    conf: 0.9
+    all:
+      - id: dos-xor-byte-loop
+      - id: objectives/anti-static/obfuscation/payload/polymorphic/xor-decryptor::dos-xor-loop-dispatch
+
+  # The entry JMP lands on a decoder that rewrites its own instructions
+  # before decrypting the appended body: either a plain XOR byte loop, or
+  # (Artem) a loop whose first byte is patched from RETF into XOR at run time.
+  - id: dos-com-self-modifying-xor-infector
+    desc: DOS COM redirects execution into an encrypted self-modifying body
+    crit: hostile
+    conf: 0.94
+    all:
+      - id: metadata/binary/code/control-transfer::entry-near-jump-bytes
+    any:
+      - id: dos-xor-byte-loop-decoder
+      - id: objectives/anti-static/obfuscation/payload/polymorphic/xor-decryptor::dos-patched-retf-xor-decryptor
+
+  - id: dos-com-lodsw-dispatch-overwriter
+    for: [dos_com, data]
+    desc: DOS search truncates files and writes itself
+    crit: hostile
+    conf: 0.98
+    all:
+      - id: micro-behaviors/fs/search/command::dos-executable-compatible-wildcard
+      - id: micro-behaviors/fs/write/file/handle/int21::dos-int21-handle-write-setup
+      - id: micro-behaviors/os/syscall/invoke::dos-lodsw-dx-dispatch-loop
+
+  - id: dos-com-dta-overwriter
+    for:
+    - dos_com
+    - data
+    desc: DOS overwrites DTA files matching wildcard
+    crit: hostile
+    conf: 0.96
+    all:
+    - id: micro-behaviors/fs/search/command::dos-executable-compatible-wildcard
+    - id: micro-behaviors/fs/file/open/call::dos-int21-open-dta-filename
+    - id: micro-behaviors/fs/write/file/handle/int21::dos-int21-handle-write-setup
+    any:
+    - id: micro-behaviors/fs/write/file/binary::dos-default-dta-open-image-write-close
+    - id: micro-behaviors/fs/write/file/handle/int21::dos-com-self-image-handle-write
+    - id: objectives/impact/infect/dos/overwrite/search::dos-dta-self-image-overwrite-keep-time
+    unless:
+    - id: micro-behaviors/fs/write/file/binary::dos-dta-cell-sized-own-image-overwrite-loop
+
+  # Runtime-built-mask form of the directory-infector chain: the COM mask
+  # never appears literally (STOSB-built "*.C*"), every INT 21h goes through
+  # shared jump/call stubs, and the body overwrites in place, so there is no
+  # append seek and no image write for the directory-infector legs.
+  # Find-first plus find-next prove an enumeration loop over those matches.
+  - id: dos-stosb-mask-search-write-infector
+    for: [dos_com, static-lib, data]
+    desc: DOS loops a built COM mask search and writes files
+    crit: hostile
+    conf: 0.95
+    all:
+      - id: dos-com-mask-stosb
+      - id: micro-behaviors/fs/search/command::dos-int21-find-first-call
+      - id: micro-behaviors/fs/search/command::dos-int21-find-next
+      - id: micro-behaviors/fs/write/file/handle/int21::dos-int21-write-call

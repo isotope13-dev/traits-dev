@@ -64,7 +64,7 @@ def main():
         assert 'skipped' not in result.stderr.lower(), result.stderr
         reports = [json.loads(line) for line in result.stdout.split('\n') if line]
         files = {Path(r['files'][0]['path']).name: r['files'][0] for r in reports}
-        hostile = 'objectives/command-and-control/channel/deaddrop/blockchain::transaction-xor-input-node-eval'
+        hostile = 'objectives/command-and-control/channel/deaddrop/blockchain/transaction-field::transaction-xor-input-node-eval'
         bound = 'micro-behaviors/process/deploy/script-eval/input::transaction-xor-node-inline-source'
         for name, (_, positive) in cases.items():
             ids = {t['id']: t['crit'] for t in files[name].get('traits', [])}

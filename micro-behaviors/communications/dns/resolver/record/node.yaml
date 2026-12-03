@@ -1,0 +1,152 @@
+# DNS Lookup Operations (Node.js)
+# MBC: C0011 (DNS Communication)
+# ATT&CK: T1071.004
+#
+# Type-specific lookups are in subdirectories:
+#   txt/     - TXT record lookups
+#   reverse/ - Reverse DNS lookups
+defaults:
+  platforms: [windows, unix]
+  for: [javascript, typescript]
+  mbc: "C0011"
+  attack: "T1071.004"
+  crit: notable
+traits:
+  - id: dns-resolve-call
+    desc: Calls a method named dns.resolve
+    conf: 0.7
+    if:
+      type: symbol
+      kind: call
+      exact: dns.resolve
+
+  # Bind the receiver to the DNS import, rather than unrelated nearby text.
+  - id: dns-require-receiver-resolve
+    desc: Imported Node DNS module resolves names
+    conf: 0.9
+    if:
+      type: symbol
+      kind: call
+      regex: '\.resolve$'
+      receiver:
+        from:
+          call: '^require$'
+          literal: '^(node:)?dns$'
+
+  # Destructured function imports have no receiver in the projected flow.
+  # Bind the imported API and its call in the same lexical body instead.
+  - id: dns-destructured-resolve-call
+    desc: Calls an imported DNS resolve function
+    conf: 0.95
+    unless:
+      # A later declaration can replace a var binding before it is called.
+      - type: tree-sitter
+        language: javascript
+        query: |
+          ((_
+            (_ (variable_declarator
+              name: (object_pattern [
+                (shorthand_property_identifier_pattern) @api @bound
+                (pair_pattern key: (property_identifier) @api
+                  value: (identifier) @bound)])
+              value: (call_expression function: (identifier) @require
+                arguments: (arguments (string (string_fragment) @library)))))
+            (_ (variable_declarator name: (identifier) @replacement))
+            (expression_statement (call_expression function: (identifier) @called)))
+            (#eq? @require "require")
+            (#match? @library "^(node:)?dns$")
+            (#eq? @api "resolve")
+            (#eq? @bound @replacement)
+            (#eq? @bound @called)
+            (#set! cleave.ignore-comments "true"))
+    if:
+      type: tree-sitter
+      language: javascript
+      query: |
+        ((_
+          (_ (variable_declarator
+            name: (object_pattern [
+              (shorthand_property_identifier_pattern) @api @bound
+              (pair_pattern key: (property_identifier) @api
+                value: (identifier) @bound)])
+            value: (call_expression function: (identifier) @require
+              arguments: (arguments (string (string_fragment) @library)))))
+          .
+          [(lexical_declaration) (variable_declaration)]*
+          .
+          (expression_statement (call_expression function: (identifier) @called)))
+          (#eq? @require "require")
+          (#match? @library "^(node:)?dns$")
+          (#eq? @api "resolve")
+          (#eq? @bound @called)
+          (#set! cleave.ignore-comments "true"))
+
+  - id: dns-bound-resolve-variable-name
+    desc: Imported DNS resolver receives a variable
+    conf: 0.85
+    if:
+      type: symbol
+      kind: call
+      regex: '\.resolve$'
+      receiver:
+        from:
+          call: '^require$'
+          literal: '^(node:)?dns$'
+      arg:
+        index: 0
+        kind: identifier
+
+  - id: dns-resolve4-variable-name
+    desc: dns.resolve4() receives a variable
+    conf: 0.85
+    if:
+      type: symbol
+      kind: call
+      exact: dns.resolve4
+      arg:
+        index: 0
+        kind: identifier
+
+  # Node exposes every record query both on the `dns` module and on each
+  # `Resolver` instance (`const r = new Resolver(); r.resolve4(...)`).  Matching
+  # the call target instead of a literal `dns.` receiver covers both forms; the
+  # instance form is what ESM packages and npm DNS-tunnel payloads ship.
+  - id: dns-resolve4
+    desc: resolve4() DNS A record query call
+    conf: 0.7
+    if:
+      type: symbol
+      kind: call
+      regex: '\.resolve4$'
+
+  - id: dns-resolve6
+    desc: resolve6() DNS AAAA record query call
+    conf: 0.7
+    if:
+      type: symbol
+      kind: call
+      regex: '\.resolve6$'
+
+  - id: dns-resolve-mx-ns-soa-srv
+    desc: resolveMx/Ns/Soa/Srv() record query call
+    conf: 0.85
+    if:
+      type: symbol
+      kind: call
+      regex: '\.resolve(Mx|Ns|Soa|Srv)$'
+
+  - id: dns-resolve-cname-record
+    desc: resolveCname() DNS alias query call
+    conf: 0.85
+    if:
+      type: symbol
+      kind: call
+      regex: '\.resolveCname$'
+composite_rules:
+  - id: dns-require-bound-resolve
+    desc: Imported Node DNS resolver is called
+    crit: notable
+    conf: 0.95
+    any:
+      - id: dns-require-receiver-resolve
+      - id: dns-destructured-resolve-call

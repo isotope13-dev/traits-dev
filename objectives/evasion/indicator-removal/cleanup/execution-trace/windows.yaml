@@ -1,0 +1,125 @@
+# Anti-Forensics Evidence Removal - Windows
+# Detects techniques for removing traces of malicious activity on Windows
+# ATT&CK: T1070 (Indicator Removal), T1562.001 (Impair Defenses)
+# MBC: B0047 (Defense Evasion)
+defaults:
+  for: [powershell, batch, pe, lua]
+  platforms: [windows]
+  mbc: "B0047"
+  attack: "T1562.001"
+traits:
+- id: windows-recent-files-delete
+  desc: Deletes Windows recent files
+  crit: suspicious
+  conf: 0.92
+  if:
+    type: literal
+    substr: '%APPDATA%\\Microsoft\\Windows\\Recent'
+- id: windows-prefetch-delete
+  desc: Deletes Windows Prefetch files
+  crit: suspicious
+  conf: 0.92
+  if:
+    type: literal
+    substr: '%WINDIR%\\Prefetch'
+- id: windows-defender-log-disable
+  desc: Disables Defender logging
+  crit: suspicious
+  conf: 0.92
+  if:
+    type: literal
+    substr: DisableLogging
+  unless:
+    # `DisableLogging` is also an ordinary cloud API operation name -- AWS
+    # carries it in the service model every SDK embeds, so the Lua, Go and JS
+    # bindings all matched on their vendored copy of AWS's own JSON.
+    - id: well-known/lib/cloud/aws-api-model::aws-service-model
+- id: prefetch-force-delete-command
+  desc: Force deletes Windows Prefetch
+  crit: suspicious
+  conf: 0.96
+  ref: sha256:8a710cccc278dc81e3fda6081c71cfac7bcfa0099821d7d0a7fab7f415cfd411
+  attack: "T1070.004"
+  if:
+    type: text
+    regex: '(?i)\bdel\s+/f\s+/q\s+(%WINDIR%|[A-Z]:\\Windows)\\Prefetch\\\*\.\*'
+- id: temp-force-delete-command
+  desc: Force deletes temp contents
+  crit: suspicious
+  conf: 0.92
+  ref: sha256:8a710cccc278dc81e3fda6081c71cfac7bcfa0099821d7d0a7fab7f415cfd411
+  attack: "T1070.004"
+  if:
+    type: text
+    regex: '(?i)\bdel\s+/f\s+/q\s+%temp%\\\*\.\*'
+composite_rules:
+- id: windows-indicator-removal
+  desc: Windows indicator and defense removal
+  crit: suspicious
+  conf: 0.9
+  for: [powershell, batch, lua]
+  any:
+  - id: objectives/evasion/indicator-removal/ads::motw-removal-stream
+  # `unblock-file` is no longer a standalone leg. A single `Unblock-File` call
+  # is the documented PowerShell way to make a file the user just downloaded
+  # runnable, which is what MiniMax's docx skill installer does; on its own it
+  # is not indicator or defense removal. The atom still reports at `notable`,
+  # and `motw-removal-stream` still covers deleting the Zone.Identifier stream
+  # directly.
+  #
+  # `clear-eventlog` is likewise no longer a standalone leg. A single
+  # `Clear-EventLog` call is the documented PowerShell way to reset event logs
+  # during administrative tasks and automated test harnesses (such as Chocolatey's
+  # coreteampackages test runner). On its own it is an OS capability atom reporting
+  # at notable (micro-behaviors/os/event/log::clear-eventlog); correlated attacks
+  # (such as recovery inhibition) match it through recovery-inhibition-with-log-clear.
+  - id: objectives/evasion/indicator-removal/logs/event-channel::lua-wevtutil-clear
+  - id: objectives/evasion/indicator-removal/cleanup/staged-payload::temp-msi-cleanup
+
+- id: windows-user-trace-cleanup
+  for: [pe]
+  desc: Cleans Windows user traces
+  crit: suspicious
+  conf: 0.97
+  all:
+  - id: windows-recent-files-delete
+  - id: windows-prefetch-delete
+  - id: micro-behaviors/os/registry/explorer/reference::explorer-runmru-history-path
+  any:
+  - id: windows-defender-log-disable
+
+- id: lua-log-and-trace-cleanup
+  # explorer-runmru-history-path (objectives/evasion/indicator-removal/history)
+  # is scoped to [pe] only and structurally cannot match Lua (ft-impossible)
+  # -- a leftover from cloning windows-user-trace-cleanup's leg list. The
+  # remaining four legs (wevtutil clear + recent-files delete + prefetch
+  # delete + Defender logging disable) already all support lua and are
+  # sufficient corroboration on their own.
+  desc: Lua log and trace cleanup
+  crit: hostile
+  conf: 0.98
+  for: [lua]
+  all:
+  - id: objectives/evasion/indicator-removal/logs/event-channel::lua-wevtutil-clear
+  - id: windows-recent-files-delete
+  - id: windows-prefetch-delete
+  - id: windows-defender-log-disable
+
+- id: windows-prefetch-temp-recon-cleanup
+  desc: Windows prefetch temp cleanup with recon
+  crit: hostile
+  conf: 0.97
+  ref: sha256:8a710cccc278dc81e3fda6081c71cfac7bcfa0099821d7d0a7fab7f415cfd411
+  for: [pe, batch, powershell]
+  all:
+  - id: prefetch-force-delete-command
+  - id: temp-force-delete-command
+  - id: micro-behaviors/process/create/shell/command-mode::cmd-exe-c-command
+  any:
+  - id: micro-behaviors/network/dns::flushdns-quiet-command
+  - id: micro-behaviors/process/enumerate/shell::ps-aux
+  - id: micro-behaviors/process/enumerate/shell::ps-ef
+  - id: micro-behaviors/process/enumerate/shell::tasklist
+  - id: micro-behaviors/os/sysinfo/profile/command::windows-systeminfo-command
+  - id: micro-behaviors/communications/url/host/oob-http::url-external-ip-port-binary
+  needs: 2

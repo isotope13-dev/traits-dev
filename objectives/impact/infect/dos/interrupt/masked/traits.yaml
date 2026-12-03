@@ -1,0 +1,160 @@
+# Direct-action and resident DOS COM infectors. The bytes are the DOS
+# services themselves: find a host, write into it, or save and replace the
+# INT 21h vector. Names and campaign markers are not part of the match.
+# MOV AH,imm8 and MOV AX,imm16 are separate patterns: a hex alternative
+# shorter than 3 concrete bytes is rejected.
+defaults:
+  platforms: [windows, unix]
+  attack: T1080
+  size_max: 65536
+  for: [dos_com, static-lib, data]
+
+traits:
+  - id: dos-int21-indirect-ah-call
+    desc: DOS table-loaded INT 21h call
+    crit: notable
+    conf: 0.86
+    if:
+      type: hex
+      pattern: "8A 26 ?? ?? [0-32] CD 21"
+
+  # CX carries the transfer length and DX points to the buffer in this
+  # common indirect DOS file-write shape. The service number itself comes
+  # from the table loaded into AH.
+  - id: dos-int21-indirect-buffer-transfer
+    desc: DOS indirect service buffer transfer
+    crit: notable
+    conf: 0.88
+    if:
+      type: hex
+      pattern: "8A 26 ?? ?? B9 ?? ?? 8B 16 ?? ?? [0-12] CD 21"
+
+  - id: dos-int21-xor-find-first
+    desc: DOS find-first with XOR service number
+    crit: notable
+    conf: 0.84
+    if:
+      type: hex
+      pattern: "B4 4E 34 ?? [0-24] CD 21"
+
+  - id: dos-int21-xor-open-readwrite
+    desc: DOS read/write open with XOR service number
+    crit: notable
+    conf: 0.84
+    if:
+      type: hex
+      pattern: "B4 3F 34 ?? [0-24] CD 21"
+
+  - id: dos-int21-subtract-obfuscated-write
+    desc: DOS file write with subtract-obfuscated service
+    crit: notable
+    conf: 0.84
+    if:
+      type: hex
+      pattern: "B4 40 2D ?? [0-24] CD 21"
+
+  # Arithmetic-masked service numbers: AH (or AX) is loaded with a decoy
+  # immediate and fixed up with XOR/SUB/ADD immediately before INT 21h, with
+  # only one-byte junk between, so no literal MOV AH,service ever appears.
+  # Compilers and hand-written DOS utilities load the service directly.
+  - id: dos-int21-xor-masked-ah
+    desc: DOS service number masked by XOR AH
+    crit: notable
+    conf: 0.85
+    if:
+      type: hex
+      pattern: "B4 ?? [0-4] 80 F4 ?? [0-8] CD 21"
+
+  - id: dos-int21-sub-masked-ah
+    desc: DOS service number masked by SUB AH
+    crit: notable
+    conf: 0.85
+    if:
+      type: hex
+      pattern: "B4 ?? [0-4] 80 EC ?? [0-8] CD 21"
+
+  - id: dos-int21-add-masked-ah
+    desc: DOS service number masked by ADD AH
+    crit: notable
+    conf: 0.85
+    if:
+      type: hex
+      pattern: "B4 ?? [0-4] 80 C4 ?? [0-8] CD 21"
+
+  - id: dos-int21-xor-masked-ax
+    desc: DOS service number masked by XOR AX
+    crit: notable
+    conf: 0.85
+    if:
+      type: hex
+      pattern: "B8 ?? ?? [0-6] 35 ?? ?? [0-8] CD 21"
+
+  # Flag-register form (SillyOE.100): no MOV AH,imm at all. LAHF materializes
+  # the service number from the flags, ADD AH,imm fixes it up, and the call
+  # follows within the normal setup span. Straight-line code loads AH first.
+  - id: dos-int21-lahf-add-masked-ah
+    desc: DOS service masked by LAHF/ADD
+    crit: notable
+    conf: 0.85
+    if:
+      type: hex
+      pattern: "9F [0-4] 80 C4 ?? [0-8] CD 21"
+
+  # Interrupt-number mutation: the body carries every INT 21h as INT xx with
+  # a per-infection random xx. At start-up a loop compares each word with the
+  # stored CD xx and rewrites it as CD 21 (MOV AX,21CDh); when copying itself
+  # into a host it scans for CD 21 and stores a fresh random number instead.
+  - id: dos-int21-opcode-restore-loop
+    desc: DOS restores aliased INT 21h opcodes
+    crit: suspicious
+    conf: 0.93
+    if:
+      type: hex
+      pattern: "3B ?? ?? ?? 74 ?? 89 05 [0-4] E2 ?? EB ?? B8 CD 21"
+
+  - id: dos-int21-opcode-mutate-copy
+    desc: DOS replaces INT 21h numbers while copying
+    crit: suspicious
+    conf: 0.92
+    if:
+      type: hex
+      pattern: "3C CD 74 ?? [0-24] 3C 21 75 ?? 2E 88"
+
+composite_rules:
+  - id: dos-int21-masked-service-calls
+    desc: DOS masks several INT 21h service numbers
+    crit: notable
+    conf: 0.9
+    any:
+      - id: dos-int21-xor-masked-ah
+      - id: dos-int21-sub-masked-ah
+      - id: dos-int21-add-masked-ah
+      - id: dos-int21-xor-masked-ax
+      - id: dos-int21-lahf-add-masked-ah
+      - id: micro-behaviors/fs/search/command::dos-int21-find-first-inc-ah
+    needs: 2
+
+  # Masked form of the directory-infector chain: every service number is
+  # arithmetic-masked, so the literal find-first/write legs of
+  # dos-com-directory-infector never appear, yet the body still searches a
+  # COM mask and transfers bytes onto the handle it just opened.
+  - id: dos-masked-call-com-infector
+    desc: DOS masked calls infect COM files
+    crit: hostile
+    conf: 0.95
+    all:
+      - id: dos-int21-masked-service-calls
+      - id: micro-behaviors/os/msdos/interrupt/service-call::int21-result-bx-cx-sequence
+      - id: micro-behaviors/fs/search/command::dos-executable-compatible-wildcard
+
+  - id: dos-ivt-int21-mutating-interrupt-infector
+    desc: DOS EXEC hook with mutated INT 21h calls
+    crit: hostile
+    conf: 0.95
+    all:
+      - id: micro-behaviors/os/msdos/interrupt/vector-hook::dos-ivt-int21-swap
+      - id: micro-behaviors/os/msdos/interrupt/vector-hook::dos-int21-exec-intercept
+    any:
+      - id: dos-int21-opcode-restore-loop
+      - id: dos-int21-opcode-mutate-copy
+    needs: 1

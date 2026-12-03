@@ -1,0 +1,299 @@
+# Archive-layout detection for DLL-sideloading staging bundles.
+#
+# Loader/dropper families (PlugX, ValleyRAT, Gh0st variants, and many Chinese
+# APT toolchains) are frequently delivered as a single archive that, once
+# extracted, drops a legitimate signed host executable next to a malicious
+# proxy DLL plus an encrypted payload blob. When that archive is a
+# password-protected 7z, the encrypted streams defeat content inspection, but
+# the plaintext member listing still reveals the staging layout: a generic
+# installer/launcher entrypoint at the root, the application's own bundled GUI
+# runtime (Qt/MSVC redistributables) acting as sideload-host scaffolding, and
+# native binaries scattered across update/library staging directories.
+#
+# These composites operate purely on `archive.members[*].path`, so they fire
+# even when the payload cannot be decrypted. They stop at `suspicious`: the
+# layout is the technique's fingerprint, but the malicious payload itself stays
+# encrypted, so an analyst — not the scanner alone — confirms intent.
+defaults:
+  platforms: [windows]
+  for: [zip, tar, 7z]
+  attack: T1574.002
+  mbc: F0015
+
+traits:
+  # --- generic installer/launcher entrypoint at archive root ---
+  # setup, install(er) and update(r) root executables are one observation:
+  # a generic launcher name at the archive root. One atom covers the three.
+  - id: archive-root-generic-installer-exe
+    desc: Generic setup/install/update exe at root
+    crit: notable
+    conf: 0.8
+    if:
+      type: value
+      path: "archive.members[*].path"
+      regex: '(?i)^(setup([_-][a-z0-9]+)?|install(er)?|update(r)?)\.exe$'
+
+  - id: archive-bin-in-update-dir
+    desc: Binary under Updates dir
+    crit: notable
+    conf: 0.8
+    if:
+      type: value
+      path: "archive.members[*].path"
+      regex: '(?i)(^|/)updates?/[^/]+\.(exe|dll)$'
+
+  - id: archive-bin-in-library-dir
+    desc: Binary under Library dir
+    crit: notable
+    conf: 0.8
+    if:
+      type: value
+      path: "archive.members[*].path"
+      regex: '(?i)(^|/)library/[^/]+\.(exe|dll)$'
+
+  # SmugX-style delivery archives carry a shortcut alongside the native
+  # sideload host and a separate data file containing the encrypted payload.
+  # The member names vary between campaigns, so match the layout rather than
+  # RoboForm, PlugX, or a particular lure filename.
+  - id: gvim-loader-member
+    desc: gvim.exe loader member
+    crit: notable
+    conf: 0.85
+    if:
+      type: value
+      path: "archive.members[*].path"
+      regex: '(?i)^gvim\.exe$'
+
+  - id: vim64-library-member
+    desc: vim64.dll library member
+    crit: notable
+    conf: 0.85
+    if:
+      type: value
+      path: "archive.members[*].path"
+      regex: '(?i)^vim64\.dll$'
+
+  # Java launcher runtime name shipped as a sideload target beside an
+  # application executable. Only the path is inspected here.
+  - id: archive-java-launcher-dll-member
+    desc: Java launcher jli.dll member in archive
+    crit: notable
+    conf: 0.85
+    if:
+      type: value
+      path: "archive.members[*].path"
+      regex: '(?i)(^|/)jli\.dll$'
+
+  # A genuine JRE ships java.exe or javaw.exe beside its jli.dll. A jli.dll
+  # with no launcher host in the same archive is the sideload layout.
+  - id: archive-java-host-exe-member
+    desc: Java launcher host exe in archive
+    crit: notable
+    conf: 0.85
+    if:
+      type: value
+      path: "archive.members[*].path"
+      regex: '(?i)(^|/)javaw?\.exe$'
+composite_rules:
+  - id: archive-installer-entrypoint-root
+    desc: Generic installer exe at archive root
+    crit: component
+    conf: 0.8
+    any:
+      - id: archive-root-generic-installer-exe
+      - id: metadata/package/files/entrypoint::archive-root-launcher-exe
+
+  - id: archive-bundled-gui-runtime
+    desc: Bundled Qt/MSVC runtime DLLs
+    crit: component
+    conf: 0.82
+    any:
+      - id: metadata/build/archive::archive-bundled-qt-runtime
+      - id: metadata/build/archive::archive-bundled-msvc-runtime
+      - id: metadata/build/archive::archive-bundled-vcruntime
+
+  - id: archive-sideload-host-kit
+    desc: Self-contained DLL-sideload host kit
+    crit: suspicious
+    conf: 0.85
+    all:
+      - id: archive-installer-entrypoint-root
+      - id: archive-bundled-gui-runtime
+      - id: metadata/build/archive::archive-windows-library-entry
+    unless:
+      # A Go module proxy source tree is a fetched source distribution: a
+      # bundled app runtime (its own updater beside vcredist and libcurl)
+      # inside it is application packaging, not a sideload kit.
+      - id: metadata/package/manager::go-module-source-archive
+
+  - id: archive-decoy-padded-binary-bundle
+    desc: Binaries padded with unrelated test files
+    crit: suspicious
+    conf: 0.85
+    all:
+      - id: metadata/package/testing/presence/path::archive-phpt-test-member
+    any:
+      - id: archive-bin-in-update-dir
+      - id: archive-bin-in-library-dir
+    unless:
+      # PHP source/SDK trees legitimately ship .phpt tests beside php*.exe/php*.dll.
+      - id: metadata/build/archive::php-distribution-member
+      - id: metadata/build/archive::archive-cargo-toml-entry
+
+  - id: encrypted-runtime-loader-bundle
+    desc: Encrypted archive lists a Windows executable and VC runtime
+    crit: suspicious
+    conf: 0.96
+    all:
+      - id: metadata/archive/encryption::archive-encrypted-member
+      - id: metadata/archive/member/extension::archive-windows-executable-entry
+    any:
+      - id: metadata/build/archive::archive-bundled-vcruntime
+      - id: metadata/build/archive::archive-bundled-msvc-runtime
+    unless:
+      # A CPython test distribution carries encrypted certificate fixtures
+      # beside its own python3xx.dll and vcruntime; that is not a loader kit.
+      - id: metadata/build/archive::cpython-distribution-member
+
+  # The password-protected staging bundle, as shipped by the HijackLoader /
+  # IDAT delivery waves: an AES-encrypted 7z whose header is deliberately left
+  # in the clear -- the operator wants the victim to see a plausible file list
+  # -- carrying a generic `Setup.exe` at the root, a spread of vendor-looking
+  # DLLs for it to load, and an app-local `api-ms-win-*` stub set so the
+  # renamed signed host resolves its imports from a directory it was never
+  # installed into.
+  #
+  # Encryption prevents inspection of the payload and can also occur in
+  # legitimate distributions. The member layout supports a suspicious
+  # staging assessment; it does not establish a malicious sideload by itself.
+  - id: encrypted-installer-sideload-staging-bundle
+    desc: Encrypted archive stages an installer sideload kit
+    crit: suspicious
+    conf: 0.95
+    attack: T1574.002,T1027
+    #
+    # Legs are spelled out as atoms rather than reusing the
+    # `archive-installer-entrypoint-root` / `archive-native-binary-entry`
+    # roll-ups: a composite referencing an archive-scoped composite resolves
+    # inconsistently, and this rule matched under `test-rules` while firing on
+    # nothing in a real scan until the legs were flattened.
+    all:
+      - id: metadata/archive/encryption::archive-encrypted-member
+      - id: metadata/build/archive::archive-windows-library-entry
+    any:
+      - id: archive-root-generic-installer-exe
+      - id: metadata/package/files/entrypoint::archive-root-launcher-exe
+      - id: metadata/build/archive::archive-setup-exe-member
+      - id: metadata/build/archive::archive-nonascii-exe-member
+      - id: metadata/archive/member/filename/shape::archive-hyphenated-setup-exe
+      - id: metadata/archive/member/filename/shape::archive-active-setup-exe
+    unless:
+      # A Ren'Py Windows export ships Setup.exe beside its engine DLLs.
+      # A password wrapper around that export is not an installer sideload kit.
+      - id: well-known/lib/runtime/scripted/renpy::engine-package-init
+
+  # Encrypted archive shipping a Java launcher runtime DLL (jli.dll) beside an
+  # application executable. A real JRE keeps jli.dll under bin/ beside
+  # java.exe/javaw.exe; a proxy DLL under the launcher's name, inside an
+  # encrypted wrapper, is the sideload layout the encrypted-bundle rules
+  # describe. Encryption is only a supporting leg; the jli.dll name carries
+  # the sideload claim.
+  - id: encrypted-java-launcher-proxy-bundle
+    desc: Encrypted archive ships a Java launcher jli.dll proxy
+    crit: hostile
+    conf: 0.93
+    attack: T1574.002,T1027
+    all:
+      - id: metadata/archive/encryption::archive-encrypted-member
+      - id: archive-java-launcher-dll-member
+    unless:
+      - id: archive-java-host-exe-member
+
+  # Counterfeit gVim kits ship the genuine loader-side pair (gvim.exe imports
+  # nothing but vim64.dll) together with an audio-named member that is really
+  # the encrypted payload. A real Vim distribution has no audio member beside
+  # its editor binaries, so the audio member is what separates this kit from
+  # honest gVim archives.
+  - id: gvim-vim64-audio-payload-kit
+    desc: gVim sideload kit with an audio-disguised payload member
+    crit: hostile
+    conf: 0.95
+    attack: T1574.002,T1036.005
+    all:
+      - id: gvim-loader-member
+      - id: vim64-library-member
+      - id: metadata/archive/member/extension::archive-audio-member
+
+  # Same wave, but the launcher is not named Setup.exe. App-local API-set
+  # stubs next to a PE inside a passworded archive are the sideload
+  # scaffolding, though the layout can also be a portable UCRT deployment.
+  - id: encrypted-apiset-sideload-bundle
+    desc: Encrypted archive deploys API-set stubs beside a PE
+    crit: suspicious
+    conf: 0.95
+    attack: T1574.002,T1027
+    all:
+      - id: metadata/archive/encryption::archive-encrypted-member
+      - id: metadata/build/archive::archive-apiset-stub-member
+      - id: metadata/archive/member/extension::archive-windows-executable-entry
+
+  # PHP .phpt files (and similar interpreter tests) have no business in an
+  # encrypted Windows installer tree. The tests are decoy padding so the
+  # listing looks like a development tree; encryption hides the real payload.
+  - id: encrypted-decoy-padded-sideload-bundle
+    desc: Encrypted archive pads a PE kit with interpreter tests
+    crit: hostile
+    conf: 0.95
+    attack: T1574.002,T1027
+    all:
+      - id: metadata/archive/encryption::archive-encrypted-member
+      - id: metadata/package/testing/presence/path::archive-phpt-test-member
+      - id: metadata/archive/member/extension::archive-windows-executable-entry
+    unless:
+      - id: metadata/build/archive::php-distribution-member
+      - id: metadata/build/archive::archive-cargo-toml-entry
+
+  # Two Windows system-DLL names (GdiPlus.dll, TextShaping.dll) staged in an
+  # encrypted archive beside an executable are one layout: the encrypted
+  # wrapper hides the payload and the DLL name carries the sideload claim.
+  - id: encrypted-system-dll-sideload-bundle
+    desc: Encrypted archive deploys GdiPlus.dll or TextShaping.dll beside an executable
+    crit: hostile
+    conf: 0.94
+    attack: T1574.002,T1027
+    all:
+      - id: metadata/archive/encryption::archive-encrypted-member
+      - id: metadata/archive/member/extension::archive-windows-executable-entry
+    any:
+      - id: metadata/archive/member/filename/shape::archive-gdiplus-dll-member
+      - id: metadata/archive/member/filename/shape::archive-textshaping-dll-member
+
+  - id: archive-trojanized-sideload-bundle
+    desc: Archive contains an executable and a signature mismatch
+    crit: notable
+    conf: 0.98
+    attack: T1574.002,T1036.001
+    scope: archive
+    for: [zip, tar, 7z, pe]
+    all:
+      - id: metadata/archive/member/extension::archive-windows-executable-entry
+      - id: metadata/signature/certificate/integrity::vendor-signature-digest-mismatch
+    any:
+      - id: metadata/build/archive::archive-bundled-vcruntime
+      - id: metadata/build/archive::archive-bundled-msvc-runtime
+      - id: metadata/build/archive::archive-windows-library-entry
+
+  # Encrypted wrapper whose readable member table shows a MinGW runtime DLL
+  # far beyond its real size beside a Windows executable: a renamed signed
+  # MinGW host (Git for Windows' git.exe in the 2026 "Cyrex" lure) staged
+  # with a replacement runtime DLL it will load from its own folder.
+  - id: encrypted-oversized-mingw-runtime-sideload
+    desc: Encrypted archive pairs an exe with an oversized MinGW runtime DLL
+    crit: hostile
+    conf: 0.93
+    for: [zip]
+    attack: T1574.002,T1027.013
+    all:
+      - id: metadata/archive/encryption::archive-encrypted-member
+      - id: metadata/archive/member/extension::archive-windows-executable-entry
+      - id: metadata/archive/member/size::zip-oversized-mingw-runtime-dll-member

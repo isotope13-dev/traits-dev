@@ -1,0 +1,216 @@
+# Source-level indicators for Kerberoasting.  The article's network rule
+# correlates many unique non-system SPNs and successful TGS replies from one
+# client; source code can expose the same intent when it enumerates several
+# service principals, requests TGS tickets, exports their roastable form, and
+# invokes an offline password cracker.
+defaults:
+  platforms: [windows, unix]
+  for: [python, powershell, javascript, typescript, go, csharp, perl, ruby, php]
+  attack: T1558.003
+
+traits:
+  - id: kerberos-spn-list
+    desc: Maintains a list of Kerberos SPN targets
+    crit: notable
+    conf: 0.88
+    if:
+      type: text
+      # Require an explicit SPN key. Generic service-principal and
+      # service-account lists also occur in cloud IAM and account catalogs.
+      regex: '(?i)\bspns?\s*:?=\s*\['
+    unless:
+      - id: well-known/lib/ui/textmate::frozen-json-grammar-module
+
+  - id: multiple-kerberos-spn-targets--directory-service
+    desc: Directory-service Kerberos SPN literal
+    crit: notable
+    conf: 0.94
+    if:
+      type: string_literal
+      regex: '\b(CIFS|LDAP|WSMAN)/[A-Za-z0-9_-]{2,}[.:][A-Za-z0-9_.:-]{1,}'
+
+  - id: kerberos-ticket-export-call
+    desc: Exports Kerberos ticket hash material
+    crit: suspicious
+    conf: 0.93
+    if:
+      type: text
+      # A generic `ticket` token is common in support and UI code.  Require a
+      # roastable ticket-hash marker before the export verb so names such as
+      # `TicketStatusTag` and `TicketOpenForm` remain benign.
+      regex: '(?i)\b(krb5tgs|tgs[_ -]?hash)\b.{0,80}\b(write|dump|export)\b'
+
+  - id: hashcat-kerberos-mode
+    desc: Hashcat Kerberos TGS-REP mode (-m 13100) command
+    crit: suspicious
+    conf: 0.97
+    downgrade:
+      all:
+      - id: well-known/tool/offensive/adpentest::project-marker
+      - id: well-known/tool/offensive/adpentest::active-scope-option
+      - id: well-known/tool/offensive/adpentest::dry-run-mode
+    unless:
+    - id: metadata/lang/source/shape::javascript-literal-tables-pure-helpers
+    - id: micro-behaviors/ui/help/command::escaped-local-command-reference
+    - id: metadata/file/extension/identity::markdown-file-basename
+    # PowerShell lessons are sniffed as PowerShell, so the filename gate
+    # misses them; their heading-then-fence shape is the doc evidence.
+    - id: metadata/lang/source/syntax/markup/markdown::markdown-heading-before-fenced-block
+    - id: metadata/file/format/security-corpus::attack-corpus-source-file
+    if:
+      type: text
+      regex: '(?i)\bhashcat\b[^\r\n]{0,120}\s-m\s*13100\b'
+
+  - id: kerberos-hash-cracker
+    desc: Kerberos ticket hash-cracking command reference
+    crit: suspicious
+    conf: 0.96
+    if:
+      type: text
+      regex: '(?i)\b(krb5tgs|tgs[_ -]?hash)\b.{0,120}\b(hashcat|john)\b'
+    unless:
+      - id: metadata/file/extension/identity::markdown-file-basename
+      - id: metadata/lang/source/syntax/markup/markdown::markdown-heading-before-fenced-block
+
+  # Rubeus exports roastable TGS hashes for offline cracking; the /outfile
+  # argument is the export half of the attack and distinguishes the executed
+  # invocation from prose that names the technique.
+  - id: rubeus-kerberoast-outfile-command
+    desc: Rubeus kerberoast exports ticket hashes
+    crit: suspicious
+    conf: 0.96
+    if:
+      type: text
+      regex: '(?i)\bkerberoast\b[^\r\n]{0,160}/outfile\b'
+    unless:
+      - id: metadata/file/extension/identity::markdown-file-basename
+      - id: metadata/lang/source/syntax/markup/markdown::markdown-heading-before-fenced-block
+
+  # The LDAP bitwise filter for UF_DONT_REQUIRE_PREAUTH selects the accounts
+  # whose AS-REP responses hold crackable key material. Either spelling names
+  # the same account property; generic UAC values do not qualify.
+  - id: asrep-preauth-exempt-account-filter
+    desc: Selects Kerberos preauth-exempt accounts
+    crit: notable
+    conf: 0.94
+    if:
+      type: text
+      regex: '(?i)(DONT_REQUIRE_PREAUTH|1\.2\.840\.113556\.1\.4\.803:=\s*4194304)'
+
+composite_rules:
+  - id: multiple-kerberos-spn-targets
+    desc: Multiple Kerberos service-principal literals
+    crit: notable
+    conf: 0.94
+    any:
+      - id: metadata/lang/source/naming/resource::http-mssql-spn-shaped-string
+      - id: multiple-kerberos-spn-targets--directory-service
+
+  - id: kerberos-offline-cracker
+    desc: Uses an offline Kerberos cracker
+    crit: suspicious
+    conf: 0.98
+    downgrade:
+      all:
+        - id: well-known/tool/offensive/adpentest::project-marker
+        - id: well-known/tool/offensive/adpentest::active-scope-option
+        - id: well-known/tool/offensive/adpentest::dry-run-mode
+    any:
+      - id: hashcat-kerberos-mode
+      - id: kerberos-hash-cracker
+    unless:
+      - id: metadata/file/extension/identity::markdown-file-basename
+
+  - id: kerberos-spn-tgs-harvest
+    for: [go, csharp]
+    desc: Harvests service tickets across SPNs
+    crit: hostile
+    conf: 0.98
+    near_lines: 100
+    all:
+      - id: multiple-kerberos-spn-targets
+      - id: micro-behaviors/os/security/auth/kerberos::kerberos-tgs-request
+    any:
+      - id: objectives/discovery/account/enum::kerberos-spn-enumeration-reference
+      - id: kerberos-spn-list
+
+  - id: kerberos-weak-ticket-harvest
+    for: [go, csharp]
+    desc: Harvests SPN tickets marked with weak Kerberos encryption
+    crit: hostile
+    conf: 0.98
+    near_lines: 100
+    all:
+      - id: kerberos-spn-tgs-harvest
+      - id: micro-behaviors/os/security/auth/kerberos::kerberos-weak-encryption-reference
+
+  - id: kerberoasting-offline-crack
+    for: [go, csharp]
+    desc: Offline-cracks Kerberos ticket hashes
+    crit: hostile
+    conf: 0.99
+    attack: T1558.003,T1110.002
+    near_lines: 100
+    all:
+      - id: kerberos-spn-tgs-harvest
+      - id: micro-behaviors/data/format/string::kerberos-roastable-hash-format
+      - id: kerberos-offline-cracker
+
+  - id: python-tgs-hash-extraction
+    desc: Python requests service tickets with roastable hash output
+    crit: suspicious
+    conf: 0.98
+    for: [python]
+    near_lines: 100
+    all:
+      - id: micro-behaviors/os/security/auth/kerberos::python-kerberos-tgs-call
+      - id: micro-behaviors/data/format/string::kerberos-tgs-hash-format
+
+  - id: python-impacket-kerberoast-tgs
+    desc: Python script requests Kerberos TGS tickets via Impacket with weak encryption
+    crit: hostile
+    conf: 0.97
+    for: [python]
+    all:
+      - id: metadata/import/python/impacket/krb5/kerberosv5
+      - id: micro-behaviors/os/security/auth/kerberos::kerberos-tgs-request
+      - id: micro-behaviors/os/security/auth/kerberos::kerberos-weak-encryption-reference
+    unless:
+      - id: well-known/tool/offensive/impacket::source-tree-member
+
+  - id: python-kerberoast-rc4-targeting
+    desc: Python script pairs Kerberoasting SPN targeting with RC4 weak encryption
+    crit: hostile
+    conf: 0.97
+    for: [python]
+    # Pair the RC4 and SPN-targeting evidence in one region. A weak-encryption
+    # name table plus a tool-list mention thousands of lines apart states no
+    # attack; a roaster keeps both in the same routine.
+    near_lines: 100
+    all:
+      - id: micro-behaviors/os/security/auth/kerberos::kerberos-weak-encryption-reference
+    any:
+      - id: objectives/discovery/account/enum::kerberos-spn-enumeration-reference
+      - id: micro-behaviors/os/security/auth/kerberos::kerberoast-command-name
+    unless:
+      - id: well-known/tool/offensive/impacket::source-tree-member
+
+  # AS-REP roasting: the script queries accounts that skip Kerberos
+  # pre-authentication (or names the tool that does), then exports their
+  # crackable $krb5asrep$ hashes. The hash artifact alone is only a format
+  # reference; the filter or tool reference selects the roast.
+  - id: python-asrep-roast-extraction
+    desc: Python extracts AS-REP roastable hashes
+    crit: suspicious
+    conf: 0.95
+    for: [python]
+    near_lines: 250
+    all:
+      - id: micro-behaviors/data/format/string::kerberos-asrep-hash-format
+    any:
+      - id: asrep-preauth-exempt-account-filter
+      - id: well-known/tool/offensive/impacket::impacket-getnpusers-script-reference
+      - id: micro-behaviors/os/security/auth/kerberos::asrep-roast-command-name
+    downgrade:
+      any:
+        - id: well-known/tool/offensive/adpentest::scoped-framework

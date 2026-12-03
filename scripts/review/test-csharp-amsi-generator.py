@@ -9,7 +9,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 CLEAVE = os.environ.get("CLEAVE", str(ROOT.parent / "cleave/target/release/cleave"))
-RULE = "objectives/evasion/anti-av/amsi::csharp-prints-transformed-amsi-bypass"
+RULE = "objectives/evasion/anti-av/amsi/reflection::csharp-prints-transformed-amsi-bypass"
 SOURCE = '''\
 using System;
 class Program {

@@ -7,9 +7,9 @@ import subprocess
 import tempfile
 
 repo = Path(__file__).resolve().parents[2]
-trait = 'objectives/impact/infect/binary/dos/interrupt::dos-exec-private-body-entry-writer'
-monitor = 'objectives/impact/degrade/edr/teardown::dos-entry-writer-uninstalls-virus-monitor'
-scanner_delete = 'objectives/impact/degrade/edr/teardown::dos-entry-writer-scanner-name-delete'
+trait = 'objectives/impact/infect/dos/interrupt/private::dos-exec-private-body-entry-writer'
+monitor = 'objectives/impact/degrade/edr/teardown/dos-scanner::dos-entry-writer-uninstalls-virus-monitor'
+scanner_delete = 'objectives/impact/degrade/edr/teardown/dos-scanner::dos-entry-writer-scanner-name-delete'
 parts = {
     'ivt': bytes.fromhex('C7 06 84 00 16 03 8C 06 86 00'),
     'exec': bytes.fromhex('80 FC 4B 74 01'),

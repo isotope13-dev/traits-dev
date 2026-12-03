@@ -1,0 +1,94 @@
+# Bind the DTA filename open to the returned handle and COM image write;
+# close and find-next establish a self-image overwrite loop.
+defaults:
+  for:
+  - dos_com
+  platforms:
+  - windows
+  - unix
+  size_max: 65536
+
+traits:
+  - id: dos-dta-self-image-overwrite-loop
+    desc: DOS overwrites matches with its COM image
+    crit: suspicious
+    conf: 0.98
+    if:
+      type: hex
+      pattern: "B4 3D [0-3] B0 02 [0-3] B6 00 [0-3] B2 9E [0-3] CD 21 [0-3] 8B D8 [0-3] B4 40 [0-3] B6 01 [0-3] B2 00 [0-3] 8A EA [0-3] B1 ?? [0-3] CD 21 [0-3] B4 3E [0-3] CD 21 [0-3] B4 4F EB ??"
+      offset_range: [0, 4096]
+
+  # Time-preserving default-DTA overwrite: open the found file for update
+  # (3D02h, DX=009Eh), save its stamp (5700h, push CX/DX), write the COM
+  # image from 0100h, restore the stamp (pop, 5701h), and close. A JC on
+  # open failure may precede the handle XCHG; the copy length varies.
+  - id: dos-dta-self-image-overwrite-keep-time
+    desc: DOS overwrites DTA file, keeps its time
+    crit: notable
+    conf: 0.98
+    for: [dos_com, data]
+    if:
+      type: hex
+      pattern: "B8 02 3D BA 9E 00 CD 21 [0-2] 93 B8 00 57 CD 21 51 52 (BA 00 01 B4 40 B9 ?? ??|B4 40 B9 ?? ?? BA 00 01) CD 21 5A 59 B8 01 57 CD 21 B4 3E CD 21"
+
+  # Attribute-clearing form: read the DTA name's attributes (4300h,
+  # DX=009Eh), clear them (CX=0, 4301h), then open for update with DX still
+  # holding the DTA name. Save the stamp (5700h), write the COM image from
+  # 0100h, restore the stamp (5701h) and close. Storage for the saved
+  # attribute and stamp, handle move and copy length vary.
+  - id: dos-dta-attr-clear-self-image-overwrite
+    desc: DOS unprotects DTA file, overwrites with self
+    crit: notable
+    conf: 0.97
+    for: [dos_com, data]
+    if:
+      type: hex
+      pattern: "BA 9E 00 B8 00 43 CD 21 [0-6] 33 C9 B8 01 43 CD 21 B8 02 3D CD 21 [0-2] (8B D8|93) B8 00 57 CD 21 [0-10] (BA 00 01 B4 40 B9 ?? ??|B4 40 B9 ?? ?? BA 00 01) CD 21 B8 01 57 [0-8] CD 21 B4 3E CD 21"
+
+  # Helper-dispatched form: clear attributes (CX=0, CALL) and open for
+  # read/write (AL=2, CALL), write a fixed-length image from low COM/PSP
+  # memory at the start of the handle without seeking, restore the original
+  # timestamp from DTA fields +16h/+18h (AX=5701h), close (AH=3Eh), and
+  # reload the original attribute byte from default DTA 0080h+15h.
+  - id: dos-helper-open-overwrite-dta-restore
+    desc: Overwrites opened file and restores DTA time
+    crit: notable
+    conf: 0.98
+    for: [dos_com, data]
+    if:
+      type: hex
+      pattern: "(33 C9|31 C9) E8 ?? ?? B0 02 E8 ?? ?? (B4 40 B9 ?? ?? BA ?? 00|B4 40 B9 ?? ?? BA ?? 01|B4 40 BA ?? 00 B9 ?? ??|B4 40 BA ?? 01 B9 ?? ??|BA ?? 00 B9 ?? ?? B4 40|BA ?? 01 B9 ?? ?? B4 40) CD 21 [0-6] B8 01 57 [0-2] (8B 4F 16 8B 57 18|8B 57 18 8B 4F 16) [0-2] CD 21 B4 3E CD 21"
+
+
+composite_rules:
+  - id: dos-searched-dta-restore-overwriter
+    desc: Searches files, overwrites and restores DTA time
+    crit: hostile
+    conf: 0.98
+    for: [dos_com, data]
+    all:
+      - id: micro-behaviors/fs/search/command::dos-int21-find-first-call
+      - id: micro-behaviors/fs/search/command::dos-int21-find-next-jump
+      - id: micro-behaviors/fs/file/attributes::dos-dta-attribute-byte-load
+      - id: dos-helper-open-overwrite-dta-restore
+    any:
+      - id: micro-behaviors/fs/directory/traverse::dos-cwd-save-chdir-climb-restore
+      - id: micro-behaviors/os/msdos/vector::dos-int24-vector-get-then-set
+
+  - id: dos-built-mask-self-image-overwriter
+    desc: DOS overwrites COM matches with itself
+    crit: hostile
+    conf: 0.98
+    all:
+      - id: dos-dta-self-image-overwrite-loop
+      - id: objectives/impact/infect/dos/file::dos-com-mask-stosb
+
+  - id: dos-attr-clear-search-self-image-overwriter
+    desc: DOS searches COM files, overwrites each with itself
+    crit: hostile
+    conf: 0.97
+    for: [dos_com, data]
+    all:
+      - id: micro-behaviors/fs/search/command::dos-executable-compatible-wildcard
+      - id: micro-behaviors/fs/search/command::dos-int21-find-first
+      - id: dos-dta-attr-clear-self-image-overwrite

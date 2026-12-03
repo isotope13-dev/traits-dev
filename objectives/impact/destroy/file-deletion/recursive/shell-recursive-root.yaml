@@ -1,0 +1,81 @@
+defaults:
+  platforms: [unix]
+  for: [shell]
+  attack: T1485
+
+traits:
+  - id: shell-recursive-root-no-preserve-syntax
+    desc: Recursive rm command targets unprotected root
+    crit: notable
+    conf: 0.95
+    unless:
+      - id: metadata/file/parent/scripts/
+      - id: well-known/tool/detection/code-analysis/semgrep::rule-test-annotation
+      - id: micro-behaviors/os/security/command-policy/implementation-context::command-policy-implementation-context
+      - id: micro-behaviors/os/security/command-policy/gate::packed-destructive-shell-command-table
+      - id: micro-behaviors/os/security/command-policy/denylist-data::deny-rule-policy-file
+      - id: metadata/file/catalog/pattern-rules/rule-format::cleave-trait-definition-file
+    if:
+      type: tree-sitter
+      language: shell
+      query: |
+        ((command name: (command_name) @command
+           argument: (_) @root) @evidence
+          (#match? @command "^((/(usr/)?bin/)?(rm|sudo))$")
+          (#match? @root "^['\\x22]?/['\\x22]?$")
+          (#match? @evidence "(^|\\s)(-[A-Za-z]*[rR][A-Za-z]*|--recursive)(\\s|$)")
+          (#match? @evidence "(^|\\s)--no-preserve-root(\\s|$)")
+          (#not-match? @evidence "(^|\\s)--(\\s|$)")
+          (#not-match? @evidence "(^|\\s)--preserve-root([=\\s]|$)"))
+
+
+  - id: shell-quoted-root-wipe-literal
+    desc: Quoted shell body requests root removal
+    crit: notable
+    conf: 0.94
+    unless:
+      - id: well-known/tool/detection/code-analysis/semgrep::rule-test-annotation
+      - id: metadata/file/catalog/pattern-rules/rule-format::cleave-trait-definition-file
+    if:
+      type: tree-sitter
+      language: shell
+      query: |
+        ((command name: (command_name) @shell
+           . argument: (word) @flag
+           . argument: [(raw_string) (string)] @evidence)
+          (#match? @shell "^(/(usr/)?bin/)?(ba|da|z)?sh$")
+          (#match? @flag "^-[eilx]*c[eilx]*$")
+          (#match? @evidence "^['\x22]\\s*(sudo\\s+)?(/(usr/)?bin/)?rm\\s")
+          (#match? @evidence "^['\x22][^;\n]{0,200}\\s/\\*?([\\s;'\x22]|$)")
+          (#match? @evidence "^['\x22][^;\n]{0,200}\\s(-[A-Za-z]*[rR][A-Za-z]*|--recursive)([\\s;'\x22]|$)")
+          (#match? @evidence "^['\x22][^;\n]{0,200}(/\\*|--no-preserve-root)([\\s;'\x22]|$)")
+          (#not-match? @evidence "^['\x22][^;\n]{0,200}\\s--([\\s;'\x22]|$)")
+          (#not-match? @evidence "^['\x22][^;\n]{0,200}\\s--preserve-root([=\\s;'\x22]|$)"))
+
+composite_rules:
+  - id: shell-recursive-rm-root-no-preserve
+    desc: Recursive rm targets root with guard disabled
+    crit: hostile
+    conf: 0.98
+    near_bytes: 0
+    all:
+      - id: shell-recursive-root-no-preserve-syntax
+    any:
+      - id: micro-behaviors/fs/delete/directory::shell-rm-command-unshadowed
+      - id: micro-behaviors/fs/delete/directory::shell-rm-command-absolute
+      - id: micro-behaviors/fs/delete/directory::shell-sudo-rm-command-unshadowed
+      - id: micro-behaviors/fs/delete/directory::shell-sudo-rm-command-absolute
+
+  - id: shell-quoted-root-wipe
+    desc: Shell executes quoted recursive root wipe
+    crit: hostile
+    conf: 0.97
+    scope: file
+    near_bytes: 0
+    all:
+      - id: micro-behaviors/process/create/shell/command-mode::shell-command-quoted-body
+      - id: shell-quoted-root-wipe-literal
+    any:
+      - id: micro-behaviors/fs/delete/directory::shell-quoted-rm-unshadowed
+      - id: micro-behaviors/fs/delete/directory::shell-quoted-sudo-rm-unshadowed
+      - id: micro-behaviors/fs/delete/directory::shell-quoted-absolute-rm-or-sudo

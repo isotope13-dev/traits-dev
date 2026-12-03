@@ -102,7 +102,7 @@ def main():
                 assert len(directories) >= 2, (name, directories)
             elif name in {'no-encoding.lua', 'comment-only-encoder.lua', 'logged-server.lua',
                           'printed-encoder.lua', 'logged-encoder.lua'}:
-                assert elevated == ['micro-behaviors/process/deploy/file-exec/command::lua-bitsadmin-execute-delete-template'], elevated
+                assert elevated == ['micro-behaviors/process/deploy/file-exec/command/download-run::lua-bitsadmin-execute-delete-template'], elevated
                 assert all(t['crit'] < 5 for t in traits)
             elif name == 'different-index-divisor.lua':
                 assert elevated == ['objectives/anti-static/obfuscation/payload/embedded::lua-reverse-shell-html-smuggling-generator'], elevated

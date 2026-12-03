@@ -28,8 +28,8 @@ with ThreadPoolExecutor(max_workers=3) as workers:
     REPORTS = dict(workers.map(scan, FILES))
 EXPECTED = {
     "sandbox-archive-loader.py": {
-        "objectives/execution/payload/file-exec/spawn/runtime::python-sandbox-encrypted-archive-hidden-launch",
-        "objectives/execution/payload/file-exec/spawn/archive::python-xor-archive-hidden-launcher",
+        "objectives/execution/file-exec/spawn/archive::python-sandbox-encrypted-archive-hidden-launch",
+        "objectives/execution/file-exec/spawn/archive::python-xor-archive-hidden-launcher",
         "objectives/anti-analysis/sandbox-detect/score::python-sandbox-score-exit",
     },
     "monitor-evasion-socket.py": {
@@ -37,7 +37,7 @@ EXPECTED = {
         "objectives/anti-analysis/debugger-detect/combined-checks::python-monitor-blacklist-immediate-exit",
     },
     "discord-channel-keylogger.pyc.xz": {
-        "objectives/exfiltration/stealer/multi-item::pyc-discord-buffered-keystroke-exfiltration",
+        "objectives/exfiltration/stealer/multi-item/surveillance::pyc-discord-buffered-keystroke-exfiltration",
         "objectives/collection/multi-source::pyc-keylog-screen-clipboard-agent",
         "objectives/command-and-control/backdoor/control/discord::pyc-discord-keylogger-shell-agent",
     },

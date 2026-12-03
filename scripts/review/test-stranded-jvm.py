@@ -129,8 +129,8 @@ public class RenamedGuardTamper { public void alter() throws Exception {
     if run.returncode:
         raise SystemExit(run.stderr)
     reports = {Path(f['path']).stem: f for f in decode_reports(run.stdout)}
-    command = 'objectives/command-and-control/backdoor/webshell/request/command::jvm-encrypted-jsp-command-output'
-    manager = 'objectives/command-and-control/backdoor/webshell/file-manager::jvm-encrypted-jsp-file-management'
+    command = 'objectives/command-and-control/webshell/request/command/jvm::jvm-encrypted-jsp-command-output'
+    manager = 'objectives/command-and-control/webshell/file-manager::jvm-encrypted-jsp-file-management'
     loader = 'objectives/execution/payload/module-load/network::jvm-control-streamed-unrestricted-classes'
     disable = 'objectives/evasion/anti-av/blinding::openrasp-hook-disable-blinding'
     tamper = 'objectives/evasion/anti-av/blinding::openrasp-reflective-tamper'

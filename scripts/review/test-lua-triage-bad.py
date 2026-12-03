@@ -38,7 +38,7 @@ def main():
     ssh = 'objectives/lateral-movement/brute-force/raw-ssh::lua-password-ssh-loop'
     key = 'objectives/lateral-movement/ssh/deploy-backdoor::lua-credential-loop-installs-ssh-key'
     upload = 'objectives/exfiltration/stealer/credential/raw-file::lua-secret-file-http-upload'
-    hidden = 'objectives/execution/payload/file-exec/command/hidden-window::lua-concealed-curl-batch-stage'
+    hidden = 'objectives/execution/file-exec/command/hidden-window::lua-concealed-curl-batch-stage'
     require.update({'ransom.lua': {ransom, archive}, 'solaris.lua': {audit, log, cron},
                     'dns-ssh.lua': {dns, ssh, key}, 'http-phish.lua': {upload}})
 

@@ -1,0 +1,221 @@
+# Direct-action and resident DOS COM infectors. The bytes are the DOS
+# services themselves: find a host, write into it, or save and replace the
+# INT 21h vector. Names and campaign markers are not part of the match.
+# MOV AH,imm8 and MOV AX,imm16 are separate patterns: a hex alternative
+# shorter than 3 concrete bytes is rejected.
+defaults:
+  platforms: [windows, unix]
+  for: [dos_com, static-lib]
+  attack: T1080
+  size_max: 65536
+
+traits:
+  # Find-next jumping back to share the find-first INT 21h call.
+  - id: dos-open-update-private-int
+    for: [dos_com, static-lib, data]
+    desc: DOS update-open via private interrupt
+    crit: notable
+    conf: 0.93
+    if:
+      type: hex
+      pattern: "B8 02 3D CD ~21"
+
+  - id: dos-seek-eof-private-int
+    for: [dos_com, static-lib, data]
+    desc: DOS seek-to-EOF via private interrupt
+    crit: notable
+    conf: 0.93
+    if:
+      type: hex
+      pattern: "B8 02 42 [0-16] CD ~21"
+
+  - id: dos-seek-start-private-int
+    for: [dos_com, static-lib, data]
+    desc: DOS seek-to-start via private interrupt
+    crit: notable
+    conf: 0.93
+    if:
+      type: hex
+      pattern: "B8 00 42 [0-16] CD ~21"
+
+  - id: dos-read-private-int
+    desc: DOS file read via private interrupt
+    crit: notable
+    conf: 0.9
+    if:
+      type: hex
+      pattern: "B4 3F [0-16] CD ~21"
+    unless:
+      - id: micro-behaviors/fs/write/file/handle/int21::dos-com-self-image-handle-write
+
+  # An EXEC handler can overwrite the launched COM image from its own code
+  # segment: MOV AH,40h / PUSH CS; POP DS / set a short transfer length /
+  # invoke the private DOS dispatcher. The paired open, read, and seek traits
+  # below establish that this write targets the launched file at offset zero.
+  - id: dos-write-own-image-start-private-int
+    for: [dos_com, static-lib, data]
+    desc: DOS writes code via a private interrupt
+    crit: notable
+    conf: 0.94
+    if:
+      type: hex
+      pattern: "B4 40 0E 1F B1 ?? CD ~21"
+
+  # Small.128.d moves the old INT 21h vector to INT E0h, then redirects
+  # INT 21h to a copied 125-byte low-memory handler.
+  - id: dos-int21-hook-via-e0-alias
+    desc: DOS hooks INT 21h via INT E0h
+    crit: suspicious
+    conf: 0.98
+    for: [dos_com, static-lib, data]
+    if:
+      type: hex
+      pattern: "31 C0 8E C0 BF 03 03 B1 7D F3 A4 AF 75 0E FD 26 87 85 04 FD AB B8 3F 03 F5 72 F4 FC 0E 07 C3"
+      offset: 0x140e
+
+  # Its resident handler intercepts EXEC, rejects MZ files, writes the
+  # 128-byte low-memory body to COM files, and patches their entry jump. The
+  # supplied 128-byte body ends at a bare far-jump opcode, so report an
+  # infection attempt rather than assuming the handler returns cleanly.
+  - id: dos-int21-e0-exec-com-appender
+    desc: DOS appends 128-byte COM body on EXEC
+    crit: suspicious
+    conf: 0.99
+    for: [dos_com, static-lib, data]
+    if:
+      type: hex
+      pattern: "80 FC 4B 75 3B 50 53 52 1E B8 02 3D CD E0 72 28 8B D8 0E 1F E8 D7 FF B4 3F CD E0 80 3E 00 03 4D 74 16 48 E8 CA FF A3 3D 03 B4 40 B1 80 CD E0 E8 BC FF B2 3C B4 40 CD E0 B4 3E CD E0 1F 5A 5B 58"
+      offset: 0x143f
+
+  # CMP AH,3Eh (close), rewind, write the image, all through a private INT.
+  - id: dos-close-private-image-write
+    for: [dos_com, static-lib, data]
+    desc: Close hook rewinds then overwrites
+    crit: notable
+    conf: 0.96
+    if:
+      type: hex
+      pattern: "80 FC 3E 75 ?? [0-16] B8 00 42 [0-8] CD ~21 [0-12] B4 40 CD ~21"
+
+  # CMP AH,41h (unlink), open for update, write image, all through a private INT.
+  - id: dos-unlink-private-image-write
+    for: [dos_com, static-lib, data]
+    desc: Delete hook overwrites via private INT
+    crit: notable
+    conf: 0.96
+    if:
+      type: hex
+      pattern: "80 FC 41 75 ?? [0-16] B8 02 3D [0-8] CD ~21 [0-16] B4 40 [0-8] CD ~21"
+
+  # AX=25FFh publishes the private gate, then AL=21h / INT FF sets INT 21h,
+  # or AX=2521h sets INT 21h and AL=FFh sets the private gate.
+  - id: dos-set-intff-alias-int21
+    for: [dos_com, static-lib, data]
+    desc: Installs INT 21h through INT FFh
+    crit: notable
+    conf: 0.95
+    if:
+      type: hex
+      pattern: "F3 A4 [0-16] (B8 FF 25 CD 21 [0-8] B0 21 CD ~21|B8 21 25 CD 21 [0-8] B0 FF CD 21)"
+
+composite_rules:
+  - id: dos-int21-e0-exec-hook-infector
+    for: [dos_com, static-lib, data]
+    desc: INT E0h EXEC hook attempts COM infection
+    crit: hostile
+    conf: 0.99
+    all:
+      - id: dos-int21-hook-via-e0-alias
+      - id: dos-int21-e0-exec-com-appender
+
+  - id: dos-saved-vector-append-infector
+    for: [data]
+    desc: DOS appends a body through a saved vector
+    crit: hostile
+    conf: 0.95
+    all:
+      - id: micro-behaviors/fs/file/open/write::dos-open-update-far
+      - id: micro-behaviors/fs/file/seek::dos-seek-end-far
+      - id: micro-behaviors/fs/write/file/handle/int21::dos-write-via-farcall
+
+  # Same append, but the file services go through the private interrupt the
+  # virus installed (INT 72h, E0h, and the same shape) while the handler
+  # itself filters EXEC. The entry jump is the infected COM redirect.
+  - id: dos-private-int-exec-appender
+    desc: DOS EXEC hook appends via private interrupt
+    crit: hostile
+    conf: 0.96
+    all:
+      - id: micro-behaviors/os/msdos/interrupt/vector-hook::dos-int21-exec-intercept
+      - id: dos-open-update-private-int
+      - id: dos-seek-eof-private-int
+      - id: dos-read-private-int
+      - id: micro-behaviors/os/msdos/interrupt/service-call::dos-ah40-private-interrupt
+      - id: metadata/binary/code/control-transfer::entry-near-jump-bytes
+
+  # Resident prepender: the file services go through the private interrupt the
+  # virus installed while the handler itself filters EXEC. The handler opens
+  # the target file for update, reads the host prefix, rewinds to offset 0,
+  # and writes the virus body back via the private interrupt.
+  - id: dos-private-int-exec-prepender
+    desc: DOS EXEC hook prepends via private interrupt
+    crit: hostile
+    conf: 0.96
+    all:
+      - id: micro-behaviors/os/msdos/interrupt/vector-hook::dos-int21-exec-intercept
+      - id: dos-open-update-private-int
+      - id: dos-seek-start-private-int
+      - id: dos-read-private-int
+      - id: micro-behaviors/os/msdos/interrupt/service-call::dos-ah40-private-interrupt
+
+  # Tiny COM infectors may rewrite the launched file from offset zero instead
+  # of appending a body and installing an entry jump. The write sequence
+  # switches DS to CS and supplies its own transfer length before dispatch.
+  - id: dos-private-int-exec-own-image-overwriter
+    desc: DOS EXEC hook overwrites launched files with its image
+    crit: hostile
+    conf: 0.97
+    all:
+      - id: micro-behaviors/os/msdos/interrupt/vector-hook::dos-int21-exec-intercept
+      - id: dos-open-update-private-int
+      - id: dos-read-private-int
+      - id: dos-seek-start-private-int
+      - id: dos-write-own-image-start-private-int
+
+  - id: dos-close-alias-overwriter
+    for: [dos_com, static-lib, data]
+    desc: Close hook overwrites via private INT
+    crit: hostile
+    conf: 0.97
+    all:
+      - id: dos-close-private-image-write
+      - id: micro-behaviors/fs/write/file/handle/int21::dos-aliased-int-write
+      - id: dos-seek-start-private-int
+
+  - id: dos-resident-close-alias-overwriter
+    for: [dos_com, static-lib, data]
+    desc: Resident close hook overwrites files
+    crit: hostile
+    conf: 0.97
+    all:
+      - id: dos-close-private-image-write
+      - id: dos-set-intff-alias-int21
+
+  - id: dos-unlink-alias-overwriter
+    for: [dos_com, static-lib, data]
+    desc: Delete hook overwrites via private INT
+    crit: hostile
+    conf: 0.97
+    all:
+      - id: dos-unlink-private-image-write
+      - id: micro-behaviors/fs/write/file/handle/int21::dos-aliased-int-write
+      - id: dos-open-update-private-int
+
+  - id: dos-resident-unlink-alias-overwriter
+    for: [dos_com, static-lib, data]
+    desc: Resident delete hook overwrites files
+    crit: hostile
+    conf: 0.97
+    all:
+      - id: dos-unlink-private-image-write
+      - id: dos-set-intff-alias-int21

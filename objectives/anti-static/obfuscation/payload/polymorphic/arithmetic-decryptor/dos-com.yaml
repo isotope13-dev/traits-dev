@@ -1,0 +1,75 @@
+# Real-mode DOS decryptor stubs emitted by mutation engines and hand-written
+# encrypted viruses: position-independent delta-offset setup (CALL $+3 / POP
+# BP / SUB BP,imm) followed by XOR/ADD/ROR loops that reveal the program's own
+# encrypted body at run time. The engines that generate these stubs live in
+# ../generator. Kit names are not matched.
+#
+# Scope: these are short, unanchored 16-bit patterns. They are only
+# meaningful where the whole file is real-mode code (dos_com) or an
+# untyped dump of one (data). Scanning `static-lib` made them fire on
+# modern x86-64 object code, whose encoding space subsumes them: an
+# `E8 00 00 00 00` RIP-relative call followed by `5B` (pop rbx) and
+# `48 81 C4 E8 00 00 00` (add rsp,0E8h) both match the delta-offset
+# stub, and REX-prefixed instructions feed the register-XOR loop —
+# libvorbisfile_linux_amd64.a in veandco/go-sdl2 was convicted as a
+# "DOS encrypted virus body" on exactly those coincidences. The one
+# DOS-in-static-lib conviction that needs static-lib scope
+# (dos-additive-encrypted-infector, now in impact/infect/virus/encrypted)
+# keeps that scope on its decoder leg, dos-additive-immediate-word-loop, and
+# requires four independent INT 21h interception shapes.
+defaults:
+  platforms: [windows, unix]
+  for: [dos_com, data]
+  size_max: 65536
+  attack: T1027.014
+
+traits:
+  # In-place additive decoder: LODSB, ADD/SUB AL,imm8, store back to [SI-1],
+  # then CMP SI,BX / JNZ around the body. The key and loop bound vary; the
+  # store-back and loop shape do not.
+  - id: dos-additive-lodsb-inplace-loop
+    desc: DOS additive lodsb store-back decoder loop
+    crit: notable
+    conf: 0.94
+    if:
+      type: hex
+      pattern: "AC (2C|04) ?? 88 44 FF 3B (F3|F2|FB) 75 ??"
+    # Files under ~100 bytes emit atoms only when they carry an unless:.
+    unless:
+      - id: well-known/tool/reverse-engineering/pedump::pedump-packer-marker
+
+  # Digger.1512 nibble-rotates 0x515 bytes through CS:[BX+DI] before
+  # entering the recovered body.
+  - id: dos-appended-nibble-rotate-byte-loop
+    desc: DOS reveals body with nibble-rotate loop
+    crit: suspicious
+    conf: 0.99
+    for: [dos_com]
+    if:
+      type: hex
+      pattern: "B9 15 05 BB 04 00 51 B1 04 2E D2 01 59 43 E2 F6"
+      offset: 0x2c55
+
+  # Fixed additive transform in place: each word at CS:[BX] is adjusted by
+  # an immediate, then BX advances by two under a counted loop.
+  # Keeps static-lib scope (the file defaults no longer carry it) as the
+  # decoder leg of dos-additive-encrypted-infector (in encrypted/), whose
+  # conviction also requires three INT 21h interception shapes.
+  - id: dos-additive-immediate-word-loop
+    desc: DOS additive immediate word decryptor loop
+    crit: notable
+    conf: 0.94
+    for: [dos_com, static-lib, data]
+    if:
+      type: hex
+      pattern: "2E 81 07 ?? ?? 83 C3 02 83 E9 01 75 ??"
+
+  # PIC byte decoder rotates each encrypted byte by DH, then increments the
+  # rotation count before advancing through the body.
+  - id: dos-incrementing-ror-byte-loop
+    desc: DOS incrementing byte-ROR decoder loop
+    crit: notable
+    conf: 0.94
+    if:
+      type: hex
+      pattern: "AC 51 88 F1 D2 C8 FE C6 59 AA E2 ??"

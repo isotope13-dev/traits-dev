@@ -119,7 +119,7 @@ const tenantId="x", clientId="x", clientSecret="x", mailbox="x";
     assert objc in traits['dns_control.m'], traits['dns_control.m'].keys()
     assert objc not in traits['dns_lookup.m']
     dns_eval = 'micro-behaviors/process/deploy/script-eval/input::python-dns-cli-response-eval'
-    dns_process = 'micro-behaviors/process/deploy/file-exec/command::python-dns-cli-response-process'
+    dns_process = 'micro-behaviors/process/deploy/file-exec/command/download-run::python-dns-cli-response-process'
     assert dns_eval in traits['dns_eval.py'], traits['dns_eval.py'].keys()
     assert dns_process in traits['dns_process.py'], traits['dns_process.py'].keys()
     assert dns_eval not in traits['dns_process.py'] and dns_process not in traits['dns_eval.py']

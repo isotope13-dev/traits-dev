@@ -18,7 +18,7 @@ BUILD = "micro-behaviors/os/container/image::ruby-docker-image-build"
 IMAGE = "micro-behaviors/os/container/image::ruby-docker-image-create"
 WINDOWS = "metadata/archive/member/extension::archive-windows-script-entry"
 JAVASCRIPT = "metadata/archive/member/extension::archive-js-member"
-HOOK = "metadata/package/files/included::npm-root-install-script-member"
+HOOK = "metadata/package/files/included/member::npm-root-install-script-member"
 STORAGE = "metadata/lang/source/naming/function/storage::js-token-config-storage-helper-call"
 PASTE = "micro-behaviors/ui/terminal::terminal-paste-instruction-language"
 

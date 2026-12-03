@@ -1,0 +1,111 @@
+defaults:
+  attack: T1562.001
+  platforms:
+    - windows
+traits:
+  - id: csharp-amsi-scanbuffer-patch-map
+    desc: C# AMSI scan buffer patch map
+    crit: suspicious
+    conf: 0.95
+    for:
+      - csharp
+    if:
+      type: text
+      regex: '"amsi\.dll"[\s\S]{0,180}"AmsiScanBuffer"[\s\S]{0,180}new\s+byte\[\]'
+# Compiled-carrier twin: a .NET binary that string-tables both patch targets
+# together is preparing the same impairment without C# source around it.
+# Suspicious rather than hostile because AV/EDR products legitimately
+# reference AmsiScanBuffer (they integrate with AMSI rather than patch it).
+  - id: amsi-dll-reference-encoded
+    desc: AMSI DLL reference in decoded blob
+    crit: suspicious
+    conf: 0.94
+    for:
+      - powershell
+    if:
+      type: encoded
+      substr: amsi.dll
+      case_insensitive: true
+  - id: amsi-scanbuffer-concat
+    desc: AmsiScanBuffer string concat
+    crit: suspicious
+    conf: 0.94
+    for:
+      - powershell
+    if:
+      type: text
+      regex: '(?i)"Am"\s*\+\s*"si"\s*\+\s*"Scan"\s*\+\s*"Buffer"'
+  - id: amsi-scanbuffer-concat-encoded
+    desc: AmsiScanBuffer concat in decoded blob
+    crit: suspicious
+    conf: 0.97
+    for:
+      - powershell
+    if:
+      type: encoded
+      regex: '(?i)"Am"\s*\+\s*"si"\s*\+\s*"Scan"\s*\+\s*"Buffer"'
+  - id: rtlmovememory-entrypoint
+    desc: RtlMoveMemory entry point
+    crit: suspicious
+    conf: 0.88
+    for:
+      - powershell
+    if:
+      type: text
+      exact: 'EntryPoint = "RtlMoveMemory"'
+  - id: rtlmovememory-entrypoint-encoded
+    desc: RtlMoveMemory entry point in decoded blob
+    crit: suspicious
+    conf: 0.94
+    for:
+      - powershell
+    if:
+      type: encoded
+      substr: 'EntryPoint = "RtlMoveMemory"'
+  - id: amsi-bypass-init-scan-buffer-encoded
+    desc: AmsiScanBuffer in decoded blob
+    crit: suspicious
+    conf: 0.94
+    for:
+      - powershell
+    if:
+      type: encoded
+      word: AmsiScanBuffer
+      case_insensitive: true
+composite_rules:
+  - id: python-amsi-memory-patch
+    desc: Python patches AmsiScanBuffer via ctypes
+    crit: hostile
+    conf: 0.98
+    for: [python, whl, python-sdist]
+    all:
+      - id: micro-behaviors/os/security/amsi::amsi-scan-buffer-reference
+      - id: micro-behaviors/mem/protect/modify/page::virtualprotect-ctypes
+      - id: micro-behaviors/mem/copy::python-ctypes-memmove
+  - id: native-amsi-memory-patch
+    desc: Native code patches AmsiScanBuffer in memory
+    crit: hostile
+    conf: 0.98
+    for: [c, cpp]
+    all:
+      - id: micro-behaviors/os/security/amsi::amsi-scan-buffer-reference
+      - id: micro-behaviors/mem/protect/modify/page::virtual-protect-source-call
+      - id: micro-behaviors/mem/copy::native-memcpy-byte-copy
+    unless:
+      - id: well-known/lib/platform/microsoft-amsi::microsoft-amsi-system-context
+  - id: native-amsi-memory-blinding
+    desc: Native PE patches AMSI in writable memory
+    crit: hostile
+    conf: 0.99
+    for: [pe, dll]
+    all:
+      - id: micro-behaviors/os/security/amsi::library-and-scan-buffer-name-pair
+      - id: micro-behaviors/dylib/lookup::get-proc-address-import
+      - id: micro-behaviors/mem/protect/modify/api-reference::virtual-protect-import
+    any:
+      - id: micro-behaviors/mem/write/arbitrary::x64-store-zero-return-stub
+      - id: micro-behaviors/mem/write/arbitrary::x64-write-zero-return
+      - id: micro-behaviors/mem/write/arbitrary::x64-ret-store-between-one-byte-calls
+      - id: micro-behaviors/mem/write/arbitrary::x64-write-invalidarg-return
+    unless:
+      - id: well-known/lib/platform/microsoft-amsi::microsoft-amsi-system-context

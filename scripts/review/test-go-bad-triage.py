@@ -90,10 +90,10 @@ func use(client *console.SliverClient) {}
             wanted=network if name=='rpc-network.go' else set()
             for prefix in ['','renamed-']:
                 allowed_high[prefix+name]=wanted
-        json_trait='objectives/execution/exploit/command-injection::json-address-field-shell-substitution'
+        json_trait='objectives/execution/exploit/command-injection/field-value::json-address-field-shell-substitution'
         allowed_high['address-substitution.json']={json_trait}
         allowed_high['interface-substitution.json']={json_trait}
-        allowed_high['source-address.py']={'objectives/execution/exploit/command-injection::address-field-shell-substitution'}
+        allowed_high['source-address.py']={'objectives/execution/exploit/command-injection/field-value::address-field-shell-substitution'}
         for name,file in files.items():
             high={t['id'] for t in file.get('traits',[]) if t['crit']>=4}
             assert high==allowed_high.get(name,set()),(name,high,allowed_high.get(name,set()))

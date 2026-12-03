@@ -1,0 +1,84 @@
+defaults:
+  for: [javascript]
+  platforms: [unix, windows]
+  attack: T1016,T1041
+
+traits:
+  - id: node-ip-lookup-result-json-post
+    desc: Lookup-result POST to OOB callback host
+    crit: suspicious
+    conf: 0.97
+    if:
+      type: tree-sitter
+      language: javascript
+      query: |
+        ((program
+          (_ (variable_declarator name: (identifier) @http
+            value: (call_expression function: (identifier) @require
+              arguments: (arguments (string) @http_module))))
+          (_ (variable_declarator name: (identifier) @destination value: (string) @url))
+          (function_declaration name: (identifier) @lookup body: (statement_block) @lookup_body)
+          (function_declaration name: (identifier) @sender
+            parameters: (formal_parameters (identifier) @input)
+            body: (statement_block
+              (_ (variable_declarator name: (identifier) @payload
+                value: (call_expression
+                  function: (member_expression object: (identifier) @json
+                    property: (property_identifier) @stringify)
+                  arguments: (arguments (object (shorthand_property_identifier) @input_used)))))
+              (_ (variable_declarator
+                name: (object_pattern
+                  (shorthand_property_identifier_pattern) @hostname
+                  (shorthand_property_identifier_pattern) @pathname)
+                value: (new_expression constructor: (identifier) @url_constructor
+                  arguments: (arguments (identifier) @destination_used))))
+              (_ (variable_declarator name: (identifier) @options
+                value: (object
+                  (shorthand_property_identifier) @hostname_used
+                  (pair key: (property_identifier) @path_key value: (identifier) @pathname_used)
+                  (pair key: (property_identifier) @method value: (string) @post))))
+              (_ (variable_declarator name: (identifier) @request
+                value: (call_expression
+                  function: (member_expression object: (identifier) @http_used
+                    property: (property_identifier) @request_method)
+                  arguments: (arguments (identifier) @options_used))))
+              (expression_statement (call_expression
+                function: (member_expression object: (identifier) @writer
+                  property: (property_identifier) @write)
+                arguments: (arguments (identifier) @payload_used)))))
+          (expression_statement (call_expression
+            function: (parenthesized_expression (arrow_function body: (statement_block
+              (_ (variable_declarator name: (identifier) @result
+                value: (await_expression (call_expression function: (identifier) @lookup_used))))
+              (expression_statement (await_expression (call_expression
+                function: (identifier) @sender_used
+                arguments: (arguments (identifier) @result_used)))) @evidence))))))
+          (#eq? @require "require")
+          (#match? @http_module "^['\"](node:)?https?['\"]$")
+          (#match? @url "^['\"]https?://")
+          (#not-match? @url "^['\"]https?://(localhost|127\\.|\\[::1\\])")
+          (#match? @url "https?://([^/]*[.])?(webhook[.]site|requestrepo[.]com|oastify[.]com|interact[.]sh)[/:'\"]")
+          (#match? @lookup_body "\\.get\\s*\\([\\s\\S]{0,2000}\\.ip\\b")
+          (#match? @lookup_body "(^|[;{}\\s])[A-Za-z_$][\\w$]*\\s*\\(\\s*[A-Za-z_$][\\w$]*\\.ip\\b")
+          (#eq? @lookup @lookup_used) (#eq? @result @result_used)
+          (#eq? @sender @sender_used) (#eq? @input @input_used)
+          (#eq? @json "JSON") (#eq? @stringify "stringify")
+          (#eq? @url_constructor "URL") (#eq? @destination @destination_used)
+          (#eq? @hostname "hostname") (#eq? @hostname @hostname_used)
+          (#eq? @pathname "pathname") (#eq? @pathname @pathname_used)
+          (#eq? @path_key "path") (#eq? @method "method")
+          (#match? @post "^['\"]POST['\"]$")
+          (#eq? @http @http_used) (#eq? @request_method "request")
+          (#eq? @options @options_used) (#eq? @request @writer)
+          (#eq? @write "write") (#eq? @payload @payload_used))
+
+composite_rules:
+  - id: node-ip-lookup-oob-json-post
+    desc: IP lookup POST flow and OOB endpoint clues
+    crit: hostile
+    conf: 0.98
+    scope: file
+    all:
+      - id: node-ip-lookup-result-json-post
+      - id: micro-behaviors/communications/http/ip-discovery::ip-geolocation-service
+      - id: micro-behaviors/communications/url/host/oob/endpoint::oob-endpoint-any

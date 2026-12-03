@@ -16,7 +16,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 QUERY = 'https://marketplace.visualstudio.com/_apis/public/gallery/extensionquery'
-MISSING = 'objectives/supply-chain/hidden-payload/extensions/vscode::vscode-requires-unavailable-extension'
+MISSING = 'objectives/supply-chain/hidden-payload/extensions/vscode/install::vscode-requires-unavailable-extension'
 
 
 def main():

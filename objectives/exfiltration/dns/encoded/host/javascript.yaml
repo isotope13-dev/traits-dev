@@ -1,0 +1,263 @@
+defaults:
+  platforms: [windows, unix, android, ios]
+  for: [javascript, typescript]
+traits:
+- id: js-base32-host-profile-dns-query
+  desc: Sends a Base32 host profile through DNS
+  crit: hostile
+  conf: 0.99
+  platforms: [unix, windows]
+  if:
+    type: yara
+    source: |
+      rule js_base32_host_profile_dns_query {
+        strings:
+          $encode = /base32\s*\(\s*Buffer\.from\s*\(/
+          $dns = /dns\.(resolve|lookup)\s*\(/
+          $host = "networkInterfaces"
+          $user = "userInfo"
+          $cwd = "process.cwd"
+          $json = /JSON\.stringify\s*\(/
+        condition:
+          all of them
+      }
+- id: node-obfuscated-hex-host-profile-chunked-dns-exfil
+  desc: Obfuscated host profile hex chunks in DNS
+  crit: suspicious
+  conf: 0.98
+  platforms: [unix, windows]
+  attack: T1027.002,T1033,T1082,T1048.003
+  mbc: E1041
+  if:
+    type: yara
+    source: |
+      rule node_obfuscated_hex_host_profile_chunked_dns_exfil {
+        strings:
+          $obfuscator = /parseInt\s*\([^;\n]{1,80}\)\s*\/\s*0x[0-9a-f]+/i
+          $dns_name = /["']dns["']/
+          $dns_query = /\bdns\s*\[\s*[A-Za-z_$][\w$]*\s*\([^]]{1,40}\)\s*\]\s*\(/i
+          $user = /userInfo/
+          $network = /networkInterfaces/
+          $host = /hostname/
+          $environment = /\benv\b/
+          $json = /stringify/
+          $hex = /(?:\.toString|\[["']toString["']\])\s*\(\s*["']hex["']\s*\)/
+          $chunk = /\[["']substring["']\]\s*\(\s*[A-Za-z_$][\w$]*\s*,\s*[A-Za-z_$][\w$]*\s*\+\s*[A-Za-z_$][\w$]*\s*\)/
+          $indexed_label = /[A-Za-z_$][\w$]*\s*\/\s*[A-Za-z_$][\w$]*\s*\+\s*["']\.["']\s*\+/
+        condition:
+          all of them and filesize < 50000
+      }
+
+composite_rules:
+- id: npm-install-obfuscated-hex-host-profile-dns-exfil
+  desc: Install hook exfiltrates a hex encoded host profile through DNS
+  crit: hostile
+  conf: 0.995
+  for: [zip, npm, package.json, javascript, typescript]
+  scope: archive
+  attack: T1195.002,T1027.002,T1033,T1082,T1048.003
+  mbc: E1041
+  all:
+  - id: metadata/package/scripts/entrypoint::node-install-hook-local-script
+  - id: objectives/exfiltration/dns/encoded/host::node-obfuscated-hex-host-profile-chunked-dns-exfil
+
+- id: npm-charcode-dns-profile-exfil
+  desc: Install hook exfiltrates concealed host profile through DNS
+  crit: hostile
+  conf: 0.995
+  platforms: [unix, windows]
+  for: [javascript, typescript, package.json, npm]
+  scope: archive
+  mbc: "E1041"
+  attack: "T1195.002,T1048.003"
+  all:
+  - id: metadata/package/scripts/lifecycle::has-install-script
+  - id: metadata/package/scripts/entrypoint::install-runs-node-local-script
+  - id: objectives/anti-static/obfuscation/imports/computed::node-charcode-concealed-dns-resolution
+  - id: objectives/anti-static/obfuscation/encoding/numeric::node-charcode-host-profile-methods
+- id: js-hex-host-profile-resolve4-exfil
+  desc: Hex-encoded host profile exfiltrated through DNS A queries
+  crit: hostile
+  conf: 0.998
+  attack: "T1027.013,T1048.003,T1082"
+  mbc: "B0032,E1041"
+  near_bytes: 2048
+  all:
+  - id: objectives/anti-static/obfuscation/imports/computed::node-hex-string-concealed-dns-resolution
+  - id: objectives/anti-static/obfuscation/encoding/hex::node-hex-concealed-host-profile
+  - id: micro-behaviors/data/encode/hex::buffer-hex
+  - id: micro-behaviors/data/string/concat/join::dot-joined-array-values
+
+- id: node-json-host-profile-hex-dns-exfil
+  desc: JSON host identity is hex-encoded into DNS labels
+  crit: hostile
+  conf: 0.995
+  attack: T1033,T1082,T1048.003
+  mbc: E1041
+  near_bytes: 2048
+  all:
+  - id: micro-behaviors/os/sysinfo/hostname/query::os-hostname-call
+  - id: micro-behaviors/fs/directory/cwd::process-cwd-call
+  - id: objectives/discovery/account/enum::username-env
+  - id: micro-behaviors/data/serialize/json/call::json-stringify-call
+  - id: micro-behaviors/data/encode/hex::buffer-hex
+  - id: micro-behaviors/communications/dns/resolver/record::dns-resolve4
+  - id: micro-behaviors/data/string/concat/join::dot-joined-array-values
+
+- id: node-hex-identity-dns-http-exfil
+  desc: Hex-encodes host identity for DNS and HTTP exfiltration
+  crit: hostile
+  conf: 0.99
+  attack: T1048.003,T1041,T1033,T1082
+  mbc: E1041
+  near_bytes: 1800
+  all:
+  - id: micro-behaviors/os/sysinfo/hostname/query::os-hostname-call
+  - id: micro-behaviors/process/identity/query/principal::os-userinfo-call
+  - id: micro-behaviors/communications/dns/resolver/record::dns-resolve4
+  - id: micro-behaviors/data/encode/hex::buffer-hex
+  - id: micro-behaviors/data/serialize/json/call::json-stringify-call
+  - id: micro-behaviors/communications/http/request/body/stream::request-write-call
+  - id: micro-behaviors/communications/http/request/client/call::node-http
+- id: node-hex-host-user-dns-exfil
+  desc: Hex-encodes host and user identity into DNS queries
+  crit: hostile
+  conf: 0.99
+  attack: T1048.003,T1033,T1082
+  mbc: E1041
+  near_bytes: 1200
+  all:
+  - id: micro-behaviors/os/sysinfo/hostname/query::os-hostname-call
+  - id: micro-behaviors/process/identity/query/principal::os-userinfo-call
+  - id: micro-behaviors/communications/dns/resolver/record::dns-resolve4
+  - id: micro-behaviors/data/encode/hex::buffer-hex
+
+- id: node-short-hex-host-profile-dns-exfil
+  desc: Hex host profile sent in short DNS chunks
+  crit: hostile
+  conf: 0.995
+  attack: T1033,T1082,T1048.003
+  mbc: E1041
+  near_bytes: 2048
+  all:
+  - id: micro-behaviors/os/sysinfo/hostname/query::os-hostname-call
+  - id: micro-behaviors/process/identity/query/principal::os-userinfo-call
+  - id: micro-behaviors/communications/dns/resolver/address::node-dns-lookup
+  - id: micro-behaviors/data/serialize/json/call::json-stringify-call
+  - id: micro-behaviors/data/encode/hex::buffer-hex
+  - id: objectives/exfiltration/dns/prep::dns-short-hex-payload-chunking
+  - id: micro-behaviors/data/string/concat/expression::js-dotted-variable-concat
+
+# JavaScript variants can hand each encoded, label-sized piece to the system
+# resolver by executing `dig` instead of calling Node's dns module. Requiring
+# an encoded host/user profile, dynamic label-width splitting, an external
+# listener domain, and a templated dig command keeps ordinary DNS checks out.
+- id: node-hex-host-profile-dig-dns-exfil
+  desc: Hex-encoded host profile sent in DNS label chunks through dig
+  crit: hostile
+  conf: 0.995
+  attack: T1033,T1082,T1048.003
+  mbc: E1041
+  near_bytes: 4096
+  all:
+  - id: micro-behaviors/os/sysinfo/hostname/query::os-hostname-call
+  - id: micro-behaviors/process/identity/query/principal::os-userinfo-call
+  - id: micro-behaviors/data/encode/hex::buffer-hex
+  - id: objectives/exfiltration/dns/prep::dns-dynamic-label-width-chunking
+  - id: micro-behaviors/communications/dns/cli::javascript-dig-command-template
+  - id: micro-behaviors/data/control-flow/dispatch/named::javascript-exec-call
+  if:
+    type: text
+    regex: '(?i)(dns\.hackwither\.com|REMOTE_DNS_LOG_SERVER)'
+
+- id: node-oob-hex-host-profile-dig
+  desc: Hex host profile and OOB DNS query via dig
+  crit: hostile
+  conf: 0.98
+  attack: T1033,T1082,T1048.003
+  near_bytes: 4096
+  all:
+  - id: micro-behaviors/os/sysinfo/hostname/query::os-hostname-call
+  - id: micro-behaviors/process/identity/query/principal::os-userinfo-call
+  - id: micro-behaviors/data/encode/hex::buffer-hex
+  - id: micro-behaviors/communications/http/request/query::fixed-width-regex-chunking
+  - id: micro-behaviors/communications/url/host/oob/endpoint::oob-endpoint-any
+  - id: micro-behaviors/communications/dns/cli::javascript-dig-template-with-resolver
+  - id: micro-behaviors/process/create/shell/command-string/child-process::execSync-call
+
+# Shell-collected host details are hex-encoded and issued as separate dig
+# queries. This differs from the Node DNS resolver variant above: host identity
+# comes from uname/hostname commands, and each indexed label is sent through
+# child_process.exec.
+- id: node-hex-shell-profile-dig-dns-exfil
+  desc: Shell-collected host profile exfiltrated through DNS
+  crit: hostile
+  conf: 0.995
+  attack: T1033,T1082,T1048.003
+  mbc: E1041
+  near_bytes: 4096
+  all:
+  - id: micro-behaviors/process/create/shell/command-string/child-process::js-exec
+  - id: objectives/discovery/system/fingerprint/shell::shell-chain-leading-uname-cmd
+  - id: objectives/discovery/system/fingerprint/shell::shell-chain-trailing-hostname-cmd
+  - id: micro-behaviors/data/encode/hex::js-to-string-hex
+  - id: objectives/exfiltration/dns/prep::dns-dynamic-label-width-chunking
+  - id: micro-behaviors/communications/dns/cli::javascript-dig-command-template
+  if:
+    type: text
+    regex: '(?i)(dns\.hackwither\.com|REMOTE_DNS_LOG_SERVER)'
+
+- id: npm-preinstall-shell-profile-dig-dns-exfil
+  desc: Install hook exfiltrates shell-collected host data through DNS
+  crit: hostile
+  conf: 0.995
+  for: [zip, npm, tar, package.json, javascript]
+  scope: archive
+  all:
+  - id: metadata/package/scripts/entrypoint::preinstall-runs-node-local-script
+  - id: node-hex-shell-profile-dig-dns-exfil
+  attack: T1195.002,T1033,T1082,T1048.003
+  mbc: E1041
+
+# Some npm beacons avoid ordinary require() by binding Node's private module
+# loader through a computed `module.constructor` property. Keep this variant
+# separate from the generic host-profile beacon so future packages using the
+# same loader concealment remain visible even if their install hook is absent
+# or named differently.
+- id: js-private-loader-obfuscated-host-profile-dns
+  desc: Private Node loader sends host profile via DNS
+  crit: hostile
+  conf: 0.995
+  platforms: [unix, windows]
+  for: [javascript, typescript, npm, tar]
+  scope: archive
+  mbc: "E1041"
+  attack: "T1027.002,T1027.007,T1033,T1082,T1048.003"
+  all:
+  - id: micro-behaviors/os/module/dynamic-load::module-constructor-access
+  - id: objectives/anti-static/obfuscation/encoding/numeric::node-charcode-host-profile-methods
+  - id: objectives/anti-static/obfuscation/imports/computed::hex-charcode-resolve4-method
+  - id: micro-behaviors/data/string/concat/join::js-array-join-fallback-labels
+
+# One DNS query per payload chunk. The loop never materialises the single
+# dotted string `js-dns-exfiltration-chunking` looks for: each label-width
+# piece is concatenated with an index and the listener zone and resolved on its
+# own, so the reassembly happens at the nameserver. Chunk width capped below
+# the 63-byte label limit plus dotted assembly plus a resolver call is the
+# whole transport; the encoding leg keeps ordinary text-wrapping loops out.
+- id: js-encrypted-host-identity-dns-exfil
+  desc: Encrypted host identity is base32-encoded and sent through DNS
+  crit: hostile
+  conf: 0.99
+  platforms: [unix, windows]
+  mbc: "E1041"
+  attack: "T1033,T1082,T1048.003"
+  near_bytes: 4096
+  all:
+  - id: micro-behaviors/os/sysinfo/hostname/query::os-hostname-call
+  - id: micro-behaviors/process/identity/query/principal::os-userinfo-call
+  - id: micro-behaviors/crypto/encrypt/initialize::createCipheriv
+  - id: "micro-behaviors/data/encoding/base32::base32-lowercase-alphabet-literal"
+  - id: micro-behaviors/communications/dns/resolver/record::dns-resolve4
+  - id: objectives/exfiltration/dns/encoded/payload::js-segmented-dns-label-payload
+

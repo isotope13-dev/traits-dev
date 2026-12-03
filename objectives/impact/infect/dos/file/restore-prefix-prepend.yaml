@@ -1,0 +1,62 @@
+defaults:
+  for: [dos_com, static-lib, data]
+  platforms: [windows, unix]
+  size_max: 65536
+  attack: T1080
+
+traits:
+  - id: dos-seek-save-rewind-write-helper
+    desc: DOS saves prefix then rewrites entry
+    crit: notable
+    if:
+      type: hex
+      # Seek EOF and save its offset in the running prefix, then rewind.
+      # The shared seek helper falls through to an INT 21h write.
+      pattern: 'B8 02 42 E8 ?? ?? 89 6D ?? 8B D7 B8 00 42 E8 ?? ?? [0-16] 52 99 8B CA CD 21 5A 95 B4 40 B1 ?? CD 21 C3'
+
+  - id: dos-host-restore-prefix-prepender
+    desc: DOS prefix rewrite and host restore trampoline
+    crit: suspicious
+    conf: 0.98
+    if:
+      type: hex
+      # The saved-host trampoline copies a prefix back to COM entry 0100h,
+      # restores registers and returns to 0100h. The infection routine then
+      # rewinds the target handle, writes its own image from 0100h over the
+      # target prefix, restores the saved timestamp, and closes the handle.
+      # Prefix length, padding and trampoline address are not identities.
+      pattern: "BF 00 01 B9 ?? ?? [0-2] F3 A4 9D 17 07 1F 5F 5E 5D 5A 59 5B 58 B8 00 01 50 C3 [0-8] B4 42 B0 00 BA 00 00 B9 00 00 CD 21 B4 40 B9 ?? ?? [0-2] 8D 16 00 01 CD 21 B4 57 B0 01 5A 59 CD 21 B4 3E CD 21"
+
+  - id: dos-host-restore-trampoline
+    desc: DOS host restore trampoline
+    crit: suspicious
+    conf: 0.98
+    if:
+      type: hex
+      pattern: "(57 F3 A4 C3|56 F3 A4 C3|50 F3 A4 C3|F3 A4 [0-2] BB 00 01 [0-2] FF E3|F3 A4 [0-2] B8 00 01 [0-2] FF E0|F3 A4 [0-2] B8 00 01 [0-2] 50 C3|F3 A4 [0-2] 68 00 01 C3|F3 A4 [0-2] BF 00 01 [0-2] FF E7|F3 A4 [0-2] BE 00 01 [0-2] FF E6)"
+    unless:
+      # A packer stub relocating itself, not a virus restoring its host.
+      - id: micro-behaviors/data/decompress/aplib::apack-com-relocating-depacker
+
+composite_rules:
+  - id: dos-com-prefix-save-and-rewrite
+    desc: DOS COM search loop saves and replaces host prefixes
+    crit: hostile
+    for: [dos_com]
+    all:
+      - id: micro-behaviors/fs/search/command::dos-int21-find-first
+      - id: micro-behaviors/fs/search/command::dos-int21-find-next-jump
+      - id: micro-behaviors/fs/search/command::dos-executable-compatible-wildcard
+      - id: dos-seek-save-rewind-write-helper
+      - id: dos-host-restore-trampoline
+
+  - id: dos-enumerated-host-restore-prepender
+    desc: DOS file loop installs host-restoring prefix
+    crit: hostile
+    conf: 0.98
+    all:
+      - id: micro-behaviors/fs/search/command::dos-int21-find-first-call
+      - id: micro-behaviors/fs/search/command::dos-int21-find-next
+    any:
+      - id: dos-host-restore-prefix-prepender
+      - id: dos-host-restore-trampoline

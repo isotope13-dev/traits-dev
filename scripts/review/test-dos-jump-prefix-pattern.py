@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 
 repo = Path(__file__).resolve().parents[2]
-trait = 'objectives/impact/infect/binary/dos/file::dos-search-and-jump-prefix-write'
+trait = 'objectives/impact/infect/dos/file::dos-search-and-jump-prefix-write'
 parts = {
     'find-first': bytes.fromhex('B4 4E CD 21'),
     'find-next': bytes.fromhex('B4 4F CD 21'),

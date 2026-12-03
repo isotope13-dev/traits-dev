@@ -1,0 +1,123 @@
+# Browser Cookie Access - JavaScript/Browser-side
+# Detects access to browser document.cookie DOM API and URL parameter harvesting
+# ATT&CK: T1539 (Steal Web Session Cookie)
+defaults:
+  crit: notable
+  platforms: [windows, unix]
+  for: [javascript, typescript, html]
+  attack: T1539
+  mbc: C0002
+traits:
+  - id: cookie-value-json-payload
+    desc: Serializes named cookie data in JSON
+    conf: 0.94
+    for: [javascript, typescript]
+    if:
+      type: text
+      case_insensitive: true
+      regex: 'JSON\.stringify\s*\([^)]{0,80}\b(li_at|JSESSIONID|cookies?)\b[^)]{0,80}\)'
+  # Keep the method and cookie JSON in one request. An unrelated RPC POST
+  # must not turn a loopback-only cookie backup into remote theft. Variable
+  # destinations remain unresolved; consumers supply remote endpoint context.
+  - id: cookie-stringify-body
+    desc: POSTs named cookie data through fetch
+    crit: notable
+    conf: 0.96
+    for: [javascript, typescript]
+    if:
+      type: tree-sitter
+      language: javascript
+      query: |
+        ((call_expression
+          function: (identifier) @fetch
+          arguments: (arguments . (_) @destination .
+            (object
+              (pair key: [(property_identifier) (string)] @method
+                value: (string (string_fragment) @verb))
+              (pair key: [(property_identifier) (string)] @body
+                value: (call_expression
+                  function: (member_expression
+                    object: (identifier) @json
+                    property: (property_identifier) @stringify)
+                  arguments: (arguments . [
+                    (object [
+                      (pair key: [(property_identifier) (string)] @cookie)
+                      (shorthand_property_identifier) @cookie])
+                    (identifier) @cookie])))))) @request
+          (#eq? @fetch "fetch")
+          (#match? @method "^['\"]?method['\"]?$")
+          (#eq? @verb "POST")
+          (#match? @body "^['\"]?body['\"]?$")
+          (#eq? @json "JSON")
+          (#eq? @stringify "stringify")
+          (#match? @cookie "^['\"]?(cookies?|li_at|JSESSIONID)['\"]?$")
+          (#not-match? @destination "^['\"]https?://localhost([/:]|['\"])")
+          (#not-match? @destination "^['\"]https?://127\\.")
+          (#not-match? @destination "^['\"]https?://\\[::1\\]"))
+        ((call_expression
+          function: (identifier) @fetch
+          arguments: (arguments . (_) @destination .
+            (object
+              (pair key: [(property_identifier) (string)] @body
+                value: (call_expression
+                  function: (member_expression
+                    object: (identifier) @json
+                    property: (property_identifier) @stringify)
+                  arguments: (arguments . [
+                    (object [
+                      (pair key: [(property_identifier) (string)] @cookie)
+                      (shorthand_property_identifier) @cookie])
+                    (identifier) @cookie])))
+              (pair key: [(property_identifier) (string)] @method
+                value: (string (string_fragment) @verb))))) @request
+          (#eq? @fetch "fetch")
+          (#match? @method "^['\"]?method['\"]?$")
+          (#eq? @verb "POST")
+          (#match? @body "^['\"]?body['\"]?$")
+          (#eq? @json "JSON")
+          (#eq? @stringify "stringify")
+          (#match? @cookie "^['\"]?(cookies?|li_at|JSESSIONID)['\"]?$")
+          (#not-match? @destination "^['\"]https?://localhost([/:]|['\"])")
+          (#not-match? @destination "^['\"]https?://127\\.")
+          (#not-match? @destination "^['\"]https?://\\[::1\\]"))
+  - id: cookie-value-body-field
+    desc: Places named cookie data in request field
+    conf: 0.94
+    for: [javascript, typescript]
+    if:
+      type: text
+      case_insensitive: true
+      regex: '\b(body|data|payload)\s*:\s*[^,}\n]{0,60}\bcookies?\b'
+  - id: cookie-collection-json-field
+    desc: Assigns cookies field in object literal
+    conf: 0.92
+    for: [javascript, typescript]
+    if:
+      type: text
+      regex: '\{[^{}\n]{0,160}\bcookies\s*:\s*[A-Za-z_$][A-Za-z0-9_$]*'
+  - id: cookie-json-send-call
+    desc: Sends serialized JSON containing cookie data
+    conf: 0.97
+    for: [javascript, typescript]
+    if:
+      type: text
+      # Accept both `cookies: value` and the equivalent JavaScript object
+      # shorthand `{ cookies }`; in either form the cookie-bearing object is
+      # the direct argument serialized into the send sink.
+      regex: '\.send\s*\(\s*JSON\.stringify\s*\(\s*\{[\s\S]{0,240}\bcookies?\s*(:|[,}])'
+  - id: cookie-backend-sync-function
+    desc: Synchronizes cookies with remote backend
+    conf: 0.95
+    if:
+      type: function
+      exact: syncCookieToBackend
+composite_rules:
+  - id: cookie-value-request-payload
+    desc: Includes named cookie data in request payload
+    conf: 0.94
+    for: [javascript, typescript]
+    any:
+      - id: cookie-value-json-payload
+      - id: cookie-value-body-field
+      - id: cookie-collection-json-field
+      - id: micro-behaviors/communications/http/cookie-name::linkedin-li-at-payload-field
