@@ -313,6 +313,12 @@ ICE policy stays under `communications/proxy/turn`. Protocol families such as `c
 - `hardware/input/keyboard` separates hooks, polling, layout, and synthesized
   input. `hardware/display/screenshot` distinguishes a display capture from a
   window capture. Displayed page content belongs under `ui/graphics`.
+- `hardware/input/audio` requires recording from an input device, or speech
+  recognition over captured sound. `hardware/audio/play` takes playback,
+  volume, and sound synthesis. `hardware/audio/device` takes an audio device,
+  mixer, or session interface whose direction the rule leaves open: `/dev/dsp`
+  can be read or written. Decoding or reshaping sample buffers without a
+  device belongs under `data/format/media/audio`.
 
 #### Processes and code
 
@@ -482,6 +488,12 @@ supporting evidence.
 - `collection/keylog/{hook,polling,device,terminal}` requires recording context.
   Use `collection/keylog/config` for settings that enable or schedule keylogging
   when the capture API is unspecified.
+- `collection/screenshot/{command,window,screen}` follows the capture the rule
+  requires. `command` runs an external capture program, such as `screencapture`,
+  ffmpeg, NirCmd, or adb. `window` captures one window, tab, or app surface,
+  such as PrintWindow on the foreground window. Everything else, including a
+  screenshot whose surface the rule leaves open, belongs in `screen`. A rule
+  that admits both a window and a display capture belongs in `screen`.
 - Use `collection/file-targeting` for selecting files and
   `collection/file-copy/sensitive` for copies selected by sensitive roots or
   names. Generic file copying stays under `micro-behaviors/fs/file/copy`.
@@ -830,7 +842,9 @@ metadata. A dependency on a crypto provider indicates crypto capability.
   representation. An encoded blob is a property. A decoder is a capability. A
   retained file profile needs one stated artifact property, a defined relation
   among its facts, and a benign control. Generic string and literal buckets are
-  closed.
+  closed. `file/parent/<group>` names the file type a quoted leaf is part of
+  (`parent.type`, not `file.encoding` or `file.member`), one atom per quoting
+  type, grouped as `for:` groups are.
 - [image](metadata/image/) measures decoded pixels, segments, and trailing
   layout. [document](metadata/document/) describes structured document parts.
   Code in a document keeps the subject its required behavior supports.

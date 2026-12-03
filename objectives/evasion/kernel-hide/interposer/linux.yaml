@@ -1,0 +1,52 @@
+# Userland rootkits delivered as preload libraries: the hiding is done by
+# libc and libpcap functions the library exports in place of the originals.
+# Deciding fact for this leaf: the rule requires the interposed export table
+# (micro-behaviors/process/hook/symbol-interposition). Rootkits recognized by
+# other mechanisms, such as ps wrappers or replaced binaries, stay in the
+# sibling userspace leaf.
+#
+# readdir hides files and /proc entries from ls and ps. A pcap_loop or
+# pcap_dispatch replacement drops packets before tcpdump or another libpcap
+# consumer sees them. recvmsg is how ss reads NETLINK_SOCK_DIAG replies, so a
+# replacement can strip the implant's connections from socket listings.
+# Neither pair occurs in libc, libpcap or the sanitizer runtimes, and the
+# small export surface keeps the large runtimes out regardless.
+defaults:
+  platforms: [linux]
+  for: [elf]
+  attack: T1014
+  mbc: E1014
+
+composite_rules:
+  - id: packet-and-directory-hiding-interposer
+    desc: Library replaces pcap capture loops and readdir to hide traffic and files
+    crit: hostile
+    conf: 0.95
+    all:
+      - id: micro-behaviors/process/hook/symbol-interposition::pcap-capture-interposer
+      - id: micro-behaviors/process/hook/symbol-interposition::directory-listing-interposer
+
+  - id: socket-and-directory-hiding-interposer
+    desc: Small library replaces readdir, stat, open and recvmsg to hide files and sockets
+    crit: hostile
+    conf: 0.92
+    all:
+      - id: micro-behaviors/process/hook/symbol-interposition::file-view-interposer
+      - id: micro-behaviors/process/hook/symbol-interposition::socket-receive-interposer
+
+  # The dropper and the library it carries are separate analyzed leaves.
+  # scope: file joins the parent's embedded ELF image and daemonizing imports
+  # with the hiding findings on its embedded layer. Auto-color writes the
+  # library into /etc/ld.so.preload, but those paths are encoded, so the rule
+  # claims the carried rootkit rather than its installation.
+  - id: embedded-hiding-interposer-carrier
+    desc: Daemonizing executable carries an embedded file- and socket-hiding library
+    crit: hostile
+    conf: 0.95
+    scope: file
+    all:
+      - id: metadata/binary/layout/embedded::embedded-elf-image
+      - id: micro-behaviors/process/daemonize/detach::fork-new-session
+    any:
+      - id: packet-and-directory-hiding-interposer
+      - id: socket-and-directory-hiding-interposer

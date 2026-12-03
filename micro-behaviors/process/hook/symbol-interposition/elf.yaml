@@ -1,0 +1,107 @@
+# Symbol interposition: a shared object defines and exports a function that
+# libc or libpcap already provides, so that once the object is preloaded
+# (LD_PRELOAD or /etc/ld.so.preload) the dynamic linker binds every caller to
+# the replacement instead of the original. The export table carries the
+# evidence even when the library is stripped and its strings are encoded.
+#
+# Benign interposers exist: libc and the compiler sanitizers (ASan, TSan,
+# MemProf) export readdir, stat, open and recvmsg among thousands of other
+# names, and fakeroot-style shims export stat and chmod wrappers. The atoms
+# below are components; the composites require a small export surface, a
+# dlsym import to reach the originals, or the absence of libpcap's own API.
+#
+# Symbol regexes see names with leading underscores stripped: __lxstat is
+# matched as lxstat and _Z9pcap_loop... as Z9pcap_loop....
+defaults:
+  platforms: [linux]
+  for: [elf]
+  crit: component
+
+traits:
+  # Any Unix: objectives/evasion/hijack-execution-flow/preload composes this
+  # for non-Linux ELF as well. The composites below stay Linux-only.
+  - id: readdir-export
+    desc: Exports a readdir function
+    platforms: [unix]
+    conf: 0.9
+    if:
+      type: export
+      regex: '^readdir(64)?$'
+
+  - id: stat-export
+    desc: Exports a stat-family function
+    conf: 0.9
+    if:
+      type: export
+      regex: '^([lf]?xstat(64)?|statx|l?stat(64)?)$'
+
+  - id: open-export
+    desc: Exports an open-family function
+    conf: 0.9
+    if:
+      type: export
+      regex: '^(f?open|openat)(64)?$'
+
+  - id: recvmsg-export
+    desc: Exports a recvmsg function
+    conf: 0.9
+    if:
+      type: export
+      exact: recvmsg
+
+  # C++ interposers that omit extern "C" export the mangled spelling
+  # (_Z9pcap_loopP4pcapiPFv...). That binds only C++ callers, but it records
+  # the same intent to replace the capture loop as the C spelling.
+  - id: pcap-loop-export
+    desc: Exports a pcap capture-loop function
+    conf: 0.9
+    if:
+      type: export
+      regex: '^(Z\d{1,2})?pcap_(loop|dispatch|next_ex)'
+
+composite_rules:
+  - id: pcap-capture-interposer
+    desc: Non-libpcap library exports pcap capture-loop replacements
+    crit: suspicious
+    conf: 0.9
+    attack: T1574.006
+    mbc: F0015
+    all:
+      - id: pcap-loop-export
+      - id: metadata/binary/symbols/count::exports-1-to-200
+    unless:
+      - id: well-known/lib/network/native/libpcap::shared-library-handle-exports
+
+  - id: directory-listing-interposer
+    desc: Small library exports a readdir replacement and resolves originals with dlsym
+    crit: notable
+    conf: 0.85
+    attack: T1574.006
+    mbc: F0015
+    all:
+      - id: readdir-export
+      - id: micro-behaviors/dylib/lookup::dlsym-symbol
+      - id: metadata/binary/symbols/count::exports-1-to-200
+
+  - id: socket-receive-interposer
+    desc: Small library exports a recvmsg replacement
+    crit: notable
+    conf: 0.85
+    attack: T1574.006
+    mbc: F0015
+    all:
+      - id: recvmsg-export
+      - id: metadata/binary/symbols/count::exports-1-to-200
+
+  - id: file-view-interposer
+    desc: Small library exports readdir, stat and open replacements with dlsym
+    crit: notable
+    conf: 0.9
+    attack: T1574.006
+    mbc: F0015
+    all:
+      - id: readdir-export
+      - id: stat-export
+      - id: open-export
+      - id: micro-behaviors/dylib/lookup::dlsym-symbol
+      - id: metadata/binary/symbols/count::exports-1-to-200

@@ -652,12 +652,36 @@ Scope determines which findings may satisfy a composite together.
 
 | `scope` | Shared boundary |
 | --- | --- |
-| `leaf` | Exact analyzed unit, including a single decoded layer |
-| `file` | One member file and its decoded layers |
+| `leaf` | Exact analyzed unit: a file, or one of its anonymous leaves |
+| `file` | One file and its anonymous leaves |
 | `nest` | One JVM class and its `$`-named nestmates, else `file` |
 | `archive` | Nearest enclosing archive of any kind, else `file` |
 | `package` | Nearest enclosing ecosystem package, else `file` |
 | `outer` | Entire top-level analysis |
+
+In a path, `##` marks an anonymous leaf: part of a file, named only by where
+it sits. Examples are a binary carved from the file's bytes (`##elf@0x…`), a
+code string it quotes (`##shell@0x…`), a source range in another language
+(`##python@…`), and a payload decoded from it (`##base64@…`). Each is analyzed
+and hashed as a file of its own, with its own rules. `!!` marks a named file:
+an archive member, or a carve the file names (`!!embedded:pe:payload.dll@…`).
+Join those with `archive`.
+
+A file inside another knows where it sits. `parent.type` is the file type of
+the file it is part of, spelled as in `for`: the host of an anonymous leaf,
+the archive of a member, or the document an attachment came from.
+`file.encoding` is the encoding chain a leaf was decoded from (`base64+zlib`).
+`file.member` is set on a named member, a file of its own the parent holds.
+A leaf with neither is quoted or carved where it lies. The atoms under
+`metadata/file/parent/<group>` name parents that do not run the code they
+carry, and match only quoted leaves: never a decoded one, which is concealed,
+nor a member, such as a script bundled in a PE. Containers (zip, OOXML, OLE)
+hold files, not quoted code, and are in no group. Use
+`unless: [{id: metadata/file/parent}]` to stand down on a code example in a
+document, a data file or a string; name a group or one type to narrow it. When
+the parent alone cannot say whether the code runs, join the leaf's finding
+with the parent's executor under `scope: file`. These facts, and a leaf's
+unlocated metrics, never join its file; composites built from them do.
 
 If `scope` is omitted, cleave selects it from `for` in priority order. Any
 ecosystem package type selects `package`. Otherwise any archive type selects
@@ -679,7 +703,10 @@ see other members of that package.
 
 `near_bytes` and `near_lines` require qualifying locations in one window of
 the given span. The window must cover the required legs and meet the `any`
-threshold. Use locations from a common source when claiming proximity. A
+threshold. Scope applies first: under `leaf` the window stays in one leaf,
+while under `file` positions in a carved or quoted leaf count in the file's
+own bytes. A decoded leaf's bytes do not map back to the file, so its
+evidence sits where the encoded form starts. Use locations from a common source when claiming proximity. A
 compound finding can carry a location from only one of its constituents.
 Two nearby findings do not prove order, ownership, or the direction of a flow.
 
