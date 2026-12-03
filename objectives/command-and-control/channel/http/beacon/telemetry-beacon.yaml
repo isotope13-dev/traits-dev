@@ -9,9 +9,19 @@ traits:
     desc: AV deletion or spawn-failure telemetry markers
     crit: notable
     conf: 0.9
+    for: [pe, dll, powershell]
     if:
       type: text
       regex: '(?i)(av_deleted(_after_write)?|spawn_(died|fail))'
+
+  - id: av-quarantine-outcome-tokens
+    desc: AV quarantine and block outcome telemetry tokens
+    crit: notable
+    conf: 0.92
+    for: [pe, dll, powershell]
+    if:
+      type: text
+      regex: '(?i)\b(av_killed|av_virus|av_denied|av_sharing)\b'
 
 composite_rules:
   - id: pe-av-status-http-telemetry-beacon
@@ -31,6 +41,33 @@ composite_rules:
     unless:
       - id: metadata/signature/verified/
 
+  - id: ps-av-status-http-telemetry-beacon
+    desc: PowerShell stager reports AV quarantine and spawn errors over HTTP
+    crit: hostile
+    conf: 0.96
+    for: [powershell]
+    attack: T1071.001,T1082
+    all:
+      - id: av-quarantine-outcome-tokens
+      - id: av-interference-telemetry-tokens
+      - id: micro-behaviors/communications/url/scheme::powershell-http-url-literal
+    any:
+      - id: micro-behaviors/communications/http/client/library::iwr-name
+      - id: micro-behaviors/communications/http/client/webclient::webclient-download-data
+      - id: micro-behaviors/communications/http/lib/invoke-webrequest::invoke-webrequest
+    unless:
+      - id: metadata/signature/verified/
+
+  - id: http-client-any-stack
+    desc: Third-party HTTP library or native Windows HTTP client
+    crit: component
+    conf: 0.9
+    for: [pe, rust, python, javascript, go, powershell]
+    any:
+      - id: micro-behaviors/communications/http/lib/
+      - id: micro-behaviors/communications/http/client/winhttp/
+      - id: micro-behaviors/communications/http/client/wininet/
+
   - id: http-bootstrap-upload-c2-channel
     desc: Combines HTTP bootstrap and upload endpoints with HTTP client
     crit: suspicious
@@ -39,8 +76,23 @@ composite_rules:
     for: [pe, rust, python, javascript, go, powershell]
     all:
       - id: micro-behaviors/communications/url/resource-path/configuration::api-bootstrap-endpoint-path
-      - id: micro-behaviors/communications/http/lib/
+      - id: http-client-any-stack
     any:
       - id: micro-behaviors/communications/url/transfer-path::ingest-api-path
       - id: micro-behaviors/communications/url/resource-path/file::http-upload-url-path
       - id: micro-behaviors/communications/http/upload/file::file-http-body-flow
+
+  - id: native-hwid-bootstrap-upload-injector
+    desc: Native loader pairs MachineGuid HWID bootstrap/upload C2 with decrypt/inject
+    crit: hostile
+    conf: 0.96
+    for: [pe]
+    attack: T1071.001,T1082,T1055
+    all:
+      - id: http-bootstrap-upload-c2-channel
+      - id: micro-behaviors/os/sysinfo/machine-id::machineguid
+    any:
+      - id: objectives/execution/payload/process-inject/
+      - id: micro-behaviors/crypto/decrypt/transform/call::bcrypt-decrypt-api
+    unless:
+      - id: metadata/signature/verified/
