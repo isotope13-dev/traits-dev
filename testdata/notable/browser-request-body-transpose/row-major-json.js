@@ -1,0 +1,1 @@
+class ConfigDecoder {azQu(e){if(e.hasOwnProperty("type"))return e;const t=e.e.split("\n"),n=t[0].length;let a="";for(let e=0;e<n;e++)for(let n=0;n<t.length;n++){const i=t[n].charAt(n);if(!i)break;a+=i}const i=atob(a);return JSON.parse(i)}}
