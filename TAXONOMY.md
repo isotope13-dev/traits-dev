@@ -711,6 +711,13 @@ carries an install id. A language or platform alone does not choose a child.
   unpacking mechanism or deliberate obfuscation can support the claim. High
   entropy is a measurement. A stock packer stub can identify how the artifact
   was built.
+- `anti-static/obfuscation/string/concat/expression` covers string fragments
+  assembled in source expressions, including character conversions and joins.
+  `concat/expansion` requires shell variable expansion to assemble or obscure
+  fragments. Indexed fragments used as computed call targets belong under
+  `string/reconstruct/indexed`; an indexed table alone does not establish a
+  concatenation expression. `string/escape` covers inserted escape characters;
+  numeric decoding and ROT transforms belong under `numeric` and `recovery`.
 - [evasion](objectives/evasion/) covers bypass, blinding, concealment, or
   masquerade. An attempt to bypass an agent's approval gate differs from a user
   authorizing an action. Hiding activity from a defender differs from stopping

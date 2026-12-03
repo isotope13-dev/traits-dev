@@ -1,4 +1,5 @@
 defaults:
+  attack: T1027,T1620
   for: [pe, dll]
   platforms: [windows]
 
@@ -7,7 +8,6 @@ composite_rules:
     desc: Encrypted Base64 resource assembly loader
     crit: hostile
     conf: 0.97
-    attack: T1027,T1620
     all:
       - id: micro-behaviors/data/decode/base64/reference::dotnet-from-base64-char-array
       - id: metadata/binary/resource/entropy::clr-resource-size-and-entropy
@@ -15,3 +15,88 @@ composite_rules:
       - id: micro-behaviors/crypto/decrypt/initialize::dotnet-rijndael-decryptor
       - id: micro-behaviors/process/interpreter/runtime/clr::managed-assembly-load-api
       - id: objectives/anti-static/obfuscation/anti-decompile::suppress-ildasm-managed-pe
+
+  # Crypter stub: a large high-entropy managed resource, an AES decryptor and
+  # an entry-point launch of the decrypted assembly. Commercial protectors
+  # share the shape, so this alone stays suspicious.
+  - id: aes-resource-entrypoint-loader
+    desc: AES-decrypted resource run via entry point
+    crit: suspicious
+    conf: 0.85
+    all:
+      - id: metadata/binary/resource/entropy::clr-resource-size-and-entropy
+      - id: micro-behaviors/crypto/symmetric/aes/initialize::dotnet-aes-create-import
+      - id: micro-behaviors/crypto/decrypt/initialize::dotnet-create-decryptor-text
+      - id: micro-behaviors/metaprogramming/reflection/inspect/class/inspection::dotnet-entrypoint-launch-members
+
+  # Crypter stub hiding its reflective member names as short hex strings
+  # (hex-letter-fragment-strings) while pulling an opaque managed resource
+  # and loading or invoking it as code.
+  - id: hex-named-resource-assembly-loader
+    desc: Resource loader with hex-encoded member names
+    crit: hostile
+    conf: 0.9
+    all:
+      - id: hex-letter-fragment-strings
+      - id: micro-behaviors/data/embedded/resource::dotnet-cil-resourcemanager-get-call
+      - id: metadata/binary/resource/entropy::clr-resource-high-entropy
+    any:
+      - id: micro-behaviors/process/interpreter/runtime/clr::managed-assembly-load-api
+      - id: micro-behaviors/metaprogramming/reflection/invoke::invoke-member-token
+
+  - id: vb-late-binding-dispatch
+    desc: VB late-binding dispatch helper reference
+    crit: notable
+    conf: 0.8
+    any:
+      - id: micro-behaviors/metaprogramming/reflection/inspect/member::vb-lateget-token
+      - id: micro-behaviors/metaprogramming/reflection/inspect/member::vb-latecall-token
+      - id: micro-behaviors/metaprogramming/reflection/inspect/member::vb-newlatebinding
+
+  - id: managed-assembly-load-reference
+    desc: Managed in-memory assembly load reference
+    crit: notable
+    conf: 0.8
+    any:
+      - id: micro-behaviors/process/interpreter/runtime/clr::managed-assembly-load-api
+      - id: micro-behaviors/metaprogramming/reflection/inspect/class/assembly::dotnet-appdomain-load-instance-tokens
+
+  # VB.NET crypter stub: a themed form app reads an opaque managed resource,
+  # loads it as an assembly and calls into it by name through the VB
+  # late-binding helpers, so no static reference to the payload type exists.
+  - id: vb-latebound-resource-assembly-loader
+    desc: VB late-bound call into resource assembly
+    crit: hostile
+    conf: 0.86
+    all:
+      - id: vb-late-binding-dispatch
+      - id: managed-assembly-load-reference
+      - id: metadata/binary/resource/entropy::clr-resource-high-entropy
+      - id: micro-behaviors/data/embedded/resource::dotnet-cil-resourcemanager-get-call
+
+  # Blocks ILDASM, decrypts an opaque managed resource and loads the result
+  # as an assembly.
+  - id: anti-ildasm-decrypted-resource-assembly
+    desc: Anti-ILDASM stub loads decrypted resource
+    crit: hostile
+    conf: 0.86
+    all:
+      - id: objectives/anti-static/obfuscation/anti-decompile::suppress-ildasm-managed-pe
+      - id: metadata/binary/resource/entropy::clr-resource-high-entropy
+      - id: micro-behaviors/crypto/decrypt/initialize::dotnet-create-decryptor-text
+      - id: managed-assembly-load-reference
+    # Commercial protectors ship the same pattern in library DLLs; crypter
+    # stubs are standalone executables.
+    unless:
+      - id: metadata/binary/header/characteristics::pe-dll-characteristics
+
+  # Zero-width-character obfuscated resource loader that also checks for a
+  # debugger and kills itself with FailFast when one is attached.
+  - id: anti-debug-zero-width-resource-loader
+    desc: Zero-width loader with debugger FailFast
+    crit: hostile
+    conf: 0.9
+    attack: T1027,T1620,T1622
+    all:
+      - id: objectives/anti-static/obfuscation/anti-decompile::zero-width-reflective-resource-loader
+      - id: objectives/anti-analysis/debugger-detect/combined-checks::managed-debugger-failfast-names

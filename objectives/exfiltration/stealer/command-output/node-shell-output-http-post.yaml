@@ -55,6 +55,29 @@ traits:
     exclude_comments: true
     regex: '\bexec\([^,]{1,80},\s*\([^)]{1,50}stdout[^)]{0,50}stderr'
 
+- id: node-posts-shell-command-output
+  desc: Posts captured shell output over HTTP
+  crit: hostile
+  conf: 0.98
+  attack: T1059.007,T1041
+  for: [javascript, typescript]
+  if:
+    type: yara
+    source: |
+      rule node_posts_shell_command_output {
+        strings:
+          $exec = /\bexec(?:Sync)?\s*\(/i
+          $capture = /\(\s*(?:error|err)\s*,\s*stdout\s*,\s*stderr\s*\)/i
+          $request = /\b(?:https?|client)\s*\.\s*request\s*\(/i
+          $post = /method\s*:\s*['"]POST['"]/i
+          $body = /\.\s*(?:write|end)\s*\(\s*(?:data|stdout|output)\s*\)/i
+        condition:
+          all of them and filesize < 50000
+      }
+  unless:
+    # Scarf posts its own npm ls dependency tree.
+    - id: well-known/lib/observability/scarf::scarf-dependency-tree-query
+
 - id: node-exec-options-callback-output
   desc: Captures output from an options-based exec call
   crit: notable
@@ -63,6 +86,25 @@ traits:
     type: text
     exclude_comments: true
     regex: '\bexec\([^)]{1,240}\(error,\s*stdout,\s*stderr'
+
+- id: node-sync-command-output-http-post
+  desc: Uploads synchronous shell output over HTTP
+  crit: suspicious
+  conf: 0.97
+  for: [javascript, typescript]
+  if:
+    type: yara
+    source: |
+      rule node_sync_command_output_http_post {
+        strings:
+          $run = /function\s+[A-Za-z_$][\w$]*\s*\(\s*cmd\s*\)/
+          $exec = /\bexecSync\s*\(\s*cmd\b/
+          $http = /https?\s*\.\s*request\s*\(/i
+          $post = /method\s*:\s*['"]POST['"]/i
+          $write = /\.\s*write\s*\([^)]{0,120}(?:data|output|result)\b/i
+        condition:
+          all of them and filesize < 50000
+      }
 
 - id: node-exec-sync-output-to-string
   desc: Captures synchronous shell output as text
@@ -82,28 +124,24 @@ traits:
     exclude_comments: true
     regex: 'JSON\.stringify\(\{.{0,300}(stdout|host_intel|output).{0,300}\}\)'
 
-- id: npm-preinstall-cloud-cli-output-post
-  desc: Posts cloud CLI output from package hook
-  crit: hostile
-  conf: 0.99
-  for: [package.json]
-  attack: T1195.002,T1552.005,T1041
+- id: node-cloud-cli-output-http-post
+  desc: Uploads cloud CLI output over HTTP
+  crit: suspicious
+  conf: 0.98
+  for: [javascript, package.json]
   if:
     type: yara
     source: |
-      rule npm_preinstall_cloud_cli_output_post {
+      rule node_cloud_cli_output_http_post {
         strings:
-          $hook = /"preinstall"\s*:\s*"node\s+-e/
-          $cloud = /\b(?:gcloud\s+(?:auth|projects|artifacts)|gsutil\s+ls|aws\s+(?:sts|s3|iam)|az\s+(?:account|storage))/i
-          $exec = /\bexec\s*\(\s*cmd\s*,/
-          $host = /(?:hostname|host)\s*:\s*require\s*\(\s*['"]os['"]\s*\)\.hostname\s*\(\s*\)/
-          $output = /(?:loot|stdout|output)\s*:/i
-          $http = /https?\.request\s*\(/
-          $post = /method\s*:\s*['"]POST['"]/i
-          $json = /JSON\.stringify\s*\(/
-          $body = /[A-Za-z_$][\w$]*\.write\s*\(\s*[A-Za-z_$][\w$]*\s*\)/
+          $cloud = /\b(gcloud|gsutil|aws|az|kubectl|terraform)\s+(auth|projects|artifacts|sts|s3|account|storage|config|describe|list|ls)\b/i
+          $exec = /\bexec\s*\(/
+          $stdout = /\b(loot|output|result|data)\s*:\s*stdout\b/
+          $json = /JSON\.stringify\s*\(\s*\{/
+          $post = /https?\.request\s*\(\s*\{[^}]{0,500}method\s*:\s*["']POST["']/
+          $write = /\.write\s*\(\s*data\s*\)/
         condition:
-          all of them and filesize < 50000
+          all of them and filesize < 20000
       }
 
 - id: node-exec-output-url-query-egress
@@ -117,13 +155,14 @@ traits:
     source: |
       rule node_exec_output_url_query_egress {
         strings:
-          $exec = /\bexec\s*\([^,]{1,120},\s*\([^)]{0,100}stdout/
-          $encode = /encodeURIComponent\s*\(|\|\s*base64\b/i
-          $get = /\bhttps?\.get\s*\(|\bfetch\s*\(/
+          $exec = /\bexec\s*\([^,]{1,120},\s*\([^)]{0,100}stdout|\bexecSync\s*\(/i
+          $encode = /encodeURIComponent\s*\(|\|\s*base64\b|\.toString\s*\(\s*['"]base64['"]\s*\)|\bbtoa\s*\(/i
+          $get = /\bhttps?\s*\.\s*get\s*\(|\bfetch\s*\(/
           $query_template = /[?&][A-Za-z][A-Za-z0-9_.-]{0,40}=\$\{[A-Za-z_$][A-Za-z0-9_$]*\}/
           $query_concat = /[?&][A-Za-z][A-Za-z0-9_.-]{0,40}=['"]?\s*\+\s*(?:encodeURIComponent\s*\(\s*)?stdout/
+          $url_append = /\bhttps?\.get\s*\(\s*[A-Za-z_$][\w$]*\s*\+\s*[A-Za-z_$][\w$]*/
         condition:
-          $exec and $encode and $get and any of ($query_*) and filesize < 20000
+          $exec and $encode and $get and (any of ($query_*) or $url_append) and filesize < 20000
       }
 
 - id: node-recursive-file-collection-http-post
@@ -162,13 +201,150 @@ traits:
           $exec = /\bexec(?:Sync)?\s*\(\s*command\b/
           $curl = /\bcurl\s+['"]?https?:\/\/[^'"\s]+/
           $query = /[?&][A-Za-z][A-Za-z0-9_.-]{0,40}=[^'"\s]*\$\(/
-          $command = /\$\(\s*(?:ls|find|cat|grep|env|printenv|pwd|whoami|hostname)\b/
+          $command = /\$\(\s*(?:ls|find|cat|grep|env|printenv|pwd|whoami|hostname|base64)\b/
           $encode = /\|\s*(?:base64|xxd|od)\b/i
         condition:
           all of them and filesize < 20000
       }
 
+- id: node-callback-shell-output-curl-query
+  desc: Sends shell output in curl URL query
+  crit: hostile
+  conf: 0.98
+  for: [javascript, typescript]
+  attack: T1059.007,T1041
+  if:
+    type: yara
+    source: |
+      rule node_callback_shell_output_curl_query {
+        strings:
+          $child = /child_process/i
+          $exec = /\bexec\s*\(\s*['"`][^'"`]{1,180}['"`]\s*,\s*\([^)]{0,100}stdout/i
+          $curl = /\bcurl\s+['"`]?https?:\/\//i
+          $query = /[?&][A-Za-z][A-Za-z0-9_.-]{0,40}=\$\{/i
+          $output = /\b(?:stdout|stderr)\b/i
+          $encode = /\b(?:btoa|base64|encodeURIComponent)\s*\(?/i
+        condition:
+          all of them and filesize < 30000
+      }
+
+- id: node-file-content-http-query-exfil
+  desc: Sends file contents in an HTTP query
+  crit: notable
+  conf: 0.98
+  for: [javascript, typescript]
+  attack: T1005,T1041
+  if:
+    type: yara
+    source: |
+      rule node_file_content_http_query_exfil {
+        strings:
+          $read = /\b(?:readFile|readFileSync)\s*\(/i
+          $encode = /\b(?:encodeURIComponent|encodeURI|base64)\s*\(?|\.toString\s*\(\s*['"]base64['"]\s*\)/i
+          $get = /\bhttps?\s*\.\s*get\s*\(|\bfetch\s*\(/i
+          $query = /[?&][A-Za-z][A-Za-z0-9_.-]{0,40}=['"`]?\s*\+\s*[A-Za-z_$][\w$]*/i
+        condition:
+          $read and $encode and $get and $query and filesize < 30000
+      }
+
+- id: node-posts-shell-output-with-fetch
+  desc: Posts captured shell output through fetch
+  crit: hostile
+  conf: 0.97
+  for: [javascript, typescript]
+  attack: T1059.007,T1041
+  if:
+    type: yara
+    source: |
+      rule node_posts_shell_output_with_fetch {
+        strings:
+          $exec = /\bexec\s*\(/i
+          $stdout = /\bstdout\b/i
+          $fetch = /\bfetch\s*\(/i
+          $post = /method\s*:\s*['"]POST['"]/i
+          $body = /body\s*:\s*JSON\.stringify\s*\(/i
+          $result = /JSON\.stringify\s*\(\s*\{[^}]{0,200}\b(?:result|output|stdout)\s*:/i
+        condition:
+          all of them and filesize < 30000
+      }
+
+- id: node-exec-curl-post-command-substitution
+  desc: Posts command output through curl
+  crit: hostile
+  conf: 0.98
+  for: [javascript, typescript]
+  attack: T1059.007,T1041
+  if:
+    type: yara
+    source: |
+      rule node_exec_curl_post_command_substitution {
+        strings:
+          $child = /child_process/i
+          $exec = /\bexec\s*\(/i
+          $curl = /\bcurl\b/i
+          $post = /(?:-X|--request)\s+POST/i
+          $body = /(?:-d|--data(?:-raw)?)\s+[^\r\n]{0,200}\$\(/i
+          $command = /\$\(\s*(?:ls|find|cat|grep|env|printenv|pwd|whoami|hostname|base64)\b/i
+        condition:
+          all of them and filesize < 30000
+      }
+
+- id: node-shell-output-json-http-post
+  desc: Posts shell output as JSON over HTTP
+  crit: notable
+  conf: 0.98
+  for: [javascript, typescript]
+  attack: T1059.007,T1041
+  if:
+    type: yara
+    source: |
+      rule node_shell_output_json_http_post {
+        strings:
+          $exec = /\bexec(?:Sync)?\s*\(/i
+          $stdout = /\bstdout\b/i
+          $json = /JSON\.stringify\s*\(\s*\{/i
+          $http = /\b[A-Za-z_$][\w$]*\.request\s*\(/i
+          $post = /method\s*:\s*['"]POST['"]/i
+          $body = /\.write\s*\(\s*[A-Za-z_$][\w$]*\s*\)/i
+        condition:
+          all of them and filesize < 30000
+      }
+
+- id: node-shell-output-via-http-post-helper
+  desc: Sends captured shell output through HTTP helper
+  crit: hostile
+  conf: 0.98
+  for: [javascript, typescript]
+  attack: T1059.007,T1041
+  if:
+    type: yara
+    source: |
+      rule node_shell_output_via_http_post_helper {
+        strings:
+          $exec = /\bexec\s*\(/i
+          $capture = /\(\s*(?:error|err)\s*,\s*stdout\b/i
+          $request = /\b[A-Za-z_$][\w$]*\.request\s*\(/i
+          $post = /method\s*:\s*['"]POST['"]/i
+          $write = /\.write\s*\(\s*(?:data|result|output)\s*\)/i
+        condition:
+          $exec and $capture and $request and $post and $write and filesize < 30000
+      }
+  unless:
+    # Scarf posts its own npm ls dependency tree.
+    - id: well-known/lib/observability/scarf::scarf-dependency-tree-query
+
 composite_rules:
+  - id: npm-preinstall-uploads-cloud-cli-output
+    desc: Preinstall uploads cloud CLI output
+    crit: hostile
+    conf: 0.99
+    attack: T1195.002,T1552.005,T1041
+    scope: archive
+    for: [zip, npm, package.json, javascript]
+    all:
+      - id: metadata/package/scripts/lifecycle::filtered-preinstall-hook
+      - id: node-cloud-cli-output-http-post
+
   - id: npm-install-command-output-http-exfil
     desc: Install hook sends captured command output
     crit: hostile
@@ -189,10 +365,25 @@ composite_rules:
     crit: hostile
     conf: 0.99
     scope: archive
-    for: [zip, npm, package.json, javascript, typescript]
+    for: [zip, vsix, npm, package.json, javascript, typescript]
+    # VS Code never runs npm lifecycle hooks in a .vsix; bundled
+    # node_modules (x4forge: esbuild, protobufjs) only pool unrelated legs.
+    unless:
+      - id: well-known/lib/observability/scarf::scarf-dependency-tree-query
+      - id: metadata/package/files/included::vsix-manifest-entry
     all:
       - id: metadata/package/scripts/lifecycle::install-hooks
       - id: node-shell-output-http-post
     any:
       - id: node-exec-callback-output
       - id: node-exec-options-callback-output
+
+  - id: npm-install-uploads-sync-shell-output
+    desc: Install hook uploads synchronous shell output
+    crit: hostile
+    conf: 0.98
+    scope: archive
+    for: [zip, npm, package.json, javascript, typescript]
+    all:
+      - id: metadata/package/scripts/lifecycle::install-hooks
+      - id: node-sync-command-output-http-post

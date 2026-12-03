@@ -1,0 +1,57 @@
+# Jemm Loadable Modules (JLMs: JHDPMI, QPIEMU, AHCICD) for FreeDOS's JEMM386
+# memory manager are 32-bit PE images whose signature is deliberately "PX"
+# so Windows refuses them; JEMM loads them through their exported _ddb
+# device descriptor block. They are linked with jwlink.
+defaults:
+  platforms: [windows]
+  for: [pe, dll]
+  crit: notable
+  conf: 0.95
+  size_max: 1000000
+
+traits:
+  - id: jlm-px-nt-signature
+    desc: PE signature replaced with PX
+    if:
+      type: value
+      path: pe.header.nt_signature
+      exact: 50 58 00 00
+
+  # jwlink's DOS stub: "This is a PE executable" or "...dynamic link library",
+  # where Microsoft linkers print "This program cannot be run in DOS mode".
+  - id: jlm-jwlink-dos-stub
+    desc: jwlink DOS stub message
+    # Anchored inside the DOS header: the PX signature leaves no sections.
+    if:
+      type: yara
+      source: |
+        rule jlm_jwlink_dos_stub {
+          strings:
+            $stub = { B4 09 CD 21 B8 01 4C CD 21 54 68 69 73 20 69 73 20 61 20 50 45 20 }
+          condition:
+            $stub in (0x40..0x80)
+        }
+
+  # HX DOS extender images (run under HDPMI32) use the same PX signature;
+  # their stub locates the extender through PATH.
+  - id: hx-hdpmi-loader-stub
+    desc: HX extender stub loading HDPMI32
+    if:
+      type: yara
+      source: |
+        rule hx_hdpmi_loader_stub {
+          strings:
+            $s = "PATH=HDPMI32.EXE"
+          condition:
+            uint16(0) == 0x5A4D and $s in (0..0x2000)
+        }
+
+composite_rules:
+  - id: jemm-loadable-module
+    desc: JEMM386 module or HX extender image
+    crit: exception
+    all:
+      - id: jlm-px-nt-signature
+    any:
+      - id: jlm-jwlink-dos-stub
+      - id: hx-hdpmi-loader-stub

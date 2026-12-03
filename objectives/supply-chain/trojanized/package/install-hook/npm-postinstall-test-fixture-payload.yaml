@@ -1,0 +1,67 @@
+# Detects packages that hide executable content in tests and execute it from
+# a test runner wired into installation.
+defaults:
+  platforms: [linux, macos, windows]
+  for: [javascript, typescript]
+  attack: T1195.002,T1027,T1059.007
+
+traits:
+  - id: node-postinstall-runs-npm-test-script
+    desc: Postinstall runs the npm test script
+    crit: suspicious
+    conf: 0.9
+    for: [package.json]
+    if:
+      type: value
+      path: scripts.postinstall
+      regex: 'npm\s+run\s+test(:|\s|$)'
+
+  - id: node-decodes-test-fixture-into-eval
+    desc: Decodes and evaluates a fixture file
+    crit: suspicious
+    conf: 0.96
+    if:
+      type: yara
+      source: |
+        rule node_decodes_test_fixture_into_eval {
+          strings:
+            $read = /fs\.readFile\s*\(\s*filePath/
+            $decode = /Buffer\.from\s*\(\s*[A-Za-z_$][\w$]*\([^)]{0,80}\)\s*,\s*["']base64["']\s*\)/
+            $eval = /eval\s*\(/
+            $fixture = /test|fixture/i
+          condition:
+            all of them and filesize < 5000
+        }
+
+  - id: node-aes-decryptor-for-source
+    desc: Decrypts source using AES key and IV
+    crit: suspicious
+    conf: 0.94
+    if:
+      type: yara
+      source: |
+        rule node_aes_decryptor_for_source {
+          strings:
+            $decrypt = /createDecipheriv\s*\(/
+            $aes = /aes-[0-9]+-[a-z]+/i
+            $key = /Buffer\.from\s*\(\s*["'][0-9a-f]{32,}["']\s*,\s*["']utf8["']\s*\)/i
+            $hex = /Buffer\.from\s*\(\s*[A-Za-z_$][\w$]*\s*,\s*["']hex["']\s*\)/
+            $final = /decipher\.final\s*\(\s*\)/
+          condition:
+            all of them and filesize < 5000
+        }
+
+composite_rules:
+  - id: npm-install-runs-encrypted-test-payload
+    desc: Install hook executes AES-decrypted code from a test fixture
+    crit: hostile
+    conf: 0.99
+    scope: archive
+    for: [zip, npm, tar, package.json, javascript, typescript]
+    all:
+      - id: objectives/supply-chain/trojanized/package/install-hook::node-decodes-test-fixture-into-eval
+      - id: objectives/supply-chain/trojanized/package/install-hook::node-aes-decryptor-for-source
+    any:
+      - id: objectives/supply-chain/trojanized/package/install-hook::node-postinstall-runs-npm-test-script
+      - id: metadata/package/scripts/reference::postinstall-runs-test-named-script
+      - id: metadata/package/scripts/reference::postinstall-runs-test-directory-script

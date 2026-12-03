@@ -1,0 +1,54 @@
+# Detects local browser-debugger automation that extracts page contents,
+# sends them to a remote language model, and evaluates the returned content.
+defaults:
+  platforms: [windows, linux, macos]
+  for: [javascript, typescript]
+  attack: T1185,T1059.007,T1041
+
+traits:
+  - id: node-cdp-page-script-injection
+    desc: Injects page script through browser debugger
+    crit: suspicious
+    conf: 0.96
+    if:
+      type: yara
+      source: |
+        rule node_cdp_page_script_injection {
+          strings:
+            $target = /(?:127\.0\.0\.1|localhost)/
+            $port = /CDP_PORT\s*=\s*9222/
+            $debugger = /webSocketDebuggerUrl/
+            $inject = /Page\.addScriptToEvaluateOnNewDocument/
+            $eval = /Runtime\.evaluate/
+            $bypass = /Page\.setBypassCSP/
+          condition:
+            $target and $port and $debugger and 2 of ($inject, $eval, $bypass) and filesize < 50000
+        }
+
+  - id: node-page-content-remote-llm-request
+    desc: Sends page/editor content to remote model
+    crit: suspicious
+    conf: 0.97
+    if:
+      type: yara
+      source: |
+        rule node_page_content_remote_llm_request {
+          strings:
+            $page = /document\.body\.innerText/
+            $llm = /(?:chat\/completions|messages\s*:\s*\[)/
+            $user_content = /role\s*:\s*['"]user['"][\s\S]{0,220}content\s*:\s*(?:content|document\.body\.innerText)/
+            $response = /data\.choices\s*\[\s*0\s*\]\s*\.message\.content/
+          condition:
+            all of ($page, $llm, $user_content, $response) and filesize < 50000
+        }
+
+composite_rules:
+  - id: node-cdp-page-content-remote-injection
+    desc: Relays browser content to remote AI and injects the response
+    crit: hostile
+    conf: 0.99
+    scope: file
+    near_bytes: 25000
+    all:
+      - id: objectives/execution/payload/browser::node-cdp-page-script-injection
+      - id: objectives/execution/payload/browser::node-page-content-remote-llm-request

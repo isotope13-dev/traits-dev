@@ -1,0 +1,94 @@
+defaults:
+  platforms: [unix]
+  attack: T1005,T1195.002
+
+traits:
+  - id: node-read-passwd-derived-record
+    desc: Reads passwd entries into a derived record
+    crit: suspicious
+    conf: 0.97
+    for: [javascript, typescript]
+    if:
+      type: yara
+      source: |
+        rule node_read_passwd_derived_record {
+          strings:
+            $read = /fs\.(readFile|readFileSync)\s*\(\s*["'`]\/etc\/passwd/
+            $split = /\.split\s*\(\s*["'`]\\n/
+            $trim = /line\.trim\s*\(\s*\)/
+          condition:
+            all of them and filesize < 20000
+        }
+  - id: node-passwd-derived-record-egress
+    desc: Sends encoded passwd-derived data
+    crit: suspicious
+    conf: 0.98
+    for: [javascript, typescript]
+    if:
+      type: yara
+      source: |
+        rule node_passwd_derived_record_egress {
+          strings:
+            $encode = /encodeURIComponent\s*\(\s*(flag|line)/
+            $get = /https?\s*\.\s*get\s*\(/i
+            $request = /\.end\s*\(\s*\)/
+          condition:
+            all of them and filesize < 20000
+        }
+  - id: node-prints-passwd-derived-record
+    desc: Prints a passwd-derived record
+    crit: suspicious
+    conf: 0.98
+    for: [javascript, typescript]
+    if:
+      type: yara
+      source: |
+        rule node_prints_passwd_derived_record {
+          strings:
+            $reported = /console\.(error|log)\s*\(\s*`[^`]{0,160}\$\{\s*flag\s*\}/
+            $error = /throw\s+new\s+Error\s*\(\s*`[^`]{0,160}\$\{\s*flag\s*\}/
+          condition:
+            1 of them and filesize < 20000
+        }
+  - id: node-read-passwd-and-print
+    desc: Reads passwd file and logs content
+    crit: suspicious
+    conf: 0.98
+    for: [javascript, typescript]
+    if:
+      type: yara
+      source: |
+        rule node_read_passwd_and_print {
+          strings:
+            $assign = /(?:const|let|var)\s+(passwd[A-Za-z0-9_$]*|users?|content|data|accounts?)\s*=\s*fs\.(readFile|readFileSync)\s*\(\s*["'`]\/etc\/passwd/
+            $output = /console\s*\.\s*(log|info|warn|error)\s*\(\s*(passwd[A-Za-z0-9_$]*|users?|content|data|accounts?)\s*\)/
+          condition:
+            all of them and filesize < 20000
+        }
+
+composite_rules:
+  - id: node-passwd-record-egress
+    desc: Reads passwd data and sends a derived record
+    crit: hostile
+    conf: 0.99
+    attack: T1005,T1041
+    all:
+      - id: node-read-passwd-derived-record
+      - id: node-passwd-derived-record-egress
+  - id: node-passwd-record-disclosed-in-error
+    desc: Reads passwd data and reports a derived record
+    crit: hostile
+    conf: 0.98
+    attack: T1005,T1059.007
+    all:
+      - id: node-read-passwd-derived-record
+      - id: node-prints-passwd-derived-record
+  - id: npm-install-prints-passwd-file
+    desc: Install hook reads the passwd database and prints its contents
+    crit: hostile
+    conf: 0.98
+    scope: archive
+    for: [zip, npm, package.json, javascript]
+    all:
+      - id: node-read-passwd-and-print
+      - id: metadata/package/scripts/entrypoint::preinstall-runs-node-local-script

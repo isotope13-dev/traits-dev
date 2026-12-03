@@ -1,0 +1,146 @@
+# Facts read from the MSI CustomAction table (msi.custom_actions[*]): each row
+# carries action, type, kind (decoded base type), flags, source, source_name
+# (the File or Binary row it runs) and target. A `path: msi.custom_actions[*]`
+# regex sees one row serialized as compact JSON in that key order, so a single
+# regex can tie a row's kind to its own flags. `no_impersonate` is only set on
+# deferred rows: the action runs as LocalSystem.
+defaults:
+  platforms: [windows]
+  for: [oledoc, msi]
+  attack: T1218.007
+  crit: notable
+  conf: 0.9
+
+traits:
+  - id: msi-ca-binary-exe-as-system
+    desc: Runs Binary-table EXE as SYSTEM
+    if:
+      type: value
+      path: msi.custom_actions[*]
+      regex: '"kind":"exe-binary","flags":\["deferred"[a-z_",]{0,40}"no_impersonate"'
+
+  - id: msi-database-tables
+    desc: File carries MSI database tables
+    crit: component
+    attack: none
+    if:
+      type: value
+      path: msi.tables
+      length_min: 1
+
+  - id: msi-file-table-absent
+    desc: MSI File table has no rows
+    crit: component
+    attack: none
+    if:
+      type: value
+      path: msi.files
+      exists: false
+
+  - id: msi-ca-runs-archive-extractor
+    desc: Action runs an installed archive extractor
+    if:
+      type: value
+      path: msi.custom_actions[*].source_name
+      regex: '(?i)^(7z[ar]?|(un|win)?rar)\.exe$'
+
+  - id: msi-ca-archive-extractor-command
+    desc: Action command line runs archive extractor
+    if:
+      type: value
+      path: msi.custom_actions[*].target
+      regex: '(?i)\b(7z[ar]?|(un|win)?rar)(\.exe)?"?\s+[ex]\s'
+
+  # `x -p[PROP] -o+ "[APPDIR]a.rar"` or `7z x a.7z -pSecret`: an extract
+  # command that supplies the archive password inline or from a property.
+  - id: msi-ca-archive-password-argument
+    desc: Action extracts with an archive password
+    attack: T1027.013
+    if:
+      type: value
+      path: msi.custom_actions[*].target
+      regex: '(^|\s)[ex]\s([^\n]{0,160}\s)?-p[^\s"-][^\s"]{0,59}'
+
+  - id: msi-ca-runs-installed-script
+    desc: Action runs an installed script file
+    attack: T1059
+    if:
+      type: value
+      path: msi.custom_actions[*].source_name
+      regex: '(?i)\.(bat|cmd|vbs|ps1)$'
+
+  - id: msi-ca-powershell-command
+    desc: Action command line runs PowerShell
+    attack: T1059.001
+    if:
+      type: value
+      path: msi.custom_actions[*]
+      regex: '(?i)exe-(directory|property)".{0,200}"target":"[^"]{0,40}\b(powershell|pwsh)\b'
+
+  - id: msi-ca-cmd-command
+    desc: Action command line runs cmd /c
+    attack: T1059.003
+    if:
+      type: value
+      path: msi.custom_actions[*]
+      regex: '(?i)exe-(directory|property)".{0,200}"target":"[^"]{0,40}\bcmd(\.exe)?[\\" ]{1,4}/[ck]\s'
+
+  - id: msi-ca-script-host-command
+    desc: Action command line runs a script host
+    attack: T1059.005
+    if:
+      type: value
+      path: msi.custom_actions[*]
+      regex: '(?i)exe-(directory|property)".{0,200}"target":"[^"]{0,40}\b([wc]script|mshta)\b'
+
+  - id: msi-ca-inline-script
+    desc: Action runs inline VBScript or JScript
+    attack: T1059.005
+    if:
+      type: value
+      path: msi.custom_actions[*].kind
+      regex: '^(vb|j)script-(inline|property)$'
+
+  - id: msi-ca-powershell-encoded-command
+    desc: Action passes PowerShell an encoded command
+    crit: suspicious
+    attack: T1027
+    if:
+      type: value
+      path: msi.custom_actions[*]
+      regex: '(?i)"target":"[^"]{0,40}\b(powershell|pwsh)\b.{0,200}\s-e[a-z]{0,13}\s+[\w+/]{40}'
+
+  - id: msi-ca-powershell-invoke-expression
+    desc: Action command evaluates PowerShell text
+    attack: T1059.001
+    if:
+      type: value
+      path: msi.custom_actions[*]
+      regex: '(?i)"target":"[^"]{0,40}\b(powershell|pwsh)\b.{0,400}\b(iex|invoke-expression)\b'
+
+  - id: msi-limit-ui-property
+    desc: MSI limits its UI to basic mode
+    crit: component
+    attack: none
+    if:
+      type: value
+      path: msi.properties.LIMITUI
+      exact: '1'
+
+composite_rules:
+  - id: msi-without-installed-files
+    desc: MSI database installs no files
+    crit: component
+    attack: none
+    all:
+      - id: msi-database-tables
+      - id: msi-file-table-absent
+
+  - id: msi-ca-script-interpreter-command
+    desc: Action command line runs a script interpreter
+    attack: T1059
+    any:
+      - id: msi-ca-powershell-command
+      - id: msi-ca-cmd-command
+      - id: msi-ca-script-host-command
+      - id: msi-ca-runs-installed-script

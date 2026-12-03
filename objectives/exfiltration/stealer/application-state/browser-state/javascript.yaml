@@ -8,7 +8,106 @@ defaults:
   - ios
   attack: T1041
   mbc: B0028
+traits:
+- id: browser-hardware-profile-source
+  desc: Collects browser and device characteristics
+  crit: notable
+  conf: 0.9
+  for: [javascript, typescript]
+  platforms: [unix, windows]
+  if:
+    type: yara
+    source: |
+      rule browser_hardware_profile_source {
+        strings:
+          $ua = /navigator\.userAgent/
+          $platform = /navigator\.platform/
+          $language = /navigator\.languages/
+          $cores = /navigator\.hardwareConcurrency/
+          $screen = /screen\.(width|height)/
+          $timezone = /Intl\.DateTimeFormat\(\)\.resolvedOptions\(\)\.timeZone/
+        condition:
+          4 of them and filesize < 12000
+      }
+
+- id: browser-profile-http-post
+  desc: Sends browser profile in HTTP POST body
+  crit: notable
+  conf: 0.9
+  for: [javascript, typescript]
+  platforms: [unix, windows]
+  if:
+    type: yara
+    source: |
+      rule browser_profile_http_post {
+        strings:
+          $fetch = /fetch\s*\(/i
+          $post = /method\s*:\s*['"]POST['"]/i
+          $json = /JSON\.stringify\s*\(/i
+        condition:
+          all of them and filesize < 12000
+      }
+
+- id: browser-localstorage-whole-store-snapshot
+  desc: Serializes all localStorage entries as an object
+  crit: notable
+  conf: 0.94
+  for: [javascript, typescript]
+  platforms: [unix, windows]
+  if:
+    type: yara
+    source: |
+      rule browser_localstorage_whole_store_snapshot {
+        strings:
+          $spread = /JSON\s*\.\s*stringify\s*\(\s*\{\s*\.\.\.\s*(window\s*\.\s*)?localStorage\s*\}\s*\)/i
+          $entries = /Object\s*\.\s*fromEntries\s*\(\s*Object\s*\.\s*entries\s*\(\s*(window\s*\.\s*)?localStorage\s*\)\s*\)/i
+        condition:
+          any of them
+      }
+
+- id: browser-storage-read-external-query-navigation
+  desc: Storage read near an external query redirect
+  crit: suspicious
+  conf: 0.9
+  attack: T1539,T1041
+  for: [javascript, typescript]
+  platforms: [unix, windows]
+  if:
+    type: yara
+    source: |
+      rule browser_storage_read_external_query_navigation {
+        strings:
+          $read = /\b(localStorage|sessionStorage)\.getItem\s*\(/
+          $href = /\b(window\.)?location\.href\s*=\s*['"]https?:\/\//
+          $assign = /\b(window\.)?location\.assign\s*\(\s*['"]https?:\/\//
+          $query = /[?&][A-Za-z0-9_.-]{1,32}=['"]\s*\+\s*[A-Za-z_$][A-Za-z0-9_$]*/
+        condition:
+          $read and ($href or $assign) and $query
+      }
 composite_rules:
+- id: browser-device-profile-http-exfil
+  desc: Sends browser fingerprint to remote endpoint
+  crit: suspicious
+  conf: 0.93
+  scope: file
+  for: [javascript, typescript]
+  all:
+  - id: browser-hardware-profile-source
+  - id: browser-profile-http-post
+
+- id: browser-localstorage-snapshot-post
+  desc: Sends a complete browser localStorage snapshot in an HTTP POST
+  crit: suspicious
+  conf: 0.95
+  attack: T1539,T1041
+  for: [javascript, typescript]
+  all:
+  - id: browser-localstorage-whole-store-snapshot
+  any:
+  - id: micro-behaviors/communications/http/post::fetch-post-call
+  - id: micro-behaviors/communications/http/post::axios-post-call
+  - id: micro-behaviors/communications/http/post::xhr-post-open-send
+
 - id: browser-storage-token-relative-post
   # Proximity only: the token read and the JSON body need not share a call.
   # Same-origin SPA API calls match, so this stays suspicious.
