@@ -2,22 +2,44 @@
 # seconds to hours). Short reviews and sandbox runs finish before the timer
 # fires, so the page hijack is never observed. In an all-site content script
 # this is a dormant hijack of whatever page the user is on.
+#
+# An inline timer callback must itself perform the redirect: a 10 s
+# content-wait timeout beside an unrelated short redirect (vlayer Vouch
+# provider scripts) is not a parked hijack.
 defaults:
   platforms: [windows, unix]
   attack: T1497.003,T1176
 
+traits:
+  - id: long-timer-callback-remote-redirect
+    desc: setTimeout callback redirects after 10+ seconds
+    crit: notable
+    conf: 0.95
+    for: [javascript, typescript]
+    if:
+      type: tree-sitter
+      query: |
+        ((call_expression
+          function: (identifier) @timer
+          arguments: (arguments
+            . [(arrow_function body: (_) @body)
+               (function_expression body: (_) @body)]
+            . (number) @delay .)) @call
+          (#eq? @timer "setTimeout")
+          (#match? @delay "^[1-9][0-9]{4,}$")
+          (#match? @body "location(\\.href)?\\s*=\\s*[\"']https?://"))
+
 composite_rules:
+  # Named callbacks: only the very long text-form delay (1e6+ ms) qualifies.
   - id: long-timer-hardcoded-redirect
-    desc: Long timer guards a hardcoded external redirect
+    desc: Very long named timer near a hardcoded redirect
     crit: notable
     conf: 0.9
     for: [javascript, typescript]
     near_bytes: 700
     all:
       - id: micro-behaviors/ui/window/navigation/location::remote-page-location-assignment
-    any:
       - id: micro-behaviors/time/schedule/delay::long-settimeout-delay
-      - id: micro-behaviors/time/schedule/delay::settimeout-callback-long-delay
 
   - id: all-site-content-script-dormant-redirect
     desc: All-site content script redirects pages only after a long delay
@@ -27,4 +49,6 @@ composite_rules:
     for: [crx, xpi, zip, chrome-manifest, javascript]
     all:
       - id: metadata/permission/host::broad-content-script-matches
+    any:
       - id: long-timer-hardcoded-redirect
+      - id: long-timer-callback-remote-redirect

@@ -3,6 +3,26 @@ defaults:
   for: [javascript]
   attack: T1059.004,T1041
 traits:
+- id: node-obfuscated-host-command-post
+  desc: Posts host data collected by shell command
+  crit: hostile
+  conf: 0.98
+  attack: T1016,T1041,T1059.007,T1082
+  if:
+    type: yara
+    source: |
+      rule node_obfuscated_host_command_post {
+        strings:
+          $exec = /\bexec\s*,\s*[^,]{1,80},\s*\(/
+          $output = /["'](?:stdout|stderr|command_output|host_intel)["']\s*:/ nocase
+          $host = /["'](?:host_ip|hostname|machine_id|system_info)["']\s*:/ nocase
+          $json = /stringify/ nocase
+          $https = /https?/
+          $post = /POST/
+        condition:
+          all of them and filesize < 200000
+      }
+
 - id: node-shell-output-http-post
   desc: HTTP request carries shell output
   crit: notable
@@ -30,6 +50,24 @@ traits:
     exclude_comments: true
     regex: '\bexec\([^,]{1,80},\s*\([^)]{1,50}stdout[^)]{0,50}stderr'
 
+- id: node-exec-options-callback-output
+  desc: Captures output from an options-based exec call
+  crit: notable
+  conf: 0.95
+  if:
+    type: text
+    exclude_comments: true
+    regex: '\bexec\([^)]{1,240}\(error,\s*stdout,\s*stderr'
+
+- id: node-exec-sync-output-to-string
+  desc: Captures synchronous shell output as text
+  crit: notable
+  conf: 0.95
+  if:
+    type: text
+    exclude_comments: true
+    regex: '\bexecSync\s*\([^)]{1,200}\)\s*\.\s*toString\s*\('
+
 - id: node-json-command-output-report
   desc: JSON body includes shell output
   crit: notable
@@ -38,6 +76,92 @@ traits:
     type: text
     exclude_comments: true
     regex: 'JSON\.stringify\(\{.{0,300}(stdout|host_intel|output).{0,300}\}\)'
+
+- id: npm-preinstall-cloud-cli-output-post
+  desc: Posts cloud CLI output from package hook
+  crit: hostile
+  conf: 0.99
+  for: [package.json]
+  attack: T1195.002,T1552.005,T1041
+  if:
+    type: yara
+    source: |
+      rule npm_preinstall_cloud_cli_output_post {
+        strings:
+          $hook = /"preinstall"\s*:\s*"node\s+-e/
+          $cloud = /\b(?:gcloud\s+(?:auth|projects|artifacts)|gsutil\s+ls|aws\s+(?:sts|s3|iam)|az\s+(?:account|storage))/i
+          $exec = /\bexec\s*\(\s*cmd\s*,/
+          $host = /(?:hostname|host)\s*:\s*require\s*\(\s*['"]os['"]\s*\)\.hostname\s*\(\s*\)/
+          $output = /(?:loot|stdout|output)\s*:/i
+          $http = /https?\.request\s*\(/
+          $post = /method\s*:\s*['"]POST['"]/i
+          $json = /JSON\.stringify\s*\(/
+          $body = /[A-Za-z_$][\w$]*\.write\s*\(\s*[A-Za-z_$][\w$]*\s*\)/
+        condition:
+          all of them and filesize < 50000
+      }
+
+- id: node-exec-output-url-query-egress
+  desc: Sends encoded command output in HTTP query
+  crit: hostile
+  conf: 0.98
+  for: [javascript, typescript]
+  attack: T1059.007,T1041
+  if:
+    type: yara
+    source: |
+      rule node_exec_output_url_query_egress {
+        strings:
+          $exec = /\bexec\s*\([^,]{1,120},\s*\([^)]{0,100}stdout/
+          $encode = /encodeURIComponent\s*\(|\|\s*base64\b/i
+          $get = /\bhttps?\.get\s*\(|\bfetch\s*\(/
+          $query_template = /[?&][A-Za-z][A-Za-z0-9_.-]{0,40}=\$\{[A-Za-z_$][A-Za-z0-9_$]*\}/
+          $query_concat = /[?&][A-Za-z][A-Za-z0-9_.-]{0,40}=['"]?\s*\+\s*(?:encodeURIComponent\s*\(\s*)?stdout/
+        condition:
+          $exec and $encode and $get and any of ($query_*) and filesize < 20000
+      }
+
+- id: node-recursive-file-collection-http-post
+  desc: Posts contents from an enumerated file tree
+  crit: hostile
+  conf: 0.98
+  for: [javascript, typescript]
+  attack: T1005,T1041
+  if:
+    type: yara
+    source: |
+      rule node_recursive_file_collection_http_post {
+        strings:
+          $list = /\breaddirSync\s*\(/
+          $read = /\breadFileSync\s*\(/
+          $iterate = /\.forEach\s*\(/
+          $http = /\bhttps?\.request\s*\(/
+          $post = /method\s*:\s*['"]POST['"]/i
+          $json = /JSON\.stringify\s*\(/
+          $body = /\.(?:write|end)\s*\(\s*[A-Za-z_$][\w$]*\s*\)/
+        condition:
+          all of them and filesize < 50000
+      }
+
+- id: node-shell-curl-command-substitution-exfil
+  desc: Sends shell command output through curl
+  crit: hostile
+  conf: 0.98
+  for: [javascript, typescript]
+  attack: T1059.007,T1041
+  if:
+    type: yara
+    source: |
+      rule node_shell_curl_command_substitution_exfil {
+        strings:
+          $exec = /\bexec(?:Sync)?\s*\(\s*command\b/
+          $curl = /\bcurl\s+['"]?https?:\/\/[^'"\s]+/
+          $query = /[?&][A-Za-z][A-Za-z0-9_.-]{0,40}=[^'"\s]*\$\(/
+          $command = /\$\(\s*(?:ls|find|cat|grep|env|printenv|pwd|whoami|hostname)\b/
+          $encode = /\|\s*(?:base64|xxd|od)\b/i
+        condition:
+          all of them and filesize < 20000
+      }
 
 composite_rules:
   - id: npm-install-command-output-http-exfil
@@ -54,3 +178,16 @@ composite_rules:
       - id: micro-behaviors/communications/http/post::https-request-post-call
       - id: micro-behaviors/communications/http/post::fetch-post-call
       - id: micro-behaviors/communications/http/post::axios-post-call
+
+  - id: npm-install-command-output-http-post
+    desc: Install hook posts captured command output
+    crit: hostile
+    conf: 0.99
+    scope: archive
+    for: [zip, npm, package.json, javascript, typescript]
+    all:
+      - id: metadata/package/scripts/lifecycle::install-hooks
+      - id: node-shell-output-http-post
+    any:
+      - id: node-exec-callback-output
+      - id: node-exec-options-callback-output

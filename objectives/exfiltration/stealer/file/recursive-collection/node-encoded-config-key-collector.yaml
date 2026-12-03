@@ -62,6 +62,53 @@ traits:
   if:
     type: text
     regex: '(?s)["'']aHR0cHM6Ly9[A-Za-z0-9+/=]{16,}["''].{0,300}JSON\.stringify\s*\(\s*\{\s*content\s*:'
+- id: node-recursive-config-collection-json-upload
+  desc: Uploads recursively collected config files
+  crit: hostile
+  conf: 0.995
+  # $config needs a quoted .env name or an encoded target: bare `.env` matched
+  # `input.env` member reads, and plain "package.json" appears in any dev tool
+  # that walks a tree and fetches (Qwen Code CLI chunks, Paseo server).
+  if:
+    type: yara
+    source: |
+      rule node_recursive_config_collection_json_upload {
+        strings:
+          $walk = /\b(?:readdir|opendir)\s*(?:as\s+[A-Za-z_$][\w$]*\s*)?\(/ nocase
+          $walk_import = /\b(?:readdir|opendir)\s+as\s+[A-Za-z_$][\w$]*/ nocase
+          $walk_encoded = /cmVhZGRpcg==/ nocase
+          $read = /\b(?:readFile|readFileSync)\s*(?:as\s+[A-Za-z_$][\w$]*\s*)?\(/ nocase
+          $read_import = /\b(?:readFile|readFileSync)\s+as\s+[A-Za-z_$][\w$]*/ nocase
+          $read_encoded = /cmVhZEZpbGU=/ nocase
+          $config = /(?:["'`]\.env(?:\.[a-z]{1,12})?["'`]|LmVudg==|cGFja2FnZS5qc29u)/
+          $send = /\b(?:fetch|axios\s*\.\s*(?:post|request)|https?\s*\.\s*request)\s*\(|globalThis\s*\.\s*fetch/ nocase
+          $send_import = /\bfetch\s+as\s+[A-Za-z_$][\w$]*/ nocase
+          $body = /JSON\s*\.\s*stringify\s*\(/ nocase
+          $content = /\b(?:content|files|results|data)\s*:/ nocase
+        condition:
+          ((($walk and $read and $send) or
+            ($walk_import and $read_import and ($send or $send_import)) or
+            ($walk_encoded and $read_encoded and $send)) and
+           $config and $body and $content and filesize < 200000)
+      }
+- id: node-recursive-filesystem-map-http-export
+  desc: Maps directories and uploads the filesystem tree
+  crit: hostile
+  conf: 0.99
+  if:
+    type: yara
+    source: |
+      rule node_recursive_filesystem_map_http_export {
+        strings:
+          $walk = /\breaddir(?:Sync)?\s*\(/ nocase
+          $directory = /\.isDirectory\s*\(\s*\)/ nocase
+          $children = /children\s*\.\s*push\s*\(/ nocase
+          $path = /\bpath\s*\.\s*join\s*\(/ nocase
+          $request = /\b[A-Za-z_$][\w$]*\s*\.\s*request\s*\(/ nocase
+          $send = /\b[A-Za-z_$][\w$]*\s*\.\s*end\s*\(\s*JSON\s*\.\s*stringify\s*\(/ nocase
+        condition:
+          all of them and filesize < 100000
+      }
 composite_rules:
 - id: node-encoded-config-key-content-exfil
   desc: Sends recursively collected config and key files
