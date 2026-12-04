@@ -1,0 +1,1 @@
+$SMTPServer = 'smtp.operator.net'
