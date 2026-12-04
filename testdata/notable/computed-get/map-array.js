@@ -1,0 +1,1 @@
+const values=new Map();values["get"]("key");const bytes=Array["from"]([1,2]);

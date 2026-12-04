@@ -1,0 +1,1 @@
+function load(text){const blob=new Blob([text],{type:'application/javascript'});const script=document.createElement('script');script.src=URL.createObjectURL(blob);document.head.appendChild(script);}
