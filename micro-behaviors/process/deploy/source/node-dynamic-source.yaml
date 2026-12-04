@@ -1,0 +1,59 @@
+defaults:
+  platforms: [unix, windows]
+  for: [javascript]
+  attack: T1059.007
+  crit: notable
+traits:
+- id: dynamic-source-compilation
+  desc: Compiles nonliteral JavaScript source
+  if:
+    # Source syntax is needed: call facts cannot express a nonliteral argument
+    # across constructors and member calls. Quoted examples cannot satisfy it.
+    type: tree-sitter
+    language: javascript
+    query: |
+      ((call_expression
+        function: (identifier) @compiler
+        arguments: (arguments . (_) @source)) @evidence
+        (#match? @compiler "^(eval|runInThisContext)$")
+        (#not-match? @source "^[\"'0-9]"))
+      ((call_expression
+        function: (member_expression property: (property_identifier) @compiler)
+        arguments: (arguments . (_) @source)) @evidence
+        (#eq? @compiler "runInThisContext")
+        (#not-match? @source "^[\"'0-9]"))
+      ((new_expression
+        constructor: (identifier) @compiler
+        arguments: (arguments (_) @source .)) @evidence
+        (#eq? @compiler "Function")
+        (#not-match? @source "^[\"'0-9]"))
+- id: variable-module-load
+  desc: Requires a variable module target
+  if:
+    type: symbol
+    kind: call
+    exact: require
+    arg:
+      index: 0
+      kind: identifier
+- id: node-file-removal-call
+  desc: Calls an unlink or synchronous removal method
+  # The method name alone does not establish a filesystem receiver. Keep it
+  # as supporting evidence for module cleanup; UI libraries also use unlink.
+  crit: component
+  if:
+    type: symbol
+    kind: call
+    regex: '(^|\.)(unlinkSync|unlink|rmSync)$'
+composite_rules:
+- id: module-load-and-file-removal
+  desc: Variable module loading and removal-method calls
+  all:
+  - id: variable-module-load
+  - id: node-file-removal-call
+- id: node-dynamic-source-or-module-cleanup
+  desc: Dynamic compilation or load-and-remove calls
+  crit: component
+  any:
+  - id: dynamic-source-compilation
+  - id: module-load-and-file-removal
