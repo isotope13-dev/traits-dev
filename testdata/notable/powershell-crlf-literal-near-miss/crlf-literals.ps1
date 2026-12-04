@@ -1,0 +1,7 @@
+$root = Join-Path $env:TEMP "prune"
+Set-Content (Join-Path $root "a.md") "---`r`ntitle: A`r`nms.date: 01/01/2020`r`n---`r`n`r`n# A`r`nBody.`r`n"
+Set-Content (Join-Path $root "b.md") "---`r`ntitle: B`r`nms.date: 01/01/2020`r`n---`r`n`r`n# B`r`nBody.`r`n"
+Set-Content (Join-Path $root "c.md") "---`r`ntitle: C`r`nms.date: 01/01/2020`r`n---`r`n`r`n# C`r`nBody.`r`n"
+Set-Content (Join-Path $root "toc.yml") "items: 1`r`nname: x`r`n"
+Set-Content (Join-Path $root "d.md") "---`r`ntitle: D`r`nms.date: 08/20/2026`r`n---`r`n`r`n# D`r`nNew.`r`n"
+Set-Content (Join-Path $root "e.md") "---`r`ntitle: E`r`nms.date: 08/20/2026`r`n---`r`n`r`n# E`r`nNew.`r`n"

@@ -1,0 +1,11 @@
+# keyword-breaking obfuscation sample
+$v0 = 'I`n`v`o`k`eX'
+$v1 = 'N`e`w`-O`b`j`e`c`tX'
+$v2 = 'I`n`v`o`k`e-W`e`b`R`e`q`u`e`s`tX'
+$v3 = 'G`e`t`-C`o`n`t`e`n`tX'
+$v4 = 'S`t`a`r`t`-P`r`o`c`e`s`sX'
+$v5 = 'A`d`d`-C`o`n`t`e`n`tX'
+$v6 = 'I`n`v`o`k`eX'
+$v7 = 'N`e`w`-O`b`j`e`c`tX'
+$v8 = 'I`n`v`o`k`e-W`e`b`R`e`q`u`e`s`tX'
+$v9 = 'G`e`t`-C`o`n`t`e`n`tX'
