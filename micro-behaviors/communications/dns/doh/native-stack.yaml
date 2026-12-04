@@ -8,14 +8,17 @@ traits:
   # Text extraction cannot reconstruct this stack-built URL. Recover its
   # first 32 bytes using the key RVA in the SIMD loop, rather than pinning
   # the specimen's ciphertext, key, virtual address, or campaign domain.
-  - id: x64-xor-built-google-json-url
-    desc: XOR-built Google DNS JSON resolver URL
+  # The XOR and the key binding stay in YARA; the code-section placement of
+  # the loop is a native hex atom.
+  - id: x64-imm64-xor-google-dns-json-url
+    desc: Imm64 XOR yields Google DNS JSON URL
+    crit: component
     conf: 0.99
     if:
       type: yara
       source: |
         import "pe"
-        rule x64_xor_built_google_json_url {
+        rule x64_imm64_xor_google_dns_json_url {
           strings:
             $literal = {
               48 B8 [8] 48 89 45 ?? 48 8B 45 ?? 48 89 85 ?? ?? ?? ??
@@ -29,24 +32,34 @@ traits:
               48 83 C0 10 48 83 F8 (20 | 30)
             }
           condition:
-            pe.is_pe and pe.machine == pe.MACHINE_AMD64 and
-            $literal and $decode and
-            for any s in pe.sections : (
-              s.name == ".text" and
-              for any l in (1..#literal) : (
-                @literal[l] >= s.raw_data_offset and
-                @literal[l] + !literal[l] <= s.raw_data_offset + s.raw_data_size and
-                for any d in (1..#decode) : (
-                  @decode[d] >= @literal[l] + !literal[l] and
-                  @decode[d] - @literal[l] < 256 and
-                  @decode[d] + !decode[d] <= s.raw_data_offset + s.raw_data_size and
-                  with key = pe.rva_to_offset(uint32(@decode[d]+5)) : (
-                    (uint64(@literal[l]+2) ^ uint64(key)) == 0x2f2f3a7370747468 and
-                    (uint64(@literal[l]+27) ^ uint64(key+8)) == 0x676f6f672e736e64 and
-                    (uint64(@literal[l]+52) ^ uint64(key+16)) == 0x6c6f7365722f656c and
-                    (uint64(@literal[l]+77) ^ uint64(key+24)) == 0x3d656d616e3f6576
-                  )
+            for any l in (1..#literal) : (
+              for any d in (1..#decode) : (
+                @decode[d] >= @literal[l] + !literal[l] and
+                @decode[d] - @literal[l] < 256 and
+                with key = pe.rva_to_offset(uint32(@decode[d]+5)) : (
+                  (uint64(@literal[l]+2) ^ uint64(key)) == 0x2f2f3a7370747468 and
+                  (uint64(@literal[l]+27) ^ uint64(key+8)) == 0x676f6f672e736e64 and
+                  (uint64(@literal[l]+52) ^ uint64(key+16)) == 0x6c6f7365722f656c and
+                  (uint64(@literal[l]+77) ^ uint64(key+24)) == 0x3d656d616e3f6576
                 )
               )
             )
         }
+
+  - id: x64-sse-xor-stack-buffer-loop
+    desc: SSE loop XORs 32-byte stack buffer
+    crit: component
+    conf: 0.95
+    if:
+      type: hex
+      section: .text
+      pattern: 'F3 0F 6F 8C 08 ?? ?? ?? ?? F3 0F 6F 84 05 ?? ?? ?? ?? 0F 57 C8 F3 0F 7F 8C 05 ?? ?? ?? ?? 48 83 C0 10 48 83 F8 (20|30)'
+
+composite_rules:
+  - id: x64-xor-built-google-json-url
+    desc: XOR-built Google DNS JSON resolver URL
+    conf: 0.99
+    near_bytes: 256
+    all:
+      - id: x64-imm64-xor-google-dns-json-url
+      - id: x64-sse-xor-stack-buffer-loop

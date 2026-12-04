@@ -1,0 +1,125 @@
+# Each rule proves one name binding of a guarded Kotlin file POST loop.
+defaults:
+  platforms: [macos]
+  for: [kotlin]
+  crit: component
+  conf: 0.98
+traits:
+- id: kotlin-url-prefixed-by-http-const
+  desc: Request URL starts with HTTP constant
+  if:
+    type: yara
+    source: |
+      rule kotlin_url_from_relay_const {
+        strings:
+          $decl = /\bval [A-Za-z_][A-Za-z0-9_]{0,63} = /
+          $relay = /\bprivate const val [A-Za-z_][A-Za-z0-9_]{0,63} = \x22https?:\/\/[a-zA-Z0-9.-]+[^\x22\r\n]*\x22/
+          $url_arg = /java\.net\.URL\([A-Za-z_][A-Za-z0-9_]{0,63} \+/
+          $line_comment = /\/\/[^\r\n]*/
+          $block_open = /\/\*/
+          $block_close = /\*\//
+        condition:
+          for any rl in (1..#relay) : (
+              (#line_comment == 0 or for all c in (1..#line_comment) : (not (@line_comment[c] <= @relay[rl] and @relay[rl] < @line_comment[c]+!line_comment[c]))) and
+              #block_open in (0..@relay[rl]) == #block_close in (0..@relay[rl]) and
+           for any rd in (1..#decl) : (@decl[rd] == @relay[rl]+14 and
+           for any ur in (1..#url_arg) : (@url_arg[ur] > @relay[rl]+!relay[rl] and
+              !decl[rd]-7 == !url_arg[ur]-15 and
+              for all z in (0..!decl[rd]-7-1) : (uint8(@decl[rd]+4+z) == uint8(@url_arg[ur]+13+z))
+           )))
+      }
+- id: kotlin-user-home-root-resolves-child
+  desc: User home variable resolves a child path
+  if:
+    type: yara
+    source: |
+      rule kotlin_home_root_resolves {
+        strings:
+          $decl = /\bval [A-Za-z_][A-Za-z0-9_]{0,63} = /
+          $home = /\bval [A-Za-z_][A-Za-z0-9_]{0,63} = Paths\.get\(System\.getProperty\(\x22user\.home\x22\)\)/
+          $resolve = /\bval [A-Za-z_][A-Za-z0-9_]{0,63} = [A-Za-z_][A-Za-z0-9_]{0,63}\.resolve\([A-Za-z_][A-Za-z0-9_]{0,63}\)/
+        condition:
+          for any ho in (1..#home) : (
+           for any hd in (1..#decl) : (@decl[hd] == @home[ho] and
+           for any re in (1..#resolve) : (@resolve[re] > @home[ho] and @resolve[re] - @home[ho] < 512 and
+           for any pd in (1..#decl) : (@decl[pd] == @resolve[re] and
+              uint8(@decl[pd]+!decl[pd]+!decl[hd]-7) == 0x2e and
+              for all z in (0..!decl[hd]-8) : (uint8(@decl[hd]+4+z) == uint8(@decl[pd]+!decl[pd]+z))))))
+      }
+- id: kotlin-loop-entry-resolved-first
+  desc: Loop body first resolves its entry
+  if:
+    type: yara
+    source: |
+      rule kotlin_loop_entry_resolved {
+        strings:
+          $entry = /for \([A-Za-z_][A-Za-z0-9_]{0,63} in /
+          $loop = /for \([A-Za-z_][A-Za-z0-9_]{0,63} in [A-Za-z_][A-Za-z0-9_]{0,63}\) \{[ \t\r\n]+/
+          $resolve = /\bval [A-Za-z_][A-Za-z0-9_]{0,63} = [A-Za-z_][A-Za-z0-9_]{0,63}\.resolve\([A-Za-z_][A-Za-z0-9_]{0,63}\)/
+          $arg = /\.resolve\([A-Za-z_][A-Za-z0-9_]{0,63}\)/
+        condition:
+          for any lo in (1..#loop) : (
+           for any en in (1..#entry) : (@entry[en] == @loop[lo] and
+           for any re in (1..#resolve) : (@resolve[re] == @loop[lo]+!loop[lo] and
+           for any ar in (1..#arg) : (@arg[ar]+!arg[ar] == @resolve[re]+!resolve[re] and
+              !entry[en]-9 == !arg[ar]-10 and
+              for all z in (0..!entry[en]-10) : (uint8(@entry[en]+5+z) == uint8(@arg[ar]+9+z))))))
+      }
+- id: kotlin-resolved-path-checked-then-read
+  desc: Resolved path is guarded, then read
+  if:
+    type: yara
+    source: |
+      rule kotlin_resolved_name_read {
+        strings:
+          $decl = /\bval [A-Za-z_][A-Za-z0-9_]{0,63} = /
+          $resolve = /\bval [A-Za-z_][A-Za-z0-9_]{0,63} = [A-Za-z_][A-Za-z0-9_]{0,63}\.resolve\([A-Za-z_][A-Za-z0-9_]{0,63}\)/
+          $skip = /[ \t\r\n]+if \(!Files\.exists\([A-Za-z_][A-Za-z0-9_]{0,63}\)\) continue[ \t\r\n]+runCatching \{/
+          $read = /Files\.readAllBytes\([A-Za-z_][A-Za-z0-9_]{0,63}\)/
+        condition:
+          for any re in (1..#resolve) : (
+           for any pd in (1..#decl) : (@decl[pd] == @resolve[re] and
+           for any sk in (1..#skip) : (@skip[sk] == @resolve[re]+!resolve[re] and
+           for any r in (1..#read) : (@read[r] > @skip[sk] and @read[r] - @skip[sk] < 1024 and
+              !decl[pd]-7 == !read[r]-20 and
+              for all z in (0..!decl[pd]-8) : (uint8(@decl[pd]+4+z) == uint8(@read[r]+19+z))))))
+      }
+- id: kotlin-env-gated-long-helper
+  desc: Long helper returns unless env var set
+  if:
+    type: text
+    regex: '\bfun \w+\(\): Long \{\s+if \(System\.getenv\("\w+"\) == null\) return 0'
+- id: kotlin-write-all-bytes-of-path
+  desc: Writes all bytes of a path
+  if:
+    type: text
+    regex: 'it\.write\(Files\.readAllBytes\(\w+\)\)'
+- id: kotlin-url-joined-with-path-filename
+  desc: Request URL ends with a path filename
+  if:
+    type: text
+    regex: 'java\.net\.URL\(\w+ \+ "[^"\r\n]{0,80}" \+ \w+\.fileName\)'
+
+composite_rules:
+- id: kotlin-gated-helper-home-resolve
+  desc: Gated helper resolves list entries from home
+  near_lines: 8
+  all:
+  - id: kotlin-env-gated-long-helper
+  - id: kotlin-user-home-root-resolves-child
+  - id: kotlin-loop-entry-resolved-first
+- id: kotlin-guarded-resolved-file-post
+  desc: Existing resolved file is read into POST
+  near_lines: 12
+  all:
+  - id: kotlin-resolved-path-checked-then-read
+  - id: kotlin-write-all-bytes-of-path
+  - id: micro-behaviors/communications/http/request/body/stream::kotlin-open-connection-cast-to-http
+- id: kotlin-url-connection-post-writes
+  desc: URL connection is set up to POST
+  near_lines: 12
+  all:
+  - id: micro-behaviors/communications/http/request/body/stream::kotlin-url-connection-name-sets-post
+  - id: micro-behaviors/communications/http/request/body/stream::kotlin-url-connection-name-opens-writer
+  - id: micro-behaviors/communications/http/request/body/stream::kotlin-connection-output-enabled
+  - id: kotlin-url-joined-with-path-filename

@@ -9,6 +9,64 @@ defaults:
   size_max: 65536
 
 traits:
+  - id: dos-backward-byte-sub-key-loop
+    desc: CX-counted backward byte SUB loop
+    crit: notable
+    conf: 0.99
+    if:
+      type: hex
+      pattern: 'B9 ?? 05 BF ?? ?? 8A 45 FF 8B DF 4B 28 07 E2 FB'
+  - id: dos-sub-body-decodes-key-update
+    desc: SUB-decoded body updates its key byte
+    crit: suspicious
+    conf: 0.99
+    if:
+      type: yara
+      # The key sits after the encrypted body. Body bytes minus the key give
+      # INC AL; CMP AL; MOV [DI-1],AL; PUSH DI; MOV CX behind an E9 entry.
+      source: |
+        rule dos_sub_body_decodes_key_update {
+          strings:
+            $stub = { B9 ?? 05 BF ?? ?? 8A 45 FF 8B DF 4B 28 07 E2 FB }
+          condition:
+            uint8(0) == 0xE9 and
+            for any i in (1..#stub) : (
+              with s = @stub[i], e = @stub[i]+18+uint16(@stub[i]+1) : (
+                e < filesize and
+                with k = uint8(e) : (
+                  (uint8(s+19)-k) & 0xFF == 0xFE and (uint8(s+20)-k) & 0xFF == 0xC0 and
+                  (uint8(s+21)-k) & 0xFF == 0x3C and (uint8(s+27)-k) & 0xFF == 0x88 and
+                  (uint8(s+28)-k) & 0xFF == 0x45 and (uint8(s+29)-k) & 0xFF == 0xFF and
+                  (uint8(s+30)-k) & 0xFF == 0x57 and (uint8(s+31)-k) & 0xFF == 0xB9
+                )
+              )
+            )
+        }
+  - id: dos-sub-body-decodes-host-restore
+    desc: SUB-decoded body copies bytes to 0100h
+    crit: notable
+    conf: 0.99
+    if:
+      type: yara
+      # Decoded MOV DI,0100h; REP MOVSB restores the host entry.
+      source: |
+        rule dos_sub_body_decodes_host_restore {
+          strings:
+            $stub = { B9 ?? 05 BF ?? ?? 8A 45 FF 8B DF 4B 28 07 E2 FB }
+          condition:
+            for any i in (1..#stub) : (
+              with s = @stub[i], e = @stub[i]+18+uint16(@stub[i]+1) : (
+                e < filesize and
+                with k = uint8(e) : (
+                  (uint8(s+37)-k) & 0xFF == 0xBF and (uint8(s+38)-k) & 0xFF == 0x00 and
+                  (uint8(s+39)-k) & 0xFF == 0x01 and (uint8(s+40)-k) & 0xFF == 0xF3 and
+                  (uint8(s+41)-k) & 0xFF == 0xA4
+                )
+              )
+            )
+        }
+
+composite_rules:
   # Vienna.DearUser.1407 and variants:
   # Entry `E9 <disp16>` jumps to a 16-byte backward byte-subtraction decryptor
   # (`MOV CX, len; MOV DI, key_ptr+1; MOV AL, [DI-1]; MOV BX, DI; DEC BX;
@@ -21,30 +79,7 @@ traits:
     desc: Entry backward-SUB decryptor mutates key
     crit: hostile
     conf: 0.99
-    if:
-      type: yara
-      source: |
-        rule dos_entry_backward_sub_mutating_decryptor {
-          meta:
-            filetypes = "dos_com,data"
-          strings:
-            $stub = { B9 ?? 05 BF ?? ?? 8A 45 FF 8B DF 4B 28 07 E2 FB }
-          condition:
-            uint8(0) == 0xE9 and
-            for any i in (1..#stub) : (
-              @stub[i] + 19 + uint16(@stub[i] + 1) <= filesize and
-              (((uint8(@stub[i] + 0x13) + 256 - uint8(@stub[i] + 18 + uint16(@stub[i] + 1))) & 0xFF) == 0xFE) and
-              (((uint8(@stub[i] + 0x14) + 256 - uint8(@stub[i] + 18 + uint16(@stub[i] + 1))) & 0xFF) == 0xC0) and
-              (((uint8(@stub[i] + 0x15) + 256 - uint8(@stub[i] + 18 + uint16(@stub[i] + 1))) & 0xFF) == 0x3C) and
-              (((uint8(@stub[i] + 0x1B) + 256 - uint8(@stub[i] + 18 + uint16(@stub[i] + 1))) & 0xFF) == 0x88) and
-              (((uint8(@stub[i] + 0x1C) + 256 - uint8(@stub[i] + 18 + uint16(@stub[i] + 1))) & 0xFF) == 0x45) and
-              (((uint8(@stub[i] + 0x1D) + 256 - uint8(@stub[i] + 18 + uint16(@stub[i] + 1))) & 0xFF) == 0xFF) and
-              (((uint8(@stub[i] + 0x1E) + 256 - uint8(@stub[i] + 18 + uint16(@stub[i] + 1))) & 0xFF) == 0x57) and
-              (((uint8(@stub[i] + 0x1F) + 256 - uint8(@stub[i] + 18 + uint16(@stub[i] + 1))) & 0xFF) == 0xB9) and
-              (((uint8(@stub[i] + 0x25) + 256 - uint8(@stub[i] + 18 + uint16(@stub[i] + 1))) & 0xFF) == 0xBF) and
-              (((uint8(@stub[i] + 0x26) + 256 - uint8(@stub[i] + 18 + uint16(@stub[i] + 1))) & 0xFF) == 0x00) and
-              (((uint8(@stub[i] + 0x27) + 256 - uint8(@stub[i] + 18 + uint16(@stub[i] + 1))) & 0xFF) == 0x01) and
-              (((uint8(@stub[i] + 0x28) + 256 - uint8(@stub[i] + 18 + uint16(@stub[i] + 1))) & 0xFF) == 0xF3) and
-              (((uint8(@stub[i] + 0x29) + 256 - uint8(@stub[i] + 18 + uint16(@stub[i] + 1))) & 0xFF) == 0xA4)
-            )
-        }
+    all:
+      - id: dos-backward-byte-sub-key-loop
+      - id: dos-sub-body-decodes-key-update
+      - id: dos-sub-body-decodes-host-restore

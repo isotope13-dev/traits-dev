@@ -11,35 +11,44 @@ defaults:
   attack: T1562.001,T1622
 
 traits:
-  - id: x64-veh-single-step-ret-spoof
-    desc: x64 VEH spoofs return on single-step
+  - id: x64-context-debug-registers-flag-store
+    desc: x64 stores CONTEXT_DEBUG_REGISTERS flags
+    crit: component
+    if:
+      type: hex
+      section: text
+      pattern: 'C7 (44 24 ?? | 84 24 ?? ?? ?? ?? | 45 ?? | 85 ?? ?? ?? ??) 10 00 10 00'
+  - id: x64-single-step-handler-context-rewrite
+    desc: x64 single-step check rewrites saved context
+    crit: component
     if:
       type: yara
       source: |
         import "pe"
-        rule x64_veh_single_step_ret_spoof {
+        rule x64_single_step_handler_context_rewrite {
           strings:
             $single_step = { (81 (38 | 39 | 3A | 3B | 3E | 3F | 78 ?? | 79 ?? | 7A ?? | 7B ??) | 3D) 04 00 00 80 }
             $ctx_rax = { (48 | 4C) 89 ?? 78 }
             $ctx_rip = { (48 | 4C) 89 ?? F8 00 00 00 }
             $ctx_rsp = { (48 | 4C) (8B | 89) ?? 98 00 00 00 }
             $ret_cont = { B8 FF FF FF FF [0-16] C3 }
-            $ctx_dbg = { C7 (44 24 ?? | 84 24 ?? ?? ?? ?? | 45 ?? | 85 ?? ?? ?? ??) 10 00 10 00 }
           condition:
-            pe.is_64bit() and $single_step and $ctx_rax and $ctx_rip and $ctx_rsp and $ret_cont and $ctx_dbg and
-            for any s in (0..pe.number_of_sections - 1) : (
-              pe.sections[s].characteristics & pe.SECTION_MEM_EXECUTE != 0 and
-              for any c in (1..#ctx_dbg) : (
-                @ctx_dbg[c] >= pe.sections[s].raw_data_offset and
-                @ctx_dbg[c] + !ctx_dbg[c] <= pe.sections[s].raw_data_offset + pe.sections[s].raw_data_size
-              ) and
+            all of them and
+            for any s in pe.sections : (
+              s.characteristics & pe.SECTION_MEM_EXECUTE != 0 and
               for any e in (1..#single_step) : (
-                @single_step[e] >= pe.sections[s].raw_data_offset and
-                @single_step[e] + !single_step[e] <= pe.sections[s].raw_data_offset + pe.sections[s].raw_data_size and
-                for any a in (1..#ctx_rax) : ( @ctx_rax[a] > @single_step[e] and @ctx_rax[a] - @single_step[e] <= 256 ) and
-                for any i in (1..#ctx_rip) : ( @ctx_rip[i] > @single_step[e] and @ctx_rip[i] - @single_step[e] <= 256 ) and
-                for any p in (1..#ctx_rsp) : ( @ctx_rsp[p] > @single_step[e] and @ctx_rsp[p] - @single_step[e] <= 256 ) and
-                for any r in (1..#ret_cont) : ( @ret_cont[r] > @single_step[e] and @ret_cont[r] - @single_step[e] <= 256 )
+                @single_step[e] >= s.raw_data_offset and
+                @single_step[e] + !single_step[e] <= s.raw_data_offset + s.raw_data_size and
+                for any a in (1..#ctx_rax) : (@ctx_rax[a] > @single_step[e] and @ctx_rax[a] - @single_step[e] <= 256) and
+                for any i in (1..#ctx_rip) : (@ctx_rip[i] > @single_step[e] and @ctx_rip[i] - @single_step[e] <= 256) and
+                for any p in (1..#ctx_rsp) : (@ctx_rsp[p] > @single_step[e] and @ctx_rsp[p] - @single_step[e] <= 256) and
+                for any r in (1..#ret_cont) : (@ret_cont[r] > @single_step[e] and @ret_cont[r] - @single_step[e] <= 256)
               )
             )
         }
+composite_rules:
+  - id: x64-veh-single-step-ret-spoof
+    desc: x64 VEH spoofs return on single-step
+    all:
+      - id: x64-context-debug-registers-flag-store
+      - id: x64-single-step-handler-context-rewrite

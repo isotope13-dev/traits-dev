@@ -1,0 +1,71 @@
+# x86-64 Go code-generator shapes: a field at +0x10 joins a spilled base,
+# and the sum is reloaded before a call with zeroed arguments.
+defaults:
+  platforms: [windows]
+  for: [pe]
+  arch: [x86-64]
+  crit: notable
+
+traits:
+  - id: x64-field-sum-spill-zero-arg-call
+    desc: Spills field sum before zero-argument call
+    if:
+      type: hex
+      section: .text
+      pattern: >-
+        ( 8B 40 10 48 89 84 24 ?? ?? ?? ?? [0-2048] 48 8B 8C 24 ?? ?? ?? ?? 48 8B 94 24 ?? ?? ?? ?? 48 01 D1 48 89 8C 24 ?? ?? ?? ??
+        | 8B 40 10 48 89 84 24 ?? ?? ?? ?? [0-2048] 48 8B 84 24 ?? ?? ?? ?? 48 8B 8C 24 ?? ?? ?? ?? 48 01 C8 48 89 84 24 ?? ?? ?? ??
+        | 8B 40 10 [0-384] 48 8B 8C 24 ?? ?? ?? ?? 48 01 C8 [0-384] 48 89 84 24 ?? ?? ?? ??
+        | 8B 52 10 [0-512] 48 8B 9C 24 ?? ?? ?? ?? 48 01 DA [0-512] 48 89 94 24 ?? ?? ?? ??
+        | 8B 52 10 [0-512] 48 8B 94 24 ?? ?? ?? ?? 48 8B B4 24 ?? ?? ?? ?? 48 01 F2 [0-512] 48 89 94 24 ?? ?? ?? ??
+        ) [0-2048] 48 8B 84 24 ?? ?? ?? ?? 31 DB 31 C9 48 89 CF [0-8] E8 ?? ?? ?? ??
+
+  - id: x64-dx-field-sum-slot-reload
+    desc: DX field sum slot reloaded for call
+    if:
+      type: yara
+      source: |
+        rule x64_dx_field_sum_slot_reload {
+          strings:
+            $field = { 8B 52 10 48 89 94 24 ?? ?? ?? ?? }
+            $sum = { 48 8B 94 24 ?? ?? ?? ?? 48 8B B4 24 ?? ?? ?? ?? 48 01 F2 48 89 94 24 ?? ?? ?? ?? }
+            $call = { 48 8B 84 24 ?? ?? ?? ?? 31 DB 31 C9 48 89 CF [0-8] E8 ?? ?? ?? ?? }
+          condition:
+            for any a in (1..#sum) : (
+              for any f in (1..#field) : (
+                @sum[a] >= @field[f] + 11 and @sum[a] - @field[f] <= 512 and
+                uint32(@field[f]+7) == uint32(@sum[a]+4)
+              ) and
+              for any c in (1..#call) : (
+                @call[c] >= @sum[a] + 27 and @call[c] - @sum[a] <= 3072 and
+                uint32(@sum[a]+23) == uint32(@call[c]+4)
+              )
+            )
+        }
+
+  - id: x64-field-add-save-slot-reload
+    desc: Saved field sum slot reloaded for call
+    if:
+      type: yara
+      source: |
+        rule x64_field_add_slot_reload {
+          strings:
+            $field = { 8B 40 10 48 89 84 24 ?? ?? ?? ?? }
+            $add = { 48 8B 8C 24 ?? ?? ?? ?? 48 8B 94 24 ?? ?? ?? ?? 48 01 D1 }
+            $save = { 48 89 8C 24 ?? ?? ?? ?? }
+            $call = { 48 8B 84 24 ?? ?? ?? ?? 31 DB 31 C9 48 89 CF E8 ?? ?? ?? ?? }
+          condition:
+            for any a in (1..#add) : (
+              for any f in (1..#field) : (
+                @add[a] >= @field[f] + 11 and @add[a] - @field[f] <= 512 and
+                uint32(@field[f]+7) == uint32(@add[a]+4)
+              ) and
+              for any s in (1..#save) : (
+                @save[s] >= @add[a] + 19 and @save[s] - @add[a] <= 512 and
+                for any c in (1..#call) : (
+                  @call[c] >= @save[s] + 8 and @call[c] - @save[s] <= 1024 and
+                  uint32(@save[s]+4) == uint32(@call[c]+4)
+                )
+              )
+            )
+        }

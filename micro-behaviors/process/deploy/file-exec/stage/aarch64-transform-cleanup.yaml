@@ -1,0 +1,255 @@
+# Contiguous GCC AArch64 file transform, cleanup and execl. Offsets are
+# relative to the layout; basenames and image base are not pinned.
+defaults:
+  platforms: [linux]
+  for: [elf]
+  arch: [aarch64]
+  crit: component
+traits:
+  - id: aarch64-file-transform-cleanup-layout
+    desc: AArch64 file transform and exec layout
+    crit: component
+    if:
+      type: hex
+      section: .text
+      pattern: '?? ?? ?? 91 ?? ?? ?? ?? ?? ?? ?? 91 9F 00 01 B9 9F 04 01 B9 ?? ?? ?? (94|95|96|97) F7 03 00 AA ?? ?? ?? B4 ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? 91 ?? ?? ?? 91 ?? ?? ?? (94|95|96|97) F8 03 00 AA E0 03 17 AA ?? ?? ?? B4 ?? ?? ?? (94|95|96|97) FB 03 00 2A E0 03 17 AA ?? ?? ?? (94|95|96|97) 7F 4F 01 71 01 09 80 52 00 00 41 7A E0 03 17 AA ?? ?? ?? 54 ?? ?? ?? (94|95|96|97) E0 03 17 AA ?? ?? ?? (94|95|96|97) FB 03 00 2A 1F 00 00 71 ?? ?? ?? 54 ?? ?? ?? 91 ?? ?? ?? (14|15|16|17) [64] 40 00 00 4A ?? ?? ?? (94|95|96|97) E0 03 17 AA ?? ?? ?? (94|95|96|97) E1 03 18 AA 1F 04 00 31 ?? ?? ?? 54 E0 03 17 AA ?? ?? ?? (94|95|96|97) E0 03 18 AA ?? ?? ?? (94|95|96|97) ?? ?? ?? 91 ?? ?? ?? (94|95|96|97) ?? ?? ?? 91 ?? ?? ?? (94|95|96|97) ?? ?? ?? 91 A1 3D 80 52 ?? ?? ?? (94|95|96|97) 9F 06 00 71 ?? ?? ?? 54 E0 37 40 F9 02 04 40 F9 9F 0A 00 71 ?? ?? ?? 54 03 08 40 F9 9F 0E 00 71 ?? ?? ?? 54 04 0C 40 F9 ?? ?? ?? 91 E0 03 01 AA 05 00 80 D2 ?? ?? ?? (94|95|96|97)'
+  - id: aarch64-transform-path-registers
+    desc: AArch64 reuses transform path registers
+    crit: component
+    if:
+      type: yara
+      source: |
+        import "elf"
+        rule aarch64_transform_path_registers {
+          strings:
+            $a = { 9F 00 01 B9 9F 04 01 B9 }
+          condition:
+            for any t in elf.sections : (
+              t.name == ".text" and
+              for any i in (1..#a) : (
+                with p = @a[i] - 12, d = t.address - t.offset : (
+                  p >= t.offset and p + 324 <= t.offset + t.size and
+                  // input path in x25, output path in x26, reused by close, chmod, execl
+                  (uint32(p + 4) & 0x9f00001f) == 0x90000019 and (uint32(p + 8) & 0xffc003ff) == 0x91000320 and
+                  (uint32(p + 36) & 0x9f00001f) == 0x9000001a and (uint32(p + 44) & 0xffc003ff) == 0x91000340 and
+                  uint32(p + 240) == uint32(p + 8) and (uint32(p + 248) & 0xffc003ff) == 0x910002c0 and
+                  (uint32(p + 256) & 0xffc003ff) == 0x91000340 and (uint32(p + 308) & 0xffc003ff) == 0x91000341 and
+                  (uint32(p + 256) & 0x3ffc00) == (uint32(p + 44) & 0x3ffc00) and
+                  (uint32(p + 308) & 0x3ffc00) == (uint32(p + 44) & 0x3ffc00)
+                )
+              )
+            )
+        }
+  - id: aarch64-transform-hidden-tmp-operands
+    desc: AArch64 transform paths resolve hidden tmp
+    crit: component
+    if:
+      type: yara
+      source: |
+        import "elf"
+        rule aarch64_transform_hidden_tmp_operands {
+          strings:
+            $a = { 9F 00 01 B9 9F 04 01 B9 }
+            $hidden = /\/tmp\/\.[\w-]{1,32}\x00/
+          condition:
+            for any t in elf.sections : (
+              t.name == ".text" and
+              for any r in elf.sections : (
+                r.name == ".rodata" and
+                for any i in (1..#a) : (
+                  with p = @a[i] - 12, d = t.address - t.offset : (
+                    p >= t.offset and p + 324 <= t.offset + t.size and
+                    for all k in (0..1) : (
+                      for any h in (1..#hidden) : (
+                        @hidden[h] >= r.offset and @hidden[h] < r.offset + r.size and
+                        r.address + @hidden[h] - r.offset ==
+                          ((p + d + 4 + 32 * k) & ~0xfff) +
+                          (((((uint32(p + 4 + 32 * k) >> 5) & 0x7ffff) * 4 + ((uint32(p + 4 + 32 * k) >> 29) & 3)) ^ 0x100000) - 0x100000) * 4096 +
+                          ((uint32(p + 8 + 36 * k) >> 10) & 0xfff)
+                      )
+                    )
+                  )
+                )
+              )
+            )
+        }
+  - id: aarch64-transform-write-mode-operand
+    desc: AArch64 output open resolves wb mode
+    crit: component
+    if:
+      type: yara
+      source: |
+        import "elf"
+        rule aarch64_transform_write_mode_operand {
+          strings:
+            $a = { 9F 00 01 B9 9F 04 01 B9 }
+            $mode = "wb" fullword
+          condition:
+            for any t in elf.sections : (
+              t.name == ".text" and
+              for any r in elf.sections : (
+                r.name == ".rodata" and
+                for any i in (1..#a) : (
+                  with p = @a[i] - 12, d = t.address - t.offset : (
+                    p >= t.offset and p + 324 <= t.offset + t.size and
+                    (uint32(p + 32) & 0x9f00001f) == 0x90000001 and (uint32(p + 40) & 0xffc003ff) == 0x91000021 and
+                    for any h in (1..#mode) : (
+                      @mode[h] >= r.offset and @mode[h] < r.offset + r.size and
+                      r.address + @mode[h] - r.offset ==
+                        ((p + d + 32) & ~0xfff) +
+                        (((((uint32(p + 32) >> 5) & 0x7ffff) * 4 + ((uint32(p + 32) >> 29) & 3)) ^ 0x100000) - 0x100000) * 4096 +
+                        ((uint32(p + 40) >> 10) & 0xfff)
+                    )
+                  )
+                )
+              )
+            )
+        }
+  - id: aarch64-transform-getc-loop-branches
+    desc: AArch64 getc loop branches around transform
+    crit: component
+    if:
+      type: yara
+      source: |
+        import "elf"
+        rule aarch64_transform_getc_loop_branches {
+          strings:
+            $a = { 9F 00 01 B9 9F 04 01 B9 }
+          condition:
+            for any t in elf.sections : (
+              t.name == ".text" and
+              for any i in (1..#a) : (
+                with p = @a[i] - 12, d = t.address - t.offset : (
+                  p >= t.offset and p + 324 <= t.offset + t.size and
+                  // jump into getc; the non-EOF branch returns to the RC4 round
+                  128 + (((uint32(p + 128) & 0x3ffffff) ^ 0x2000000) - 0x2000000) * 4 == 204 and
+                  220 + ((((uint32(p + 220) >> 5) & 0x7ffff) ^ 0x40000) - 0x40000) * 4 == 132
+                )
+              )
+            )
+        }
+  - id: aarch64-transform-stream-call-targets
+    desc: AArch64 transform calls resolve fopen getc
+    crit: component
+    if:
+      type: yara
+      source: |
+        import "elf"
+        rule aarch64_transform_stream_call_targets {
+          strings:
+            $a = { 9F 00 01 B9 9F 04 01 B9 }
+          condition:
+            for any t in elf.sections : (
+              t.name == ".text" and
+              for any i in (1..#a) : (
+                with p = @a[i] - 12, d = t.address - t.offset : (
+                  p >= t.offset and p + 324 <= t.offset + t.size and
+                  for all c in (20, 48) : (
+                    for any s in elf.symtab : (
+                      (s.name == "fopen" or s.name == "fopen64" or s.name == "_IO_new_fopen") and
+                      s.value == p + d + c + (((uint32(p + c) & 0x3ffffff) ^ 0x2000000) - 0x2000000) * 4
+                    )
+                  ) and
+                  for all c in (64, 76, 100, 108, 208) : (
+                    for any s in elf.symtab : (
+                      (s.name == "getc" or s.name == "fgetc" or s.name == "_IO_getc") and
+                      s.value == p + d + c + (((uint32(p + c) & 0x3ffffff) ^ 0x2000000) - 0x2000000) * 4
+                    )
+                  )
+                )
+              )
+            )
+        }
+  - id: aarch64-transform-output-call-targets
+    desc: AArch64 transform calls resolve fputc fclose
+    crit: component
+    if:
+      type: yara
+      source: |
+        import "elf"
+        rule aarch64_transform_output_call_targets {
+          strings:
+            $a = { 9F 00 01 B9 9F 04 01 B9 }
+          condition:
+            for any t in elf.sections : (
+              t.name == ".text" and
+              for any i in (1..#a) : (
+                with p = @a[i] - 12, d = t.address - t.offset : (
+                  p >= t.offset and p + 324 <= t.offset + t.size and
+                  for all c in (200) : (
+                    for any s in elf.symtab : (
+                      (s.name == "fputc") and
+                      s.value == p + d + c + (((uint32(p + c) & 0x3ffffff) ^ 0x2000000) - 0x2000000) * 4
+                    )
+                  ) and
+                  for all c in (228, 236) : (
+                    for any s in elf.symtab : (
+                      (s.name == "fclose" or s.name == "_IO_new_fclose") and
+                      s.value == p + d + c + (((uint32(p + c) & 0x3ffffff) ^ 0x2000000) - 0x2000000) * 4
+                    )
+                  )
+                )
+              )
+            )
+        }
+  - id: aarch64-transform-cleanup-exec-targets
+    desc: AArch64 cleanup calls resolve unlink execl
+    crit: component
+    if:
+      type: yara
+      source: |
+        import "elf"
+        rule aarch64_transform_cleanup_exec_targets {
+          strings:
+            $a = { 9F 00 01 B9 9F 04 01 B9 }
+          condition:
+            for any t in elf.sections : (
+              t.name == ".text" and
+              for any i in (1..#a) : (
+                with p = @a[i] - 12, d = t.address - t.offset : (
+                  p >= t.offset and p + 324 <= t.offset + t.size and
+                  for all c in (244, 252) : (
+                    for any s in elf.symtab : (
+                      (s.name == "unlink") and
+                      s.value == p + d + c + (((uint32(p + c) & 0x3ffffff) ^ 0x2000000) - 0x2000000) * 4
+                    )
+                  ) and
+                  for all c in (264) : (
+                    for any s in elf.symtab : (
+                      (s.name == "chmod") and
+                      s.value == p + d + c + (((uint32(p + c) & 0x3ffffff) ^ 0x2000000) - 0x2000000) * 4
+                    )
+                  ) and
+                  for all c in (320) : (
+                    for any s in elf.symtab : (
+                      (s.name == "execl") and
+                      s.value == p + d + c + (((uint32(p + c) & 0x3ffffff) ^ 0x2000000) - 0x2000000) * 4
+                    )
+                  )
+                )
+              )
+            )
+        }
+  # Truncated or stripped images keep this GCC body but lose .text and
+  # .symtab, so these sequences are matched anywhere in the file.
+  - id: aarch64-key-reload-call-eof-compare
+    desc: AArch64 reloads key then compares EOF
+    crit: component
+    if:
+      type: hex
+      offset_range: [0, null]
+      pattern: 'E0 03 13 AA E2 03 1B AA E1 03 1A AA 73 0A 00 91 ?? ?? ?? (94|95|96|97) 1F 04 00 71'
+  - id: aarch64-two-byte-header-compare
+    desc: AArch64 compares a two-byte SH header
+    crit: component
+    if:
+      type: hex
+      offset_range: [0, null]
+      pattern: '7F 4F 01 71 01 09 80 52 00 00 41 7A'
+  - id: aarch64-close-chmod-0755-exec
+    desc: AArch64 closes, chmods 0755, then execs
+    crit: component
+    if:
+      type: hex
+      offset_range: [0, null]
+      pattern: 'E0 03 17 AA ?? ?? ?? (94|95|96|97) E0 03 18 AA ?? ?? ?? (94|95|96|97) ?? ?? ?? 91 ?? ?? ?? (94|95|96|97) ?? ?? ?? ?? ?? ?? ?? 91 ?? ?? ?? (94|95|96|97) ?? ?? ?? 91 A1 3D 80 52 ?? ?? ?? (94|95|96|97) [0-196] 05 00 80 D2'

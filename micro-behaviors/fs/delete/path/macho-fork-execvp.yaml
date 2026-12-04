@@ -8,159 +8,207 @@ defaults:
   - macho
   crit: notable
 traits:
-- id: x64-fork-remove-execvp-path
-  desc: x64 fork removes or execs one pathname
-  conf: 0.99
-  arch:
-  - x86-64
+- id: x64-fork-split-path-argv-branch
+  desc: Fork branch arms reload one pathname slot
+  crit: component
+  arch: [x86-64]
+  if:
+    type: yara
+    source: |
+      rule x64_split_path_argv_branch {
+        strings:
+          $split = {
+            E8 ?? ?? ?? ?? 83 F8 00 0F 85 ?? ?? ?? ??
+            48 8B BD ?? ?? ?? ?? E8 ?? ?? ?? ?? E9 ?? ?? ?? ??
+            48 8B BD ?? ?? ?? ?? 48 8D B5 ?? ?? ?? ?? E8 ?? ?? ?? ??
+          }
+        condition:
+          for any i in (1..#split) : (
+            int32(@split[i]+10) == 17 and uint32(@split[i]+17) == uint32(@split[i]+34)
+          )
+      }
+- id: arm64-fork-split-path-argv-branch
+  desc: CBNZ arms reload one pathname slot
+  crit: component
+  arch: [aarch64]
+  if:
+    type: yara
+    source: |
+      rule arm64_split_path_argv_branch {
+        strings:
+          $split = {
+            ?? ?? ?? 94 ?? ?? ?? 35 ?? ?? ?? 14
+            E0 ?? ?? F9 ?? ?? ?? 94 ?? ?? ?? 14
+            E0 ?? ?? F9 E1 ?? ?? 91 ?? ?? ?? 94
+          }
+        condition:
+          for any i in (1..#split) : (
+            // CBNZ W0 skips the removal arm; both arms reload one slot
+            (uint32(@split[i]+4) & 0x00ffffff) == 0x000000a0 and
+            uint32(@split[i]+12) == uint32(@split[i]+24)
+          )
+      }
+- id: x64-fork-split-calls-fork-and-remove
+  desc: x64 split calls resolve fork, remove
+  crit: component
+  arch: [x86-64]
   if:
     type: yara
     source: |
       import "macho"
-      rule x64_split_pathname_argv_calls {
+      rule x64_fork_split_fork_remove {
         strings:
-          $split = { E8 ?? ?? ?? ?? 83 F8 00 0F 85 ?? ?? ?? ??
-                     48 8B BD ?? ?? ?? ?? E8 ?? ?? ?? ?? E9 ?? ?? ?? ??
-                     48 8B BD ?? ?? ?? ?? 48 8D B5 ?? ?? ?? ?? E8 ?? ?? ?? ?? }
-          $fork_name = "_fork\x00"
-          $remove_name = "_remove\x00"
-          $exec_name = "_execvp\x00"
+          $split = { E8 ?? ?? ?? ?? 83 F8 00 0F 85 ?? ?? ?? ?? 48 8B BD ?? ?? ?? ?? E8 ?? ?? ?? ?? E9 ?? ?? ?? ??
+            48 8B BD ?? ?? ?? ?? 48 8D B5 ?? ?? ?? ?? E8 ?? ?? ?? ?? }
           $dysym = { 0B 00 00 00 50 00 00 00 }
+          $first = "_fork\x00"
+          $second = "_remove\x00"
         condition:
-          uint32(0) == 0xFEEDFACF and
-          for any d in (1..#dysym) : (
-            @dysym[d] >= 32 and @dysym[d]+80 <= 32+macho.sizeofcmds and
-            @dysym[d] % 8 == 0 and
-            with indirect = uint32(@dysym[d]+56) : (
-              #split > 0 and #split <= 64 and
-              for any i in (1..#split) : (
-                int32(@split[i]+10) == 17 and
-                uint32(@split[i]+17) == uint32(@split[i]+34) and
-                for any seg in macho.segments : (
-                  for any code in seg.sections : (
-                    (code.flags & 0x80000000) != 0 and
-                    @split[i] >= code.offset and @split[i]+!split[i] <= code.offset+code.size and
-                    for any linkseg in macho.segments : (
-                      for any stubs in linkseg.sections : (
-                        (stubs.flags & 0xFF) == 8 and stubs.reserved2 > 0 and
-                        with f = code.addr+@split[i]-code.offset+5+int32(@split[i]+1) : (
-                            f >= stubs.addr and f < stubs.addr+stubs.size and
-                            (f-stubs.addr) % stubs.reserved2 == 0 and
-                            with n = uint32(indirect+
-                              4*(stubs.reserved1+(f-stubs.addr)\stubs.reserved2)) : (
-                              n < macho.symtab.nsyms and
-                              for any k in (1..#fork_name) : (
-                                macho.symtab.stroff+macho.symtab.nlists[n].n_strx == @fork_name[k]
-                              )
-                            )
-                          ) and
-                        with r = code.addr+@split[i]-code.offset+26+int32(@split[i]+22) : (
-                            r >= stubs.addr and r < stubs.addr+stubs.size and
-                            (r-stubs.addr) % stubs.reserved2 == 0 and
-                            with n = uint32(indirect+
-                              4*(stubs.reserved1+(r-stubs.addr)\stubs.reserved2)) : (
-                              n < macho.symtab.nsyms and
-                              for any k in (1..#remove_name) : (
-                                macho.symtab.stroff+macho.symtab.nlists[n].n_strx == @remove_name[k]
-                              )
-                            )
-                          ) and
-                        with e = code.addr+@split[i]-code.offset+50+int32(@split[i]+46) : (
-                            e >= stubs.addr and e < stubs.addr+stubs.size and
-                            (e-stubs.addr) % stubs.reserved2 == 0 and
-                            with n = uint32(indirect+
-                              4*(stubs.reserved1+(e-stubs.addr)\stubs.reserved2)) : (
-                              n < macho.symtab.nsyms and
-                              for any k in (1..#exec_name) : (
-                                macho.symtab.stroff+macho.symtab.nlists[n].n_strx == @exec_name[k]
-                              )
-                            )
-                          )
+          uint32(0) == 0xfeedfacf and
+          for any cs in macho.segments : (for any code in cs.sections : (code.sectname == "__text" and
+          with d = code.addr - code.offset : (for any i in (1..#split) : (
+            for all x in (0..1) : (
+              with p = @split[i] + 0 + x * 21 : (
+                with f = d + p + 5 + int32(p+1) : (
+                  for any m in (1..#dysym) : (
+                    @dysym[m] < 65536 and
+                    for any sg in macho.segments : (for any st in sg.sections : (
+                      (st.flags & 0xff) == 8 and f >= st.addr and f < st.addr + st.size and
+                      with n = uint32(uint32(@dysym[m] + 56) + 4 * (st.reserved1 + (f - st.addr) \ st.reserved2)) : (
+                        with o = macho.symtab.stroff + macho.symtab.nlists[n].n_strx : (
+                          x == 0 and for any a in (1..#first) : (o == @first[a]) or
+                          x == 1 and for any z in (1..#second) : (o == @second[z])
+                        )
                       )
-                    )
+                    ))
                   )
                 )
               )
             )
-          )
+          ))
+          ))
       }
-- id: arm64-fork-remove-execvp-path
-  desc: ARM64 fork removes or execs one pathname
-  conf: 0.99
-  arch:
-  - aarch64
+- id: x64-fork-split-calls-fork-and-execvp
+  desc: x64 split calls resolve fork, execvp
+  crit: component
+  arch: [x86-64]
   if:
     type: yara
     source: |
       import "macho"
-      rule arm64_split_pathname_argv_calls {
+      rule x64_fork_split_fork_execvp {
         strings:
-          $split = { ?? ?? ?? 94 ?? ?? ?? 35 ?? ?? ?? 14
-                     E0 ?? ?? F9 ?? ?? ?? 94 ?? ?? ?? 14
-                     E0 ?? ?? F9 E1 ?? ?? 91 ?? ?? ?? 94 }
-          $fork_name = "_fork\x00"
-          $remove_name = "_remove\x00"
-          $exec_name = "_execvp\x00"
+          $split = { E8 ?? ?? ?? ?? 83 F8 00 0F 85 ?? ?? ?? ?? 48 8B BD ?? ?? ?? ?? E8 ?? ?? ?? ?? E9 ?? ?? ?? ??
+            48 8B BD ?? ?? ?? ?? 48 8D B5 ?? ?? ?? ?? E8 ?? ?? ?? ?? }
           $dysym = { 0B 00 00 00 50 00 00 00 }
+          $first = "_fork\x00"
+          $second = "_execvp\x00"
         condition:
-          uint32(0) == 0xFEEDFACF and
-          for any d in (1..#dysym) : (
-            @dysym[d] >= 32 and @dysym[d]+80 <= 32+macho.sizeofcmds and
-            @dysym[d] % 8 == 0 and
-            with indirect = uint32(@dysym[d]+56) : (
-              #split > 0 and #split <= 64 and
-              for any i in (1..#split) : (
-                // CBNZ W0 jumps to the pathname+argv branch, skipping removal.
-                (uint32(@split[i]+4) & 0x00FFFFFF) == 0x000000A0 and
-                uint32(@split[i]+12) == uint32(@split[i]+24) and
-                for any seg in macho.segments : (
-                  for any code in seg.sections : (
-                    (code.flags & 0x80000000) != 0 and
-                    @split[i] >= code.offset and @split[i]+!split[i] <= code.offset+code.size and
-                    for any linkseg in macho.segments : (
-                      for any stubs in linkseg.sections : (
-                        (stubs.flags & 0xFF) == 8 and stubs.reserved2 > 0 and
-                        with f = code.addr+@split[i]-code.offset+0+(((uint32(@split[i]+0) & 0x03FFFFFF) ^ 0x02000000)-0x02000000)*4 : (
-                            f >= stubs.addr and f < stubs.addr+stubs.size and
-                            (f-stubs.addr) % stubs.reserved2 == 0 and
-                            with n = uint32(indirect+
-                              4*(stubs.reserved1+(f-stubs.addr)\stubs.reserved2)) : (
-                              n < macho.symtab.nsyms and
-                              for any k in (1..#fork_name) : (
-                                macho.symtab.stroff+macho.symtab.nlists[n].n_strx == @fork_name[k]
-                              )
-                            )
-                          ) and
-                        with r = code.addr+@split[i]-code.offset+16+(((uint32(@split[i]+16) & 0x03FFFFFF) ^ 0x02000000)-0x02000000)*4 : (
-                            r >= stubs.addr and r < stubs.addr+stubs.size and
-                            (r-stubs.addr) % stubs.reserved2 == 0 and
-                            with n = uint32(indirect+
-                              4*(stubs.reserved1+(r-stubs.addr)\stubs.reserved2)) : (
-                              n < macho.symtab.nsyms and
-                              for any k in (1..#remove_name) : (
-                                macho.symtab.stroff+macho.symtab.nlists[n].n_strx == @remove_name[k]
-                              )
-                            )
-                          ) and
-                        with e = code.addr+@split[i]-code.offset+32+(((uint32(@split[i]+32) & 0x03FFFFFF) ^ 0x02000000)-0x02000000)*4 : (
-                            e >= stubs.addr and e < stubs.addr+stubs.size and
-                            (e-stubs.addr) % stubs.reserved2 == 0 and
-                            with n = uint32(indirect+
-                              4*(stubs.reserved1+(e-stubs.addr)\stubs.reserved2)) : (
-                              n < macho.symtab.nsyms and
-                              for any k in (1..#exec_name) : (
-                                macho.symtab.stroff+macho.symtab.nlists[n].n_strx == @exec_name[k]
-                              )
-                            )
-                          )
+          uint32(0) == 0xfeedfacf and
+          for any cs in macho.segments : (for any code in cs.sections : (code.sectname == "__text" and
+          with d = code.addr - code.offset : (for any i in (1..#split) : (
+            for all x in (0..1) : (
+              with p = @split[i] + 0 + x * 45 : (
+                with f = d + p + 5 + int32(p+1) : (
+                  for any m in (1..#dysym) : (
+                    @dysym[m] < 65536 and
+                    for any sg in macho.segments : (for any st in sg.sections : (
+                      (st.flags & 0xff) == 8 and f >= st.addr and f < st.addr + st.size and
+                      with n = uint32(uint32(@dysym[m] + 56) + 4 * (st.reserved1 + (f - st.addr) \ st.reserved2)) : (
+                        with o = macho.symtab.stroff + macho.symtab.nlists[n].n_strx : (
+                          x == 0 and for any a in (1..#first) : (o == @first[a]) or
+                          x == 1 and for any z in (1..#second) : (o == @second[z])
+                        )
                       )
-                    )
+                    ))
                   )
                 )
               )
             )
-          )
+          ))
+          ))
       }
+- id: arm64-fork-split-calls-fork-and-remove
+  desc: ARM64 split calls resolve fork, remove
+  crit: component
+  arch: [aarch64]
+  if:
+    type: yara
+    source: |
+      import "macho"
+      rule arm64_fork_split_fork_remove {
+        strings:
+          $split = { ?? ?? ?? 94 ?? ?? ?? 35 ?? ?? ?? 14 E0 ?? ?? F9 ?? ?? ?? 94 ?? ?? ?? 14
+            E0 ?? ?? F9 E1 ?? ?? 91 ?? ?? ?? 94 }
+          $dysym = { 0B 00 00 00 50 00 00 00 }
+          $first = "_fork\x00"
+          $second = "_remove\x00"
+        condition:
+          uint32(0) == 0xfeedfacf and
+          for any cs in macho.segments : (for any code in cs.sections : (code.sectname == "__text" and
+          with d = code.addr - code.offset : (for any i in (1..#split) : (
+            for all x in (0..1) : (
+              with p = @split[i] + 0 + x * 16 : (
+                with f = d + p + (((uint32(p) & 0x03ffffff) ^ 0x02000000) - 0x02000000) * 4 : (
+                  for any m in (1..#dysym) : (
+                    @dysym[m] < 65536 and
+                    for any sg in macho.segments : (for any st in sg.sections : (
+                      (st.flags & 0xff) == 8 and f >= st.addr and f < st.addr + st.size and
+                      with n = uint32(uint32(@dysym[m] + 56) + 4 * (st.reserved1 + (f - st.addr) \ st.reserved2)) : (
+                        with o = macho.symtab.stroff + macho.symtab.nlists[n].n_strx : (
+                          x == 0 and for any a in (1..#first) : (o == @first[a]) or
+                          x == 1 and for any z in (1..#second) : (o == @second[z])
+                        )
+                      )
+                    ))
+                  )
+                )
+              )
+            )
+          ))
+          ))
+      }
+- id: arm64-fork-split-calls-fork-and-execvp
+  desc: ARM64 split calls resolve fork, execvp
+  crit: component
+  arch: [aarch64]
+  if:
+    type: yara
+    source: |
+      import "macho"
+      rule arm64_fork_split_fork_execvp {
+        strings:
+          $split = { ?? ?? ?? 94 ?? ?? ?? 35 ?? ?? ?? 14 E0 ?? ?? F9 ?? ?? ?? 94 ?? ?? ?? 14
+            E0 ?? ?? F9 E1 ?? ?? 91 ?? ?? ?? 94 }
+          $dysym = { 0B 00 00 00 50 00 00 00 }
+          $first = "_fork\x00"
+          $second = "_execvp\x00"
+        condition:
+          uint32(0) == 0xfeedfacf and
+          for any cs in macho.segments : (for any code in cs.sections : (code.sectname == "__text" and
+          with d = code.addr - code.offset : (for any i in (1..#split) : (
+            for all x in (0..1) : (
+              with p = @split[i] + 0 + x * 32 : (
+                with f = d + p + (((uint32(p) & 0x03ffffff) ^ 0x02000000) - 0x02000000) * 4 : (
+                  for any m in (1..#dysym) : (
+                    @dysym[m] < 65536 and
+                    for any sg in macho.segments : (for any st in sg.sections : (
+                      (st.flags & 0xff) == 8 and f >= st.addr and f < st.addr + st.size and
+                      with n = uint32(uint32(@dysym[m] + 56) + 4 * (st.reserved1 + (f - st.addr) \ st.reserved2)) : (
+                        with o = macho.symtab.stroff + macho.symtab.nlists[n].n_strx : (
+                          x == 0 and for any a in (1..#first) : (o == @first[a]) or
+                          x == 1 and for any z in (1..#second) : (o == @second[z])
+                        )
+                      )
+                    ))
+                  )
+                )
+              )
+            )
+          ))
+          ))
+      }
+
 composite_rules:
 - id: macho-fork-remove-execvp-path
   desc: Fork removes or execs one pathname
@@ -168,3 +216,23 @@ composite_rules:
   any:
   - id: x64-fork-remove-execvp-path
   - id: arm64-fork-remove-execvp-path
+
+- id: x64-fork-remove-execvp-path
+  desc: x64 fork removes or execs one pathname
+  crit: notable
+  conf: 0.95
+  arch: [x86-64]
+  all:
+    - id: x64-fork-split-path-argv-branch
+    - id: x64-fork-split-calls-fork-and-remove
+    - id: x64-fork-split-calls-fork-and-execvp
+
+- id: arm64-fork-remove-execvp-path
+  desc: ARM64 fork removes or execs one pathname
+  crit: notable
+  conf: 0.95
+  arch: [aarch64]
+  all:
+    - id: arm64-fork-split-path-argv-branch
+    - id: arm64-fork-split-calls-fork-and-remove
+    - id: arm64-fork-split-calls-fork-and-execvp

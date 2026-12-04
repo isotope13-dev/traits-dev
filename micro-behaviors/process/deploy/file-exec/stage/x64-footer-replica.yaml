@@ -1,0 +1,233 @@
+# Executable reads itself, rewrites the two trailing footer dwords (depth
+# and fan-out), writes a replica and launches it. Three compiler layouts.
+defaults:
+  platforms: [windows]
+  for: [pe]
+  arch: [x86-64]
+  crit: component
+traits:
+  - id: x64-footer-read-rewrite-copy-loop
+    desc: x64 footer read and replica write loop
+    crit: component
+    if:
+      type: hex
+      section: .text
+      pattern: '41 B8 E7 03 00 00 48 8D 94 24 [4] 33 C9 FF 15 [4] 41 B8 F4 01 00 00 48 8D 94 24 [4] 48 8D 4C 24 30 E8 [4] 48 8D 15 [4] 48 8D 4C 24 30 E8 [4] 33 D2 48 8B C8 48 8B F8 44 8D 42 02 E8 [4] 48 8B CF E8 [4] 45 33 C0 4C 63 F8 33 D2 48 8B CF E8 [4] 49 8B CF E8 [4] 4C 8B CF 4D 8B C7 BA 01 00 00 00 48 8B C8 4C 8B F0 E8 [4] 48 8B CF E8 [4] 43 8B 4C 37 F8 33 ED 43 8B 54 37 FC FF C9 89 54 24 20 89 4C 24 24 85 D2 0F 8E [4] 48 89 B4 24 [4] BE ?? ?? ?? ?? 85 C9 0F 88 [4] BA 08 00 00 00 [0-82] 41 8D 8F 00 FF FF FF 4C 8B C8 4C 63 C1 BA 01 00 00 00 49 83 E8 08 49 8B CE 48 8B D8 E8 [4] 48 63 D6 48 8D 0D [4] E8 [4] 48 8B C8 48 8B D3 E8 [4] BA 04 00 00 00 48 8D 4C 24 24 4C 8B CB 44 8D 42 FD E8 [4] BA 04 00 00 00 48 8D 4C 24 20 4C 8B CB 44 8D 42 FD E8 [4] 48 8B CB E8 [4] 48 8B CF E8 [4] FF C5 81 C6 ?? ?? ?? ?? 3B 6C 24 20 7D ?? 8B 4C 24 24 E9 [4] 48 8B B4 24'
+  - id: x64-launch-helper-startupinfo-createprocess
+    desc: x64 helper fills STARTUPINFO and launches
+    crit: component
+    if:
+      type: hex
+      section: .text
+      pattern: 'B8 ?? ?? ?? ?? E8 [4] 48 2B E0 48 8B 05 [4] 48 33 C4 48 89 84 24 [4] 0F 57 C0 C7 44 24 70 68 00 00 00 [78-90] 48 8B D1 49 FF C0 48 8D 8C 24 [4] E8 [4] 48 8D 44 24 50 45 33 C9 48 89 44 24 48 48 8D 94 24 [4] 48 8D 44 24 70 45 33 C0 48 89 44 24 40 33 C9 33 C0 48 89 44 24 38 48 89 44 24 30 89 44 24 28 89 44 24 20 FF 15 [4] 48 8B 8C 24'
+  - id: x64-footer-copy-calls-process-helper
+    desc: x64 replica path call reaches launch helper
+    crit: component
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule x64_footer_copy_calls_process_helper {
+          strings:
+            $same = { 48 8B CB E8 [4] 48 8B CF E8 [4] FF C5 81 C6 [4] 3B 6C 24 20 7D }
+            $startup = { C7 44 24 70 68 00 00 00 }
+            $flags = { 48 89 44 24 38 48 89 44 24 30 89 44 24 28 89 44 24 20 FF 15 }
+          condition:
+            for any s in pe.sections : (
+              s.name == ".text" and
+              for any i in (1..#same) : (
+                @same[i] >= s.raw_data_offset and @same[i] < s.raw_data_offset + s.raw_data_size and
+                // the call after fclose targets the CreateProcess helper
+                with h = @same[i] + 16 + int32(@same[i] + 12) : (
+                  for any a in (1..#startup) : (@startup[a] > h and @startup[a] - h < 64) and
+                  for any b in (1..#flags) : (@flags[b] > h and @flags[b] - h < 256)
+                )
+              )
+            )
+        }
+  - id: x64-footer-inline-replica-loop
+    desc: x64 inline footer replica and launch loop
+    crit: component
+    if:
+      type: hex
+      section: .text
+      pattern: '48 8D 15 [4] 49 8B 0C 24 E8 [4] 48 8B F8 41 BD 02 00 00 00 45 8B C5 33 D2 48 8B C8 E8 [4] 48 8B CF E8 [4] 48 63 D8 89 5C 24 50 45 33 C0 33 D2 48 8B CF E8 [4] 48 8B CB E8 [4] 48 8B F0 48 89 44 24 78 4C 8B CF 4C 8B C3 49 8B D6 48 8B C8 E8 [4] 48 8B CF E8 [4] 8B 4C 33 F8 8B 54 33 FC 89 54 24 70 FF C9 89 4C 24 74 33 DB 8B F3 85 D2 0F 8E [4] 41 BF ?? ?? ?? ?? 4C 8B 6C 24 78 44 8B 64 24 50 85 C9 0F 88 [4] BA 08 00 00 00 48 8D 0D [4] E8 [4] 48 8B F8 48 8D 15 [4] 48 8B C8 E8 [4] 48 8B D8 41 8D 8C 24 00 FF FF FF 4C 63 C1 49 83 E8 08 4C 8B C8 49 8B D6 49 8B CD E8 [4] 49 63 D7 48 8D 0D [4] E8 [4] 48 8B C8 48 8B D3 E8 [4] 4C 8B CB 4D 8B C6 BA 04 00 00 00 48 8D 4C 24 74 E8 [4] 4C 8B CB 4D 8B C6 BA 04 00 00 00 48 8D 4C 24 70 E8 [4] 48 8B CB E8 [4] 0F 57 C0 [0-96] 49 FF C0 42 38 04 07 75 F7 49 FF C0 48 8B D7 48 8D 8D [4] E8 [4] 48 8D 45 D0 48 89 44 24 48 48 8D 45 10 48 89 44 24 40 33 DB 48 89 5C 24 38 48 89 5C 24 30 89 5C 24 28 89 5C 24 20 45 33 C9 45 33 C0 48 8D 95 [4] 33 C9 FF 15 [4] FF C6 41 81 C7 ?? ?? ?? ?? 3B 74 24 70 7D ?? 8B 4C 24 74 E9'
+  - id: x64-footer-inline-writes-share-target
+    desc: x64 inline footer writes share one callee
+    crit: component
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule x64_footer_inline_writes_share_target {
+          strings:
+            $copy = { 41 8D 8C 24 00 FF FF FF 4C 63 C1 49 83 E8 08 }
+          condition:
+            for any s in pe.sections : (
+              s.name == ".text" and
+              for any i in (1..#copy) : (
+                @copy[i] >= s.raw_data_offset and @copy[i] < s.raw_data_offset + s.raw_data_size and
+                with p = @copy[i] : (
+                  p + 29 + int32(p + 25) == p + 76 + int32(p + 72) and
+                  p + 29 + int32(p + 25) == p + 97 + int32(p + 93)
+                )
+              )
+            )
+        }
+  - id: x64-footer-inline-launch-createprocess-iat
+    desc: x64 inline loop calls CreateProcessW import
+    crit: component
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule x64_footer_inline_launch_createprocess_iat {
+          strings:
+            $a = { 45 33 C9 45 33 C0 48 8D 95 [4] 33 C9 FF 15 [4] FF C6 41 81 C7 }
+          condition:
+            for any s in pe.sections : (
+              s.name == ".text" and
+              for any i in (1..#a) : (
+                @a[i] >= s.raw_data_offset and @a[i] < s.raw_data_offset + s.raw_data_size and
+                  int32(@a[i] + 17) + s.virtual_address + @a[i] + 21 - s.raw_data_offset ==
+                    pe.import_rva("kernel32.dll", "CreateProcessW")
+              )
+            )
+        }
+  - id: x64-footer-inline-backedge-rechecks-depth
+    desc: x64 inline loop returns to depth check
+    crit: component
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule x64_footer_inline_backedge_rechecks_depth {
+          strings:
+            $back = { FF C6 41 81 C7 [4] 3B 74 24 70 7D ?? 8B 4C 24 74 E9 }
+            $foot = { 8B 4C 33 F8 8B 54 33 FC 89 54 24 70 FF C9 }
+          condition:
+            for any s in pe.sections : (
+              s.name == ".text" and
+              for any i in (1..#back) : (
+                @back[i] >= s.raw_data_offset and @back[i] < s.raw_data_offset + s.raw_data_size and
+                for any f in (1..#foot) : (@back[i] + !back[i] + 4 + int32(@back[i] + !back[i]) == @foot[f] + 46)
+              )
+            )
+        }
+  - id: x64-footer-crt-replica-loop
+    desc: x64 CRT footer replica and launch loop
+    crit: component
+    if:
+      type: hex
+      section: .text
+      pattern: '48 8D 15 ?? ?? ?? ?? 48 8B 0E FF 15 ?? ?? ?? ?? 48 8B F8 33 D2 44 8D 42 02 48 8B C8 FF 15 ?? ?? ?? ?? 48 8B CF FF 15 ?? ?? ?? ?? 4C 63 E8 45 33 C0 33 D2 48 8B CF FF 15 ?? ?? ?? ?? 49 8B CD FF 15 ?? ?? ?? ?? 4C 8B F0 4C 8B CF 4D 8B C5 49 8B D4 48 8B C8 FF 15 ?? ?? ?? ?? 48 8B CF FF 15 ?? ?? ?? ?? 43 8B 4C 35 F8 43 8B 54 35 FC 89 54 24 54 FF C9 89 4C 24 58 33 DB 89 5C 24 50 85 D2 0F 8E ?? ?? ?? ?? 41 BC ?? ?? ?? ?? 85 C9 0F 88 ?? ?? ?? ?? BA 08 00 00 00 48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B F8 48 8D 15 ?? ?? ?? ?? 48 8B C8 FF 15 ?? ?? ?? ?? 48 8B D8 41 8D 8D 00 FF FF FF 4C 63 C1 49 83 E8 08 4C 8B C8 BA 01 00 00 00 49 8B CE FF 15 ?? ?? ?? ?? 49 63 D4 48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B C8 48 8B D3 FF 15 ?? ?? ?? ?? 4C 8B CB BA 04 00 00 00 44 8D 42 FD 48 8D 4C 24 58 FF 15 ?? ?? ?? ?? 4C 8B CB BA 04 00 00 00 44 8D 42 FD 48 8D 4C 24 54 FF 15 ?? ?? ?? ?? 48 8B CB FF 15 ?? ?? ?? ?? [0-64] 48 8B CF E8 ?? ?? ?? ?? 4C 8D 40 01 48 8B D7 48 8D 4D 40 FF 15 ?? ?? ?? ?? 48 8D 45 90 48 89 44 24 48 48 8D 45 D0 48 89 44 24 40 33 DB 48 89 5C 24 38 48 89 5C 24 30 89 5C 24 28 89 5C 24 20 45 33 C9 45 33 C0 48 8D 55 40 33 C9 FF 15 ?? ?? ?? ?? 8B 44 24 50 FF C0 89 44 24 50 41 81 C4 ?? ?? ?? ?? 3B 44 24 54 7D ?? 8B 4C 24 58 E9 ?? ?? ?? ??'
+  - id: x64-footer-crt-read-fread-import
+    desc: x64 footer loop reads through fread import
+    crit: component
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule x64_footer_crt_read_fread_iat {
+          strings:
+            $a = { 4C 8B F0 4C 8B CF 4D 8B C5 49 8B D4 48 8B C8 FF 15 }
+          condition:
+            for any s in pe.sections : (
+              s.name == ".text" and
+              for any i in (1..#a) : (
+                @a[i] >= s.raw_data_offset and @a[i] < s.raw_data_offset + s.raw_data_size and
+                  int32(@a[i] + 17) + s.virtual_address + @a[i] + 21 - s.raw_data_offset ==
+                    pe.import_rva("api-ms-win-crt-stdio-l1-1-0.dll", "fread")
+              )
+            )
+        }
+  - id: x64-footer-crt-writes-share-fwrite
+    desc: x64 footer writes share fwrite import
+    crit: component
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule x64_footer_crt_writes_share_fwrite {
+          strings:
+            $copy = { 41 8D 8D 00 FF FF FF 4C 63 C1 49 83 E8 08 }
+          condition:
+            for any s in pe.sections : (
+              s.name == ".text" and
+              for any i in (1..#copy) : (
+                @copy[i] >= s.raw_data_offset and @copy[i] < s.raw_data_offset + s.raw_data_size and
+                with p = @copy[i] : (
+                  p + 31 + int32(p + 27) == p + 81 + int32(p + 77) and
+                  p + 31 + int32(p + 27) == p + 104 + int32(p + 100) and
+                  int32(p + 27) + s.virtual_address + p + 31 - s.raw_data_offset ==
+                    pe.import_rva("api-ms-win-crt-stdio-l1-1-0.dll", "fwrite")
+                )
+              )
+            )
+        }
+  - id: x64-footer-crt-launch-createprocess-iat
+    desc: x64 CRT loop calls CreateProcessW import
+    crit: component
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule x64_footer_crt_launch_createprocess_iat {
+          strings:
+            $a = { 45 33 C9 45 33 C0 48 8D 55 40 33 C9 FF 15 }
+          condition:
+            for any s in pe.sections : (
+              s.name == ".text" and
+              for any i in (1..#a) : (
+                @a[i] >= s.raw_data_offset and @a[i] < s.raw_data_offset + s.raw_data_size and
+                  int32(@a[i] + 14) + s.virtual_address + @a[i] + 18 - s.raw_data_offset ==
+                    pe.import_rva("kernel32.dll", "CreateProcessW")
+              )
+            )
+        }
+  - id: x64-footer-crt-backedge-rechecks-depth
+    desc: x64 CRT loop returns to depth check
+    crit: component
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule x64_footer_crt_backedge_rechecks_depth {
+          strings:
+            $back = { 3B 44 24 54 7D ?? 8B 4C 24 58 E9 ?? ?? ?? ?? }
+            $foot = { 43 8B 4C 35 F8 43 8B 54 35 FC }
+          condition:
+            for any s in pe.sections : (
+              s.name == ".text" and
+              for any i in (1..#back) : (
+                @back[i] >= s.raw_data_offset and @back[i] < s.raw_data_offset + s.raw_data_size and
+                for any f in (1..#foot) : (@back[i] + !back[i] + int32(@back[i] + !back[i] - 4) == @foot[f] + 40)
+              )
+            )
+        }
+composite_rules:
+  - id: x64-footer-replica-helper-layout
+    desc: x64 helper-based footer replica layout
+    crit: notable
+    all:
+      - id: micro-behaviors/process/info/current::get-module-filename-wide
+      - id: x64-footer-read-rewrite-copy-loop
+      - id: x64-launch-helper-startupinfo-createprocess
+      - id: x64-footer-copy-calls-process-helper
+  - id: x64-footer-replica-inline-layout
+    desc: x64 inline footer replica layout
+    crit: notable
+    all:
+      - id: x64-footer-inline-replica-loop
+      - id: x64-footer-inline-writes-share-target
+      - id: x64-footer-inline-launch-createprocess-iat
+      - id: x64-footer-inline-backedge-rechecks-depth
+  - id: x64-footer-replica-crt-layout
+    desc: x64 CRT footer replica layout
+    crit: notable
+    all:
+      - id: x64-footer-crt-replica-loop
+      - id: x64-footer-crt-read-fread-import
+      - id: x64-footer-crt-writes-share-fwrite
+      - id: x64-footer-crt-launch-createprocess-iat
+      - id: x64-footer-crt-backedge-rechecks-depth

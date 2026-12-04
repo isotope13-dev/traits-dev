@@ -1,0 +1,76 @@
+defaults:
+  platforms: [windows]
+  for: [pe]
+  arch: [x86-64]
+
+traits:
+  - id: x64-buffer-write-and-launch-sequence
+    desc: x64 buffer write then process launch bytes
+    crit: component
+    if:
+      type: hex
+      section: .text
+      pattern: 'BA 00 00 00 40 48 89 F1 48 C7 44 24 ?? 00 00 00 00 41 FF D3 49 89 C7 48 83 F8 FF 0F 84 [4] 4C 8D 8C 24 [4] 41 B8 [4] 4C 89 F2 48 89 C1 C7 84 24 [4] 00 00 00 00 48 C7 44 24 ?? 00 00 00 00 FF 15 [4] 4C 89 F9 41 FF D5 BA 80 00 00 00 48 89 F1 FF 15 [4] [24-40] 49 89 F1 48 89 D9 4C 8D 05 [4] BA [4] FF D5 [48-64] 4C 8B 3D [4] 48 89 DA [96-120] 41 FF D7 85 C0'
+  - id: x64-buffer-write-then-createprocessw
+    desc: x64 writes buffer then calls CreateProcessW
+    crit: component
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule x64_buffer_write_then_createprocessw {
+          strings:
+            $open = { BA 00 00 00 40 48 89 F1 48 C7 44 24 ?? 00 00 00 00 41 FF D3 }
+          condition:
+            for any s in pe.sections : (
+              s.characteristics & pe.SECTION_MEM_EXECUTE != 0 and
+              for any a in (1..#open) : (
+                @open[a] >= s.raw_data_offset and
+                @open[a] + !open[a] <= s.raw_data_offset + s.raw_data_size and
+                s.virtual_address + @open[a] - s.raw_data_offset + 79 +
+                  int32(@open[a] + 75) == pe.import_rva("KERNEL32.dll", "WriteFile") and
+                // Stack layout shifts the IAT load; locate it inside the sequence.
+                for any c in (@open[a] + 192..@open[a] + 208) : (
+                  (uint32(c) & 0x00ffffff) == 0x003d8b4c and
+                  s.virtual_address + c - s.raw_data_offset + 7 + int32(c + 3) ==
+                    pe.import_rva("KERNEL32.dll", "CreateProcessW")
+                )
+              )
+            )
+        }
+  - id: x64-snwprintf-percent-s-path-copy
+    desc: x64 copies path with _snwprintf %s
+    crit: component
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule x64_snwprintf_percent_s_path_copy {
+          strings:
+            $open = { BA 00 00 00 40 48 89 F1 48 C7 44 24 ?? 00 00 00 00 41 FF D3 }
+            $formatter = { 48 8B 2D ?? ?? ?? ?? }
+            $format_path = { 49 89 F1 48 89 D9 4C 8D 05 [4] BA [4] FF D5 }
+            $path_format = { 25 00 73 00 00 00 }
+          condition:
+            for any s in pe.sections : (
+              s.characteristics & pe.SECTION_MEM_EXECUTE != 0 and
+              for any a in (1..#open) : (
+                @open[a] >= s.raw_data_offset and
+                @open[a] + !open[a] <= s.raw_data_offset + s.raw_data_size and
+                for any f in (1..#formatter) : (
+                  @formatter[f] >= s.raw_data_offset and
+                  @formatter[f] < @open[a] and @open[a] - @formatter[f] <= 1024 and
+                  s.virtual_address + @formatter[f] - s.raw_data_offset + 7 +
+                    int32(@formatter[f] + 3) == pe.import_rva("msvcrt.dll", "_snwprintf")
+                ) and
+                for any f in (1..#format_path) : (
+                  @format_path[f] > @open[a] and @format_path[f] < @open[a] + 192 and
+                  for any p in (1..#path_format) : (
+                    @path_format[p] == pe.rva_to_offset(
+                      s.virtual_address + @format_path[f] - s.raw_data_offset + 13 +
+                      int32(@format_path[f] + 9))
+                  )
+                )
+              )
+            )
+        }

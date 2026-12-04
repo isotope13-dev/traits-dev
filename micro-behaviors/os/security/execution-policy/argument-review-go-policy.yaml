@@ -4,33 +4,76 @@ defaults:
   for: [pe]
   arch: [x86-64]
 traits:
-  - id: go-executionpolicy-bypass-argument-pair
-    desc: Go ExecutionPolicy/Bypass argument array pair
-    crit: notable
-    conf: 0.97
+  - id: go-executionpolicy-option-string-operand
+    desc: Go stores -ExecutionPolicy string operand
+    crit: component
     if:
       type: yara
       source: |
         import "pe"
-        rule go_executionpolicy_bypass_argument_pair {
+        rule go_executionpolicy_option_operand {
           strings:
             $policy = { 48 C7 84 24 [4] 10 00 00 00 48 8D 0D [4] 48 89 8C 24 ?? ?? ?? ?? }
-            $value = { 48 C7 84 24 [4] 06 00 00 00 48 8D 0D [4] 48 89 8C 24 ?? ?? ?? ?? }
           condition:
-            pe.machine == pe.MACHINE_AMD64 and
-            for any s in (0..pe.number_of_sections - 1) : (
-              pe.sections[s].name == ".text" and
+            for any s in pe.sections : (
+              s.name == ".text" and
               for any i in (1..#policy) : (
-                @policy[i] >= pe.sections[s].raw_data_offset and
-                @policy[i] < pe.sections[s].raw_data_offset + pe.sections[s].raw_data_size and
-                (uint32(pe.rva_to_offset(pe.sections[s].virtual_address + @policy[i] - pe.sections[s].raw_data_offset + 19 + int32(@policy[i] + 15)) + 0) == 0x6578452d and uint32((pe.rva_to_offset(pe.sections[s].virtual_address + @policy[i] - pe.sections[s].raw_data_offset + 19 + int32(@policy[i] + 15)) + 0) + 4) == 0x69747563) and
-                        (uint32(pe.rva_to_offset(pe.sections[s].virtual_address + @policy[i] - pe.sections[s].raw_data_offset + 19 + int32(@policy[i] + 15)) + 8) == 0x6f506e6f and uint32((pe.rva_to_offset(pe.sections[s].virtual_address + @policy[i] - pe.sections[s].raw_data_offset + 19 + int32(@policy[i] + 15)) + 8) + 4) == 0x7963696c) and
-                for any j in (1..#value) : (
-                  @value[j] > @policy[i] and @value[j] - @policy[i] < 64 and
-                  int32(@value[j] + 4) == int32(@policy[i] + 4) + 16 and
-                  uint32(pe.rva_to_offset(pe.sections[s].virtual_address + @value[j] - pe.sections[s].raw_data_offset + 19 + int32(@value[j] + 15)) + 0) == 0x61707942 and
-                        uint16(pe.rva_to_offset(pe.sections[s].virtual_address + @value[j] - pe.sections[s].raw_data_offset + 19 + int32(@value[j] + 15)) + 4) == 0x7373
+                @policy[i] >= s.raw_data_offset and
+                @policy[i] < s.raw_data_offset + s.raw_data_size and
+                with p = pe.rva_to_offset(s.virtual_address + @policy[i] - s.raw_data_offset + 19 + int32(@policy[i] + 15)) : (
+                  uint32(p) == 0x6578452d and uint32(p + 4) == 0x69747563 and
+                  uint32(p + 8) == 0x6f506e6f and uint32(p + 12) == 0x7963696c
                 )
               )
             )
         }
+  - id: go-bypass-value-string-operand
+    desc: Go stores Bypass string operand
+    crit: component
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule go_bypass_value_operand {
+          strings:
+            $value = { 48 C7 84 24 [4] 06 00 00 00 48 8D 0D [4] 48 89 8C 24 ?? ?? ?? ?? }
+          condition:
+            for any s in pe.sections : (
+              s.name == ".text" and
+              for any i in (1..#value) : (
+                @value[i] >= s.raw_data_offset and
+                @value[i] < s.raw_data_offset + s.raw_data_size and
+                with p = pe.rva_to_offset(s.virtual_address + @value[i] - s.raw_data_offset + 19 + int32(@value[i] + 15)) : (
+                  uint32(p) == 0x61707942 and uint16(p + 4) == 0x7373
+                )
+              )
+            )
+        }
+  - id: go-adjacent-16-and-6-byte-string-slots
+    desc: Go adjacent 16 and 6 byte strings
+    crit: component
+    if:
+      type: yara
+      source: |
+        rule go_adjacent_16_and_6_byte_string_slots {
+          strings:
+            $policy = { 48 C7 84 24 [4] 10 00 00 00 48 8D 0D [4] 48 89 8C 24 ?? ?? ?? ?? }
+            $value = { 48 C7 84 24 [4] 06 00 00 00 48 8D 0D [4] 48 89 8C 24 ?? ?? ?? ?? }
+          condition:
+            for any i in (1..#policy) : (
+              for any j in (1..#value) : (
+                @value[j] > @policy[i] and @value[j] - @policy[i] < 64 and
+                int32(@value[j] + 4) == int32(@policy[i] + 4) + 16
+              )
+            )
+        }
+composite_rules:
+  - id: go-executionpolicy-bypass-argument-pair
+    desc: Go ExecutionPolicy/Bypass argument array pair
+    crit: notable
+    conf: 0.97
+    near_bytes: 128
+    all:
+      - id: go-executionpolicy-option-string-operand
+      - id: go-bypass-value-string-operand
+      - id: go-adjacent-16-and-6-byte-string-slots

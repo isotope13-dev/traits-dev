@@ -15,34 +15,6 @@ traits:
       pattern: "FF 0E 13 04 CD 12 B1 06 D3 E0 8E C0 A3 ?? ?? A3 ?? ?? FA 87 06 66 00 A3 ?? ?? B8 ?? ?? 87 06 64 00 A3 ?? ??"
       offset_range: [0, 128]
 
-  # Shrink conventional memory at 40:13h, relocate 256 words from 7C00h into
-  # the reserved top-of-memory segment, and capture/replace INT 13h at 0:4Ch.
-  # The shrink runs register-indirect through BX in some builds, the
-  # relocation ends in an INT 19h reboot instead of a far jump, and the
-  # vector swap runs through BX instead of direct AX moves.
-  - id: bios-memory-reserve-reloc-int13-hook
-    desc: Reserves BIOS memory and hooks INT 13h
-    crit: suspicious
-    conf: 0.98
-    for: [data, dos_com, pe, static-lib]
-    if:
-      type: yara
-      source: |
-        rule bios_memory_reserve_reloc_int13_hook {
-          meta:
-            filetypes = "dat,bin,payload,raw,map,com,dos,pe,static-lib,data,dos_com"
-          strings:
-            $mem_a = { B1 06 [0-4] FF 0E 13 04 [0-4] A1 13 04 [0-2] D3 E0 }
-            $mem_b = { FF 0E 13 04 [0-4] A1 13 04 [0-2] B1 06 D3 E0 }
-            $mem_bx = { ( B7 04 B3 13 | B3 13 B7 04 ) [0-8] ( FF 0F 8B 07 | 8B 07 FF 0F ) [0-4] B1 06 D3 E0 }
-            $mem_bx_dec = { 8B 1E 13 04 4B 89 1E 13 04 [0-4] ( B1 06 | B9 06 ?? ) D3 E3 }
-            $reloc = { ( BE 00 7C | B8 00 7C [0-4] 8B F0 ) [0-64] ( B9 00 01 FC F3 A5 EA | B9 00 01 F3 A5 EA | B9 00 01 FC F3 A5 CD 19 | B9 00 01 F3 A5 CD 19 ) }
-            $hook_les = { C4 06 4C 00 C7 06 4C 00 ?? ?? 8C 0E 4E 00 }
-            $hook_mov = { ( A1 4C 00 | 8B ?? 4C 00 ) [0-8] ( A1 4E 00 | 8B ?? 4E 00 ) [0-64] C7 06 4C 00 ?? ?? ( 8C 0E 4E 00 | 89 ?? 4E 00 | A3 4E 00 ) }
-            $hook_bx = { BB 4C 00 C4 07 [0-32] BB 4E 00 89 07 [0-12] BB 4C 00 B8 ?? ?? 89 07 }
-          condition:
-            ($mem_a or $mem_b or $mem_bx or $mem_bx_dec) and $reloc and ($hook_les or $hook_mov or $hook_bx)
-        }
 
   # Repoint the BIOS memory-size vector (INT 12h at 0:48h/0:4Ah) at a
   # handler that reads the size word at 40:13h and reports the unshrunk
@@ -80,3 +52,133 @@ traits:
               )
             )
         }
+  # Conventional memory at 40:13h is shrunk and converted to a segment.
+  - id: bios-memory-shrink-shift-cl
+    desc: Shrinks BIOS memory word, shifts to segment
+    crit: component
+    conf: 0.98
+    for: [data, dos_com, pe, static-lib]
+    if:
+      type: yara
+      source: |
+        rule bios_memory_shrink_shift_cl {
+          strings:
+            $a = { B1 06 [0-4] FF 0E 13 04 [0-4] A1 13 04 [0-2] D3 E0 }
+            $b = { FF 0E 13 04 [0-4] A1 13 04 [0-2] B1 06 D3 E0 }
+          condition:
+            any of them
+        }
+  - id: bios-memory-shrink-through-bx
+    desc: Shrinks BIOS memory word through BX
+    crit: component
+    conf: 0.98
+    for: [data, dos_com, pe, static-lib]
+    if:
+      type: yara
+      source: |
+        rule bios_memory_shrink_through_bx {
+          strings:
+            $a = { (B7 04 B3 13|B3 13 B7 04) [0-8] (FF 0F 8B 07|8B 07 FF 0F) [0-4] B1 06 D3 E0 }
+          condition:
+            $a
+        }
+  - id: bios-memory-shrink-bx-decrement
+    desc: Decrements BIOS memory word held in BX
+    crit: component
+    conf: 0.98
+    for: [data, dos_com, pe, static-lib]
+    if:
+      type: yara
+      source: |
+        rule bios_memory_shrink_bx_decrement {
+          strings:
+            $a = { 8B 1E 13 04 4B 89 1E 13 04 [0-4] (B1 06|B9 06 ??) D3 E3 }
+          condition:
+            $a
+        }
+  # 256 words move from 7C00h, ending in a far jump or INT 19h reboot.
+  - id: bios-boot-sector-self-relocation
+    desc: Copies 256 words from 7C00h then transfers
+    crit: component
+    conf: 0.98
+    for: [data, dos_com, pe, static-lib]
+    if:
+      type: yara
+      source: |
+        rule bios_boot_sector_self_relocation {
+          strings:
+            $a = { BE 00 7C [0-64] (B9 00 01 FC F3 A5 EA|B9 00 01 F3 A5 EA|B9 00 01 FC F3 A5 CD 19|B9 00 01 F3 A5 CD 19) }
+            $b = { B8 00 7C [0-4] 8B F0 [0-64] (B9 00 01 FC F3 A5 EA|B9 00 01 F3 A5 EA|B9 00 01 FC F3 A5 CD 19|B9 00 01 F3 A5 CD 19) }
+          condition:
+            any of them
+        }
+  - id: bios-int13-vector-swap-les
+    desc: Replaces INT 13h vector via LES
+    crit: component
+    conf: 0.98
+    for: [data, dos_com, pe, static-lib]
+    if:
+      type: yara
+      source: |
+        rule bios_int13_vector_swap_les {
+          strings:
+            $a = { C4 06 4C 00 C7 06 4C 00 ?? ?? 8C 0E 4E 00 }
+          condition:
+            $a
+        }
+  - id: bios-int13-vector-swap-moves
+    desc: Swaps INT 13h vector by moves
+    crit: component
+    conf: 0.98
+    for: [data, dos_com, pe, static-lib]
+    if:
+      type: yara
+      source: |
+        rule bios_int13_vector_swap_moves {
+          strings:
+            $a = { (A1 4C 00|8B ?? 4C 00) [0-8] (A1 4E 00|8B ?? 4E 00) [0-64] C7 06 4C 00 ?? ?? (8C 0E 4E 00|89 ?? 4E 00|A3 4E 00) }
+          condition:
+            $a
+        }
+  - id: bios-int13-vector-swap-through-bx
+    desc: Swaps INT 13h vector via BX
+    crit: component
+    conf: 0.98
+    for: [data, dos_com, pe, static-lib]
+    if:
+      type: yara
+      source: |
+        rule bios_int13_vector_swap_through_bx {
+          strings:
+            $a = { BB 4C 00 C4 07 [0-32] BB 4E 00 89 07 [0-12] BB 4C 00 B8 ?? ?? 89 07 }
+          condition:
+            $a
+        }
+composite_rules:
+  - id: bios-conventional-memory-shrink
+    desc: Shrinks BIOS conventional memory size
+    crit: component
+    for: [data, dos_com, pe, static-lib]
+    any:
+    - id: bios-memory-shrink-shift-cl
+    - id: bios-memory-shrink-through-bx
+    - id: bios-memory-shrink-bx-decrement
+  - id: bios-int13-vector-replacement
+    desc: Replaces the BIOS INT 13h vector
+    crit: component
+    for: [data, dos_com, pe, static-lib]
+    any:
+    - id: bios-int13-vector-swap-les
+    - id: bios-int13-vector-swap-moves
+    - id: bios-int13-vector-swap-through-bx
+  # Reserve a KiB through the BIOS data area, relocate into it from 7C00h, and
+  # capture/replace INT 13h at 0:4Ch.
+  - id: bios-memory-reserve-reloc-int13-hook
+    desc: Reserves BIOS memory and hooks INT 13h
+    crit: suspicious
+    conf: 0.98
+    for: [data, dos_com, pe, static-lib]
+    all:
+    - id: bios-conventional-memory-shrink
+    - id: bios-boot-sector-self-relocation
+    - id: bios-int13-vector-replacement

@@ -1,0 +1,65 @@
+# x86 remote LoadLibraryA call blocks whose imports are called through
+# absolute IAT slots, so each pointer operand is resolved against the PE.
+defaults:
+  platforms: [windows]
+  for: [pe, dll]
+  arch: [x86]
+  attack: T1055.001
+
+traits:
+  - id: x86-remote-path-copy-iat-branch
+    desc: Remote path copy branches to resolver
+    crit: component
+    conf: 0.99
+    if:
+      type: yara
+      # ESI is the process handle; the VirtualAllocEx result in EDI is the
+      # WriteProcessMemory destination, and success jumps to the resolver.
+      source: |
+        import "pe"
+        rule x86_remote_path_copy_iat_branch {
+          strings:
+            $copy = {
+              6A 04 2B C2 68 00 10 00 00 40 50 6A 00 56
+              FF 15 ?? ?? ?? ?? 8B F8 85 FF 74 ??
+              8D 84 24 ?? ?? ?? ?? C7 44 24 ?? 00 00 00 00
+              8D 50 01 8A 08 40 84 C9 75 F9
+              8D 4C 24 ?? 51 2B C2 50 8D 94 24 ?? ?? ?? ??
+              52 57 56 FF 15 ?? ?? ?? ?? 85 C0 75 ??
+            }
+            $next = { 68 ?? ?? ?? ?? FF 15 ?? ?? ?? ?? 68 ?? ?? ?? ?? 50 FF 15 }
+          condition:
+            for any c in (1..#copy) : (
+              uint32(@copy[c]+16) == pe.image_base + pe.import_rva("KERNEL32.dll", "VirtualAllocEx") and
+              uint32(@copy[c]+71) == pe.image_base + pe.import_rva("KERNEL32.dll", "WriteProcessMemory") and
+              $next at (@copy[c]+79+int8(@copy[c]+78))
+            )
+        }
+  - id: x86-resolved-loadlibrary-thread-iat
+    desc: Resolved LoadLibraryA starts remote thread
+    crit: component
+    conf: 0.99
+    if:
+      type: yara
+      # GetProcAddress(GetModuleHandleA("kernel32.dll"), "LoadLibraryA")
+      # feeds CreateRemoteThread with EDI as argument and ESI as process.
+      source: |
+        import "pe"
+        rule x86_resolved_loadlibrary_thread_iat {
+          strings:
+            $loader = "LoadLibraryA\x00"
+            $module = "kernel32.dll\x00" nocase
+            $thread = {
+              68 ?? ?? ?? ?? FF 15 ?? ?? ?? ??
+              68 ?? ?? ?? ?? 50 FF 15 ?? ?? ?? ?? 85 C0 74 ??
+              6A 00 6A 00 57 50 6A 00 6A 00 56 FF 15 ?? ?? ?? ??
+            }
+          condition:
+            for any t in (1..#thread) : (
+              uint32(@thread[t]+7) == pe.image_base + pe.import_rva("KERNEL32.dll", "GetModuleHandleA") and
+              uint32(@thread[t]+19) == pe.image_base + pe.import_rva("KERNEL32.dll", "GetProcAddress") and
+              uint32(@thread[t]+40) == pe.image_base + pe.import_rva("KERNEL32.dll", "CreateRemoteThread") and
+              $loader at pe.rva_to_offset(uint32(@thread[t]+12) - pe.image_base) and
+              $module at pe.rva_to_offset(uint32(@thread[t]+1) - pe.image_base)
+            )
+        }

@@ -1,30 +1,20 @@
+# A compiled buffer flow signature; relative call displacements bind the
+# serializer and HTTP implementation to their callers. Matched stack slots
+# carry the transformed profile pointer and length into the request body.
+# Keys, domains, addresses, filenames and prompt text are wildcarded/absent.
 defaults:
   platforms: [windows]
   for: [pe, dll]
   arch: [x86-64]
 traits:
-  # A compiled buffer flow signature; relative call displacements bind the
-  # serializer and HTTP implementation to their callers. Matched stack slots
-  # carry the transformed profile pointer and length into the request body.
-  # Keys, domains, addresses, filenames and prompt text are wildcarded/absent.
-  - id: native-tlv-profile-https-body-handoff
-    desc: Transformed TLV profile used as HTTPS body
-    crit: notable
-    conf: 0.98
+  - id: x64-tlv-pipeline-saves-body-pointer
+    desc: Transform pipeline saves output as body pointer
+    crit: component
     if:
       type: yara
       source: |
-        import "pe"
-        rule native_tlv_profile_encrypted_https_export {
-          meta:
-            filetypes = "pe,dll"
+        rule x64_tlv_pipeline_saves_body_pointer {
           strings:
-            $profile = {
-              4C 8B 87 18 01 00 00 4C 8B 8F 28 01 00 00
-              B8 ?? ?? ?? ?? 44 29 F0 48 8D 4C 24 28 89 C2 E8 ?? ?? ?? ??
-              41 8D 86 ?? ?? ?? ?? (8B C0 | 89 C0) 4C 8B 04 07
-              4C 8B 8F 10 01 00 00 BA 04 00 00 00 48 8D 4C 24 28 E8 ?? ?? ?? ??
-            }
             $pipeline = {
               48 8D 9C 24 90 03 00 00 48 8B CB 48 89 FA E8 ?? ?? ?? ??
               48 8B 3B 48 8B 43 10 48 89 44 24 28 48 89 7C 24 20
@@ -32,12 +22,51 @@ traits:
               [20-40] 48 8D 9C 24 90 03 00 00 48 89 D9 E8 ?? ?? ?? ??
               49 8B 3E 4D 8B 4E 10 48 89 DA 48 8D 8C 24 50 02 00 00 4C 8B C7 E8 ?? ?? ?? ??
             }
-            $save_body = {
+            $save = {
               48 89 94 24 98 01 00 00 48 8D BC 24 50 02 00 00
               48 8B 17 48 89 94 24 30 01 00 00 [8-32]
               48 8B 94 14 50 02 00 00 48 89 54 24 70
             }
-            $post_body = {
+          condition:
+            for any i in (1..#pipeline) : (
+              $save in (@pipeline[i]+125..@pipeline[i]+400)
+            )
+        }
+
+  - id: x64-tlv-pipeline-calls-profile-serializer
+    desc: Transform pipeline calls TLV profile serializer
+    crit: component
+    if:
+      type: yara
+      source: |
+        rule x64_tlv_pipeline_calls_profile_serializer {
+          strings:
+            $pipeline = {
+              48 8D 9C 24 90 03 00 00 48 8B CB 48 89 FA E8
+            }
+            $profile = {
+              4C 8B 87 18 01 00 00 4C 8B 8F 28 01 00 00
+              B8 ?? ?? ?? ?? 44 29 F0 48 8D 4C 24 28 89 C2 E8 ?? ?? ?? ??
+              41 8D 86 ?? ?? ?? ?? (8B C0 | 89 C0) 4C 8B 04 07
+              4C 8B 8F 10 01 00 00 BA 04 00 00 00 48 8D 4C 24 28 E8 ?? ?? ?? ??
+            }
+          condition:
+            for any i in (1..#pipeline) : (
+              with callee = @pipeline[i]+19+int32(@pipeline[i]+15) : (
+                $profile in (callee..callee+1100)
+              )
+            )
+        }
+
+  - id: x64-saved-body-post-calls-secure-writer
+    desc: Saved body passed to secure HTTPS writer
+    crit: component
+    if:
+      type: yara
+      source: |
+        rule x64_saved_body_post_calls_secure_writer {
+          strings:
+            $post = {
               48 8B 54 24 70 48 89 54 24 40
               4C 8B AC 24 30 01 00 00 4C 89 6C 24 38
               48 89 44 24 30 48 89 74 24 28 48 89 5C 24 20
@@ -49,23 +78,26 @@ traits:
               0F 57 E4 0F 11 64 24 20 C7 44 24 30 00 00 80 00
               45 31 C9 [0-16] FF 94 24 ?? ?? 00 00
             }
-            $write_body = {
+            $write = {
               48 8D 74 24 50 C7 06 00 00 00 00
               48 8B 84 24 D8 01 00 00 49 89 F1 48 8D 14 28
               FF 94 24 ?? ?? 00 00
             }
           condition:
-            pe.is_pe and pe.machine == pe.MACHINE_AMD64 and
-            for any i in (1..#pipeline) : (
-              $profile in (@pipeline[i] + 19 + int32(@pipeline[i] + 15) ..
-                           @pipeline[i] + 19 + int32(@pipeline[i] + 15) + 1100) and
-              $save_body in (@pipeline[i] + 125 .. @pipeline[i] + 400) and
-              for any j in (1..#post_body) : (
-                @post_body[j] > @pipeline[i] - 32768 and @post_body[j] < @pipeline[i] + 32768 and
-                $secure in (@post_body[j] + 76 + int32(@post_body[j] + 72) ..
-                            @post_body[j] + 76 + int32(@post_body[j] + 72) + 8192) and
-                $write_body in (@post_body[j] + 76 + int32(@post_body[j] + 72) ..
-                                @post_body[j] + 76 + int32(@post_body[j] + 72) + 8192)
+            for any j in (1..#post) : (
+              with callee = @post[j]+76+int32(@post[j]+72) : (
+                $secure in (callee..callee+8192) and $write in (callee..callee+8192)
               )
             )
         }
+
+composite_rules:
+  - id: native-tlv-profile-https-body-handoff
+    desc: Transformed TLV profile used as HTTPS body
+    crit: notable
+    conf: 0.98
+    near_bytes: 32768
+    all:
+      - id: x64-tlv-pipeline-saves-body-pointer
+      - id: x64-tlv-pipeline-calls-profile-serializer
+      - id: x64-saved-body-post-calls-secure-writer

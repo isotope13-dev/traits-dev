@@ -26,6 +26,56 @@ traits:
             $h in (0..256)
         }
 
+  - id: dos-sub-body-clears-trap-reads-bootstrap
+    desc: SUB-decoded body clears TF, reads INT19h
+    crit: suspicious
+    conf: 0.99
+    size_max: 65536
+    if:
+      type: yara
+      # Body bytes minus the trailing key give XOR AX,AX; PUSH AX; POPF and
+      # MOV AX,ES:[0064h].
+      source: |
+        rule dos_sub_body_clears_trap_reads_bootstrap {
+          strings:
+            $stub = { B9 ?? 05 BF ?? ?? 8A 45 FF 8B DF 4B 28 07 E2 FB }
+          condition:
+            for any i in (1..#stub) : (
+              with s = @stub[i], e = @stub[i]+18+uint16(@stub[i]+1) : (
+                e < filesize and
+                with k = uint8(e) : (
+                  (uint8(s+45)-k) & 0xFF == 0x33 and (uint8(s+46)-k) & 0xFF == 0xC0 and
+                  (uint8(s+47)-k) & 0xFF == 0x50 and (uint8(s+48)-k) & 0xFF == 0x9D and
+                  (uint8(s+51)-k) & 0xFF == 0x26 and (uint8(s+52)-k) & 0xFF == 0xA1 and
+                  (uint8(s+53)-k) & 0xFF == 0x64
+                )
+              )
+            )
+        }
+  - id: dos-sub-body-writes-trap-and-breakpoint
+    desc: SUB-decoded body writes INT01h/INT03h
+    crit: suspicious
+    conf: 0.99
+    size_max: 65536
+    if:
+      type: yara
+      # Decoded ES:[0004h] and ES:[000Ch] stores.
+      source: |
+        rule dos_sub_body_writes_trap_and_breakpoint {
+          strings:
+            $stub = { B9 ?? 05 BF ?? ?? 8A 45 FF 8B DF 4B 28 07 E2 FB }
+          condition:
+            for any i in (1..#stub) : (
+              with s = @stub[i], e = @stub[i]+18+uint16(@stub[i]+1) : (
+                e < filesize and
+                with k = uint8(e) : (
+                  (uint8(s+61)-k) & 0xFF == 0xA3 and (uint8(s+62)-k) & 0xFF == 0x04 and
+                  (uint8(s+69)-k) & 0xFF == 0xA3 and (uint8(s+70)-k) & 0xFF == 0x0C
+                )
+              )
+            )
+        }
+
   # Vienna.DearUser.1407 and variants:
   # Clears the CPU Trap Flag (`XOR AX, AX; PUSH AX; POPF`), sets `ES=0`, reads
   # the `INT 19h` bootstrap loader vector from `0000:0064h` (`MOV AX, ES:[0064h];
@@ -41,29 +91,13 @@ traits:
     size_max: 65536
     if:
       type: yara
+      # YARA, not native hex: native hex traits do not emit on this 34-byte image.
       source: |
         rule dos_ivt_trap_breakpoint_reboot_clobber {
-          meta:
-            filetypes = "dos_com,data"
           strings:
-            $plain = { 33 C0 50 9D 50 07 26 A1 64 00 26 8B 1E 66 00 26 A3 04 00 ( 26 A3 06 00 | 26 89 1E 06 00 ) 26 A3 0C 00 26 89 1E 0E 00 }
-            $stub = { B9 ?? 05 BF ?? ?? 8A 45 FF 8B DF 4B 28 07 E2 FB }
+            $plain = { 33 C0 50 9D 50 07 26 A1 64 00 26 8B 1E 66 00 26 A3 04 00 (26 A3 06 00 | 26 89 1E 06 00) 26 A3 0C 00 26 89 1E 0E 00 }
           condition:
-            $plain or
-            for any i in (1..#stub) : (
-              @stub[i] + 19 + uint16(@stub[i] + 1) <= filesize and
-              (((uint8(@stub[i] + 0x2D) + 256 - uint8(@stub[i] + 18 + uint16(@stub[i] + 1))) & 0xFF) == 0x33) and
-              (((uint8(@stub[i] + 0x2E) + 256 - uint8(@stub[i] + 18 + uint16(@stub[i] + 1))) & 0xFF) == 0xC0) and
-              (((uint8(@stub[i] + 0x2F) + 256 - uint8(@stub[i] + 18 + uint16(@stub[i] + 1))) & 0xFF) == 0x50) and
-              (((uint8(@stub[i] + 0x30) + 256 - uint8(@stub[i] + 18 + uint16(@stub[i] + 1))) & 0xFF) == 0x9D) and
-              (((uint8(@stub[i] + 0x33) + 256 - uint8(@stub[i] + 18 + uint16(@stub[i] + 1))) & 0xFF) == 0x26) and
-              (((uint8(@stub[i] + 0x34) + 256 - uint8(@stub[i] + 18 + uint16(@stub[i] + 1))) & 0xFF) == 0xA1) and
-              (((uint8(@stub[i] + 0x35) + 256 - uint8(@stub[i] + 18 + uint16(@stub[i] + 1))) & 0xFF) == 0x64) and
-              (((uint8(@stub[i] + 0x3D) + 256 - uint8(@stub[i] + 18 + uint16(@stub[i] + 1))) & 0xFF) == 0xA3) and
-              (((uint8(@stub[i] + 0x3E) + 256 - uint8(@stub[i] + 18 + uint16(@stub[i] + 1))) & 0xFF) == 0x04) and
-              (((uint8(@stub[i] + 0x45) + 256 - uint8(@stub[i] + 18 + uint16(@stub[i] + 1))) & 0xFF) == 0xA3) and
-              (((uint8(@stub[i] + 0x46) + 256 - uint8(@stub[i] + 18 + uint16(@stub[i] + 1))) & 0xFF) == 0x0C)
-            )
+            $plain
         }
 
 composite_rules:
@@ -88,3 +122,13 @@ composite_rules:
     all:
       - id: dos-int01-swap-hang
       - id: micro-behaviors/os/msdos/interrupt/vector-hook::dos-tsr-keep-int27
+
+  - id: dos-ivt-trap-clobber-sub-encrypted-body
+    desc: Encrypted body clobbers DOS trap vectors
+    crit: hostile
+    conf: 0.99
+    size_max: 65536
+    all:
+      - id: objectives/anti-static/obfuscation/payload/polymorphic/arithmetic-decryptor::dos-backward-byte-sub-key-loop
+      - id: dos-sub-body-clears-trap-reads-bootstrap
+      - id: dos-sub-body-writes-trap-and-breakpoint

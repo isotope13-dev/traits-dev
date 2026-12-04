@@ -3,27 +3,25 @@ defaults:
   for: [pe, dll]
 
 traits:
-  - id: x86-xor-pe-buffer-write-arguments
-    desc: XOR-decoded PE reused in write-call arguments
-    crit: notable
+  # `push key; push len; push va; call decoder` whose buffer XORs back to a
+  # PE header with that key, and whose length and address are pushed again
+  # to a write call. YARA keeps the XOR and the argument binding; the
+  # cdecl byte-XOR routine is a native hex atom.
+  - id: x86-pushed-key-xor-pe-reused-by-write
+    desc: Pushed key XORs buffer to PE header
+    crit: component
     conf: 0.98
     if:
       type: yara
       source: |
         import "pe"
-        rule x86_xor_pe_buffer_write_arguments {
+        rule x86_pushed_key_xor_pe_reused_by_write {
           strings:
             $decode = { 6A ?? 68 ?? ?? ?? ?? 68 ?? ?? ?? ?? E8 ?? ?? ?? ?? 83 C4 0C }
-            $xor = { 8B 55 08 03 55 FC 0F BE 02 33 45 10 8B 4D 08 03 4D FC 88 01 EB ?? }
             $write = { FF B5 ?? ?? ?? ?? 6A 01 68 ?? ?? ?? ?? 68 ?? ?? ?? ?? FF 15 ?? ?? ?? ?? 83 C4 10 }
           condition:
-            uint16(0) == 0x5a4d and
             for any d in (1..#decode) : (
               uint8(@decode[d]+1) > 0 and uint32(@decode[d]+3) >= 128 and
-              uint32(@decode[d]+3) <= filesize and
-              for any x in (1..#xor) : (
-                @decode[d]+17+int32(@decode[d]+13) == @xor[x]-30
-              ) and
               for any w in (1..#write) : (
                 @write[w] > @decode[d] and @write[w]-@decode[d] < 256 and
                 uint32(@decode[d]+3) == uint32(@write[w]+9) and
@@ -40,3 +38,49 @@ traits:
               )
             )
         }
+
+  - id: x86-cdecl-byte-xor-buffer-loop
+    desc: Cdecl loop XORs buffer bytes with key
+    crit: component
+    conf: 0.95
+    if:
+      type: hex
+      section: any
+      pattern: '8B 55 08 03 55 FC 0F BE 02 33 45 10 8B 4D 08 03 4D FC 88 01 EB'
+
+  # Two cdecl routines that XOR a buffer with the constant 2 in place: one
+  # bounded by strlen of the buffer, one by a length argument. Rules that
+  # bind call targets to them check a short signature in YARA and rely on
+  # these atoms for the full body.
+  - id: x86-strlen-bounded-xor2-decoder
+    desc: Strlen-bounded loop XORs string with 2
+    crit: component
+    conf: 0.95
+    if:
+      type: hex
+      section: any
+      pattern: >-
+        55 8B EC 51 C7 45 FC 00 00 00 00 EB 09 8B 45 FC 83 C0 01 89 45 FC
+        8B 4D 08 51 E8 ?? ?? ?? ?? 83 C4 04 39 45 FC 73 16 8B 55 08 03 55 FC
+        0F BE 02 83 F0 02 8B 4D 08 03 4D FC 88 01 EB D0 8B 45 08 8B E5 5D C3
+
+  - id: x86-length-bounded-xor2-decoder
+    desc: Length-bounded loop XORs buffer with 2
+    crit: component
+    conf: 0.95
+    if:
+      type: hex
+      section: any
+      pattern: >-
+        55 8B EC 51 C7 45 FC 00 00 00 00 EB 09 8B 45 FC 83 C0 01 89 45 FC
+        8B 4D FC 3B 4D 0C 7D 16 8B 55 08 03 55 FC 0F BE 02 83 F0 02
+        8B 4D 08 03 4D FC 88 01 EB D9 8B 45 08 8B E5 5D C3
+
+composite_rules:
+  - id: x86-xor-pe-buffer-write-arguments
+    desc: XOR-decoded PE reused in write-call arguments
+    crit: notable
+    conf: 0.98
+    all:
+      - id: x86-pushed-key-xor-pe-reused-by-write
+      - id: x86-cdecl-byte-xor-buffer-loop

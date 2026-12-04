@@ -1,0 +1,230 @@
+# Hidden or plain DOS infection writes: entry-jump patches, EOF appends and re-encrypted copies.
+defaults:
+  for: [dos_com]
+  platforms: [windows, unix]
+  size_max: 65536
+
+traits:
+  - id: dos-xor-entry-jump-prefix-write-code
+    desc: XOR-hidden entry-jump prefix write
+    crit: notable
+    conf: 0.98
+    if:
+      type: yara
+      source: |
+        rule dos_xor_entry_jump_prefix_write_code {
+          strings:
+            $dec = { BB ?? ?? EB 08 EA 2E 80 37 ?? F9 43 FC E2 F7 }
+            $displacement = "\x83\xeb\x03\x89\x1e" xor(0-255)
+            $prefix = "\xb4\x40\xb9\x03\x00\xba" xor(0-255)
+          condition:
+            for any d in (1..#dec) : (
+              with p = @dec[d], k = uint8(@dec[d] + 9), j = (3 + uint16(1)) % 65536 : (
+                j <= p and p <= j + 32 and
+                uint16(p + 1) == (p + 271) % 65536 and
+                (uint8(p - 3) == 0xb9 or uint16(p - 6) == 0xb966) and
+                @displacement >= p + 15 and (uint8(@displacement) ^ 0x83) == k and
+                @prefix > @displacement and @prefix - @displacement < 64 and
+                (uint8(@prefix) ^ 0xb4) == k and
+                with buf = uint16(@prefix + 6) ^ (k * 257) : (
+                  buf >= 256 and (uint8(j + buf - 256) ^ k) == 0xe9
+                )
+              )
+            )
+        }
+
+  - id: dos-xor-eof-seek-crypt-write-code
+    desc: XOR-hidden EOF seek, encrypt loop, write
+    crit: notable
+    conf: 0.98
+    if:
+      type: yara
+      source: |
+        rule dos_xor_eof_seek_crypt_write_code {
+          strings:
+            $dec = { BB ?? ?? EB 08 EA 2E 80 37 ?? F9 43 FC E2 F7 }
+            $eof = "\xb8\x02\x42\x33\xd2\x33\xc9\x9c\x2e\xff\x1e" xor(0-255)
+            $crypt = "\x32\xc4\xaa\x41\x81\xf9" xor(0-255)
+            $write = "\xb4\x40\x9c\x2e\xff\x1e" xor(0-255)
+          condition:
+            for any d in (1..#dec) : (
+              with p = @dec[d], k = uint8(@dec[d] + 9), j = (3 + uint16(1)) % 65536 : (
+                j <= p and p <= j + 32 and
+                uint16(p + 1) == (p + 271) % 65536 and
+                (uint8(p - 3) == 0xb9 or uint16(p - 6) == 0xb966) and
+                @eof >= p + 15 and (uint8(@eof) ^ 0xb8) == k and
+                @crypt > @eof and @crypt - @eof < 512 and
+                (uint8(@crypt) ^ 0x32) == k and
+                @write > @crypt and @write - @crypt < 64 and
+                (uint8(@write) ^ 0xb4) == k
+              )
+            )
+        }
+
+  - id: dos-xor-com-entry-jump-rewrite-code
+    desc: XOR-hidden COM entry-jump rewrite
+    crit: notable
+    conf: 0.99
+    if:
+      type: yara
+      source: |
+        rule dos_xor_com_entry_jump_rewrite_code {
+          strings:
+            $dec = { E8 00 00 (32|30) E4 8B FC CD 1A 36 8B 2D 83 ED ?? 83 C4 02 1E 06 0E 0E 1F 07 8D B6 ?? ?? B9 ?? ?? 80 34 ?? 46 E2 FA }
+            $com = "\x2d\x03\x00\xa3" xor(1-255)
+            $entrywrite = "\xb9\x03\x00\xe8" xor(1-255)
+            $write = "\xb4\x40\xcd" xor(1-255)
+          condition:
+            for any d in (1..#dec) : (
+              with b = @dec[d] + 3 - uint8(@dec[d] + 14), s = b + uint16(@dec[d] + 26),
+                   k = uint8(@dec[d] + 33), w = k * 257 : (
+                @com >= s and (uint8(@com) ^ 0x2d) == k and
+                @entrywrite > @com and (uint8(@entrywrite) ^ 0xb9) == k and
+                (uint8(@entrywrite - 3) ^ k) == 0xba and
+                (uint16(@entrywrite - 2) ^ w) + 1 == (uint16(@com + 4) ^ w) and
+                (@entrywrite + 6 + (uint16(@entrywrite + 4) ^ w)) % 65536 == @write and
+                (uint8(b + (uint16(@com + 4) ^ w) - 1) ^ k) == 0xe9 and
+                (uint8(@write) ^ 0xb4) == k and
+                uint16(@dec[d] + 29) + s >= @write + 3
+              )
+            )
+        }
+
+  - id: dos-xor-rewind-entry-jump-write-code
+    desc: XOR-hidden rewind and entry-jump write
+    crit: notable
+    conf: 0.99
+    if:
+      type: yara
+      source: |
+        rule dos_xor_rewind_entry_jump_write_code {
+          strings:
+            $decode = { E8 00 00 5F 81 EF ?? ?? B9 ?? ?? 8A 95 ?? ?? 30 95 ?? ?? 47 E2 F9 C3 }
+            $patch = "\xb8\x00\x42\x2b\xd2\x2b\xc9\xcd\x21\xb4\x40\x8d\x96" xor(1-255)
+          condition:
+            for any d in (1..#decode) : (
+              @decode[d] + 3 >= uint16(@decode[d] + 6) and
+              uint16(@decode[d] + 13) >= uint16(@decode[d] + 17) + uint16(@decode[d] + 9) and
+              with b = @decode[d] + 3 - uint16(@decode[d] + 6),
+                   s = b + uint16(@decode[d] + 17), e = s + uint16(@decode[d] + 9),
+                   k = uint8(b + uint16(@decode[d] + 13)), w = k * 257 : (
+                b + uint16(@decode[d] + 13) < filesize and
+                @patch >= s and @patch + 13 <= e and
+                (uint8(@patch) ^ 0xb8) == k and
+                (uint8(b + (uint16(@patch + 13) ^ w) + 1) ^ k) == 0xe9 and
+                (uint8(@patch + 15) ^ k) == 0xb9 and
+                (uint16(@patch + 16) ^ w) == 4 and
+                (uint16(@patch + 18) ^ w) == 0x21cd
+              )
+            )
+        }
+
+  - id: dos-pit-keyed-xor-appender-plain-code
+    desc: PIT-keyed XOR COM appender code
+    for: [dos_com, data]
+    crit: notable
+    conf: 0.99
+    if:
+      type: hex
+      pattern: 'B8 02 42 2B C9 99 CD 21 [8-20] 2D 03 00 C6 86 ?? ?? E9 [24-48] E4 40 88 86 ?? ?? [12-28] F3 A4 [4-16] 30 04 46 FE C0 E2 F9'
+
+  - id: dos-incrementing-xor-eof-entry-jump-code
+    desc: Incrementing-XOR body seeks EOF, builds jump
+    for: [dos_com, data]
+    crit: notable
+    conf: 0.99
+    if:
+      type: yara
+      source: |
+        rule dos_incrementing_xor_eof_entry_jump_code {
+          meta:
+            filetypes = "dos_com,data"
+          strings:
+            $stub = { B0 ?? B9 ( 6D 03 | ?? 03 ) BE ?? ?? 30 04 ( FE C0 46 | 46 FE C0 ) E2 F9 }
+          condition:
+            for any i in (1..#stub) : (
+              @stub[i] + 15 + 0x11E <= filesize and
+              with b = @stub[i] + 15, k = uint8(@stub[i] + 1) : (
+                ((uint8(b + 0x104) ^ (k + 0x104)) & 0xFF) == 0xB8 and
+                ((uint8(b + 0x105) ^ (k + 0x105)) & 0xFF) == 0x02 and
+                ((uint8(b + 0x106) ^ (k + 0x106)) & 0xFF) == 0x42 and
+                ((uint8(b + 0x116) ^ (k + 0x116)) & 0xFF) == 0x2D and
+                ((uint8(b + 0x117) ^ (k + 0x117)) & 0xFF) == 0x03 and
+                ((uint8(b + 0x11D) ^ (k + 0x11D)) & 0xFF) == 0xE9
+              )
+            )
+        }
+
+  - id: dos-chained-jump-sp-xor-appender-plain-code
+    desc: Word-XOR re-encrypt and COM jump test
+    for: [dos_com, data]
+    crit: notable
+    conf: 0.99
+    if:
+      type: hex
+      pattern: 'AD 33 C3 AB 43 43 E2 F8 [80-110] B4 3F B9 03 00 [4-12] 3C E9'
+
+  - id: dos-reordered-sp-xor-chained-appender-code
+    desc: Reordered SP-XOR body chains COM jumps
+    for: [dos_com, data]
+    crit: notable
+    conf: 0.99
+    if:
+      type: yara
+      source: |
+        rule dos_reordered_sp_xor_chained_appender_code {
+          meta:
+            filetypes = "dos_com,data"
+          strings:
+            $variant = { FD BD ?? ?? 87 EC BE ?? ?? AD 94 33 E0 94 50 81 FC ?? ?? 74 E8 EB F2 }
+          condition:
+            for any i in (1..#variant) : (
+              @variant[i] >= 0x2A6 and
+              with s = @variant[i], k = uint16(@variant[i] + 2) : (
+                k == uint16(s + 7) + 2 and
+                (uint16(s - 0x15E) ^ ((k - 0x15C) & 0xFFFF)) == 0xAD01 and
+                (uint16(s - 0x15C) ^ ((k - 0x15A) & 0xFFFF)) == 0xC333 and
+                (uint16(s - 0x10C) ^ ((k - 0x10A) & 0xFFFF)) == 0x3FB4 and
+                (uint16(s - 0x100) ^ ((k - 0x0FE) & 0xFFFF)) == 0x3CE3 and
+                (uint16(s - 0x0C6) ^ ((k - 0x0C4) & 0xFFFF)) == 0x04C6 and
+                (uint16(s - 0x0B6) ^ ((k - 0x0B4) & 0xFFFF)) == 0xB403 and
+                (uint16(s - 0x092) ^ ((k - 0x090) & 0xFFFF)) == 0xB4FF
+              )
+            )
+        }
+
+  - id: dos-backward-sp-xor-chained-appender-code
+    desc: Backward SP-XOR body chains COM jumps
+    for: [dos_com, data]
+    crit: notable
+    conf: 0.99
+    if:
+      type: yara
+      source: |
+        rule dos_backward_sp_xor_chained_appender_code {
+          meta:
+            filetypes = "dos_com,data"
+          strings:
+            $stub = { BE ?? ?? BD ?? ?? 87 EC FD AD 33 C4 50 81 FC ?? ?? 74 EA EB F4 }
+          condition:
+            for any i in (1..#stub) : (
+              @stub[i] >= 0x2A0 and
+              with s = @stub[i], k = uint16(@stub[i] + 4) : (
+                (uint16(s - 0x170) ^ ((k - 0x16E) & 0xFFFF)) == 0x33AD and
+                (uint16(s - 0x16E) ^ ((k - 0x16C) & 0xFFFF)) == 0xABC3 and
+                (uint16(s - 0x16C) ^ ((k - 0x16A) & 0xFFFF)) == 0x4343 and
+                (uint16(s - 0x10C) ^ ((k - 0x10A) & 0xFFFF)) == 0x3FB4 and
+                (uint16(s - 0x100) ^ ((k - 0x0FE) & 0xFFFF)) == 0x3CE5
+              )
+            )
+        }
+
+composite_rules:
+  - id: dos-incrementing-xor-pit-keyed-appender-body
+    desc: Incrementing-XOR body builds PIT-keyed copy
+    for: [dos_com, data]
+    crit: notable
+    conf: 0.99
+    all:
+      - id: dos-incrementing-xor-eof-entry-jump-code
+      - id: micro-behaviors/data/encoding/xor/evolving-operand::dos-incrementing-xor-pit-key-reencrypt-code

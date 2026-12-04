@@ -67,88 +67,97 @@ traits:
                 )
         }
 
-  - id: go-buildinfo-overflow
-    desc: Go build-info length exceeds one MiB
+  - id: go-buildinfo-impossible-version-length
+    desc: Go version length varint exceeds one MiB
+    crit: component
     if:
       type: yara
+      # An impossible version-length claim in one of the last 32 headers.
       source: |
-        private rule BLA_S_Go_Complete_Framed_Overflow
-        {
-            strings:
-                $go = { FF 20 47 6F 20 62 75 69 6C 64 69 6E 66 3A ( 04 | 08 ) ( 02 | 03 ) [15] ?? }
-                // Canonical Go module envelope, not BLA names or version text.
-                $module_start = { 30 77 AF 0C 92 74 08 02 41 E1 C1 07 E6 D6 18 E6 }
-                $module_end = { F9 32 43 31 86 18 20 72 00 82 42 10 41 16 D8 F2 }
-            condition:
-                 $go and
-                for any i in (1..32) : (
-                    i <= #go and
-                    // The short version must be a real printable string. UPX can
-                    // retain the magic/header followed by encoded or invalid bytes.
-                    for any p in (34..160) : (
-                        uint8(@go[#go - i + 1] + 32) == p - 33 and
-                        for all k in (0..126) : (
-                            k >= p - 33 or
-                            (uint8(@go[#go - i + 1] + 33 + k) >= 0x20 and
-                             uint8(@go[#go - i + 1] + 33 + k) <= 0x7e)
-                        ) and
-                        uint8(@go[#go - i + 1] + p) >= 0x80 and
-                        uint8(@go[#go - i + 1] + p + 1) >= 0x80 and
-                        for any width in (3..5) : (
-                            uint8(@go[#go - i + 1] + p + width - 1) >= 1 and
-                            uint8(@go[#go - i + 1] + p + width - 1) < 0x80 and
-                            (width == 3 or uint8(@go[#go - i + 1] + p + 2) >= 0x80) and
-                            (width < 5 or (uint8(@go[#go - i + 1] + p + 3) >= 0x80 and
-                                          uint8(@go[#go - i + 1] + p + 4) <= 0x0f)) and
-                            // A singleton integer set binds the decoded value without
-                            // a data-dependent loop. Mask bytes beyond this varint.
-                            for any declared in (
-                                ((uint32(@go[#go - i + 1] + p) & 0x0000007f) |
-                                 ((uint32(@go[#go - i + 1] + p) & 0x00007f00) >> 1) |
-                                 ((uint32(@go[#go - i + 1] + p) & 0x007f0000) >> 2) |
-                                 ((uint32(@go[#go - i + 1] + p) & 0x7f000000) >> 3) |
-                                 ((uint8(@go[#go - i + 1] + p + 4) & 0x7f) << 28)) &
-                                ((1 << (7*width)) - 1)
-                            ) : (
-                                declared > 1MB and
-                                declared <= filesize - (@go[#go - i + 1] + p + width) and
-                                $module_start at (@go[#go - i + 1] + p + width) and
-                                $module_end at (@go[#go - i + 1] + p + width + declared - 16)
-                            )
-                        )
-                    )
+        rule go_buildinfo_impossible_version_length {
+          strings:
+            $go = { FF 20 47 6F 20 62 75 69 6C 64 69 6E 66 3A (04|08) (02|03) [15] ?? }
+          condition:
+            for any i in (1..32) : (
+              i <= #go and
+              with h = @go[#go-i+1] : (
+                uint8(h+32) >= 0x80 and uint8(h+33) >= 0x80 and (
+                  (uint8(h+34) >= 0x40 and uint8(h+34) < 0x80 and
+                   ((uint8(h+32) & 0x7f) | ((uint8(h+33) & 0x7f) << 7) | (uint8(h+34) << 14)) > 1MB) or
+                  (uint8(h+34) >= 0x80 and uint8(h+35) >= 1 and uint8(h+35) < 0x80) or
+                  (uint8(h+34) >= 0x80 and uint8(h+35) >= 0x80 and uint8(h+36) >= 1 and uint8(h+36) <= 0x0f)
                 )
+              )
+            )
+        }
+  - id: go-buildinfo-version-frames-module
+    desc: Printable Go version then framed module
+    crit: component
+    if:
+      type: yara
+      # The short version must be printable: UPX can retain the header followed
+      # by encoded bytes. Module sentinel is the canonical Go envelope.
+      source: |
+        rule go_buildinfo_version_frames_module {
+          strings:
+            $go = { FF 20 47 6F 20 62 75 69 6C 64 69 6E 66 3A (04|08) (02|03) [15] ?? }
+            $module = { 30 77 AF 0C 92 74 08 02 41 E1 C1 07 E6 D6 18 E6 }
+          condition:
+            for any i in (1..32) : (
+              i <= #go and
+              for any p in (34..160) : (
+                uint8(@go[#go-i+1]+32) == p-33 and
+                for all k in (33..p-1) : (
+                  uint8(@go[#go-i+1]+k) >= 0x20 and uint8(@go[#go-i+1]+k) <= 0x7e
+                ) and
+                for any width in (3..5) : ( $module at (@go[#go-i+1]+p+width) )
+              )
+            )
+        }
+  - id: go-module-length-spans-to-trailer
+    desc: Module length over one MiB reaches trailer
+    crit: component
+    if:
+      type: yara
+      # Decode the 3..5 byte varint before the module sentinel and require the
+      # closing sentinel exactly where that length ends.
+      source: |
+        rule go_module_length_spans_to_trailer {
+          strings:
+            $start = { 30 77 AF 0C 92 74 08 02 41 E1 C1 07 E6 D6 18 E6 }
+            $end = { F9 32 43 31 86 18 20 72 00 82 42 10 41 16 D8 F2 }
+          condition:
+            for any i in (1..#start) : (
+              for any w in (3..5) : (
+                with v = @start[i]-w : (
+                  uint8(v-1) < 0x80 and uint8(v) >= 0x80 and uint8(v+1) >= 0x80 and
+                  uint8(v+w-1) >= 1 and uint8(v+w-1) < 0x80 and
+                  (w == 3 or uint8(v+2) >= 0x80) and
+                  (w < 5 or (uint8(v+3) >= 0x80 and uint8(v+4) <= 0x0f)) and
+                  for any n in (
+                    ((uint32(v) & 0x7f) | ((uint32(v) & 0x7f00) >> 1) |
+                     ((uint32(v) & 0x7f0000) >> 2) | ((uint32(v) & 0x7f000000) >> 3) |
+                     ((uint8(v+4) & 0x7f) << 28)) & ((1 << (7*w)) - 1)
+                  ) : (
+                    n > 1MB and n <= filesize - @start[i] and $end at (@start[i]+n-16)
+                  )
+                )
+              )
+            )
         }
 
-        rule BLA_S_Go_BuildInfo_Size_Trap
-        {
-            strings:
-                $go = { FF 20 47 6F 20 62 75 69 6C 64 69 6E 66 3A ( 04 | 08 ) ( 02 | 03 ) [15] ?? }
-            condition:
+composite_rules:
+  - id: go-buildinfo-framed-oversized-module
+    desc: Framed Go module exceeds one MiB
+    crit: component
+    all:
+      - id: go-buildinfo-version-frames-module
+      - id: go-module-length-spans-to-trailer
 
-                (
-                    BLA_S_Go_Complete_Framed_Overflow or
-                    // Deliberately impossible version-length claims are a different
-                    // mechanism from a complete oversized module. Report only the
-                    // oversized length claim here, not attribution or malware.
-                    for any i in (1..32) : (
-                        i <= #go and
-                        uint8(@go[#go - i + 1] + 32) >= 0x80 and
-                        uint8(@go[#go - i + 1] + 33) >= 0x80 and
-                        (
-                            (uint8(@go[#go - i + 1] + 34) >= 0x40 and
-                             uint8(@go[#go - i + 1] + 34) < 0x80 and
-                             ((uint8(@go[#go - i + 1] + 32) & 0x7f) |
-                              ((uint8(@go[#go - i + 1] + 33) & 0x7f) << 7) |
-                              ((uint8(@go[#go - i + 1] + 34) & 0x7f) << 14)) > 1MB) or
-                            (uint8(@go[#go - i + 1] + 34) >= 0x80 and
-                             uint8(@go[#go - i + 1] + 35) >= 1 and
-                             uint8(@go[#go - i + 1] + 35) < 0x80) or
-                            (uint8(@go[#go - i + 1] + 34) >= 0x80 and
-                             uint8(@go[#go - i + 1] + 35) >= 0x80 and
-                             uint8(@go[#go - i + 1] + 36) >= 1 and
-                             uint8(@go[#go - i + 1] + 36) <= 0x0f)
-                        )
-                    )
-                )
-        }
+  - id: go-buildinfo-overflow
+    desc: Go build-info length exceeds one MiB
+    all:
+      - id: metadata/lang/compiler/systems::go-buildinf-header
+    any:
+      - id: go-buildinfo-impossible-version-length
+      - id: go-buildinfo-framed-oversized-module

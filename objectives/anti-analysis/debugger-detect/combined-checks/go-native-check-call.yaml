@@ -7,51 +7,36 @@ traits:
     desc: Go check dispatcher calls anti-debug routine
     crit: suspicious
     conf: 0.98
+    size_max: 67108864
     if:
       type: yara
+      # Go pclntab: find the *.RunChecks function, then a rel32 call from its
+      # body to the entry of the *.antiDebug function.
       source: |
         import "pe"
-        rule go_check_driver_calls_antidebug {
+        rule go_run_checks_calls_antidebug {
           strings:
             $pcln = { F1 FF FF FF 00 00 01 08 }
-            $caller = /[A-Za-z0-9_\x2f.\x2d]{1,160}\.(RunChecks|runChecks)\x00/
-            $callee = /[A-Za-z0-9_\x2f.\x2d]{1,160}\.antiDebug\x00/
-            
+            $caller = /\.[Rr]unChecks\x00/
+            $callee = ".antiDebug\x00"
+            private $nul = { 00 }
           condition:
-            pe.is_pe and pe.machine == pe.MACHINE_AMD64 and filesize < 64MB and
-            $caller and $callee and $pcln and
             for any h in (1..#pcln) : (
-              with hdr = @pcln[h] : (
-                uint64(hdr+8) > 0 and uint64(hdr+8) < 100000 and
-                with table = hdr+uint64(hdr+64), names = hdr+uint64(hdr+32), text = uint64(hdr+24) : (
-                  table+uint64(hdr+8)*8+8 < filesize and names < filesize and
-                  for any i in (0..uint64(hdr+8)-1) : (
-                    with funcmeta = table+uint32(table+i*8+4) : (
-                      funcmeta+8 < filesize and
-                      for any n in (1..#caller) : (
-                        names+int32(funcmeta+4) <= @caller[n] and
-                        @caller[n]-(names+int32(funcmeta+4)) < 160 and
-                        for all z in (names+int32(funcmeta+4)..@caller[n]) : (uint8(z) != 0) and
-                        with start = text+uint32(table+i*8), extent = uint32(table+(i+1)*8)-uint32(table+i*8) : (
-                          extent > 5 and extent < 32768 and
-                          with code = pe.rva_to_offset(start-pe.image_base) : (
-                            code+extent <= filesize and
-                            (true) and
-                            for any j in (0..uint64(hdr+8)-1) : (
-                              with destmeta = table+uint32(table+j*8+4) : (
-                                destmeta+8 < filesize and
-                                for any m in (1..#callee) : (
-                                  names+int32(destmeta+4) <= @callee[m] and
-                                  @callee[m]-(names+int32(destmeta+4)) < 160 and
-                                  for all z in (names+int32(destmeta+4)..@callee[m]) : (uint8(z) != 0) and
-                                  for any callsite in (code..code+extent-5) : (
-                                    uint8(callsite) == 0xe8 and
-                                    start+(callsite-code)+5+int32(callsite+1) == text+uint32(table+j*8)
-                                  )
-                                )
-                              )
-                            )
-                          )
+              with n = uint64(@pcln[h]+8), names = @pcln[h]+uint64(@pcln[h]+32),
+                   t = @pcln[h]+uint64(@pcln[h]+64), text = uint64(@pcln[h]+24) : (
+                n < 100000 and
+                for any i in (0..n-1) : (
+                  with f = names+int32(t+uint32(t+i*8+4)+4), start = text+uint32(t+i*8),
+                       size = uint32(t+i*8+8)-uint32(t+i*8) : (
+                    for any a in (1..#caller) : (@caller[a] > f and @caller[a]-f < 160 and not $nul in (f..@caller[a]-1)) and
+                    size < 32768 and
+                    for any j in (0..n-1) : (
+                      with g = names+int32(t+uint32(t+j*8+4)+4) : (
+                        for any b in (1..#callee) : (@callee[b] > g and @callee[b]-g < 160 and not $nul in (g..@callee[b]-1))
+                      ) and
+                      with code = pe.rva_to_offset(start-pe.image_base) : (
+                        for any s in (code..code+size-5) : (
+                          uint8(s) == 0xe8 and start+(s-code)+5+int32(s+1) == text+uint32(t+j*8)
                         )
                       )
                     )

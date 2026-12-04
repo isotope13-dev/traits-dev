@@ -5,59 +5,86 @@ defaults:
   arch: [x86]
   size_max: 30000000
 traits:
-  - id: go-window-callback-clipboard-recording-calls
-    desc: Go window callback records clipboard text
-    crit: notable
-    conf: 0.98
-    if:
-      type: yara
-      source: |
-        import "pe"
-        rule go_window_callback_clipboard_recording_calls {
-          strings:
-            $header = { F1 FF FF FF 00 00 01 04 }
-            $reader = "main.windowChangeCallback\x00"
-            $read = "main.getClipboardText\x00"
-            $parse = "bufio.(*Writer).WriteString\x00"
-            $decrypt = "runtime.concatstring3\x00"
-            $label = "Clipboard: "
-          condition:
-            pe.machine == pe.MACHINE_I386 and all of them and
-            with h = @header, n = uint32(h+8),
-                 table = h+uint32(h+36), names = h+uint32(h+20),
-                 text = uint32(h+16) : (
-              n > 0 and n < 50000 and table+n*8+8 < filesize and
-              for any reader_i in (0..n-1) : (
-                names+uint32(table+uint32(table+reader_i*8+4)+4) == @reader and
-                with start = pe.rva_to_offset(text+uint32(table+reader_i*8)-pe.image_base),
-                     end = pe.rva_to_offset(text+uint32(table+(reader_i+1)*8)-pe.image_base) : (
-                  end > start and end-start < 50000 and
-                  pe.sections[pe.section_index(start)].characteristics & 0x20000000 != 0 and
-                  for any target_i in (0..n-1) : (
-                    names+uint32(table+uint32(table+target_i*8+4)+4) == @read and
-                    with target = pe.rva_to_offset(text+uint32(table+target_i*8)-pe.image_base) : (
+- id: go-x86-window-callback-reads-clipboard-writes
+  desc: Window callback calls clipboard read, writer
+  crit: component
+  conf: 0.98
+  if:
+    type: yara
+    source: |
+      import "pe"
+      rule go_window_callback_reads_and_writes_text {
+        strings:
+          $header = { F1 FF FF FF 00 00 01 04 }
+          $reader = "main.windowChangeCallback\x00"
+          $read = "main.getClipboardText\x00"
+          $write = "bufio.(*Writer).WriteString\x00"
+        condition:
+          with h = @header, n = uint32(h+8), table = h+uint32(h+36),
+               names = h+uint32(h+20), text = uint32(h+16) : (
+            n > 0 and n < 50000 and table+n*8+8 < filesize and
+            for any r in (0..n-1) : (
+              names+uint32(table+uint32(table+r*8+4)+4) == @reader and
+              with start = pe.rva_to_offset(text+uint32(table+r*8)-pe.image_base),
+                   end = pe.rva_to_offset(text+uint32(table+(r+1)*8)-pe.image_base) : (
+                end > start and end-start < 50000 and
+                pe.sections[pe.section_index(start)].characteristics & pe.SECTION_MEM_EXECUTE != 0 and
+                for all callee in (@read, @write) : (
+                  for any t in (0..n-1) : (
+                    names+uint32(table+uint32(table+t*8+4)+4) == callee and
+                    with dest = pe.rva_to_offset(text+uint32(table+t*8)-pe.image_base) : (
                       for any c in (start..end-5) : (
-                        uint8(c) == 0xe8 and c+5+int32(c+1) == target
-                      )
-                    )
-                  ) and
-                  for any target_i in (0..n-1) : (
-                    names+uint32(table+uint32(table+target_i*8+4)+4) == @parse and
-                    with target = pe.rva_to_offset(text+uint32(table+target_i*8)-pe.image_base) : (
-                      for any c in (start..end-5) : (
-                        uint8(c) == 0xe8 and c+5+int32(c+1) == target
-                      )
-                    )
-                  ) and
-                  for any target_i in (0..n-1) : (
-                    names+uint32(table+uint32(table+target_i*8+4)+4) == @decrypt and
-                    with target = pe.rva_to_offset(text+uint32(table+target_i*8)-pe.image_base) : (
-                      for any c in (start..end-5) : (
-                        uint8(c) == 0xe8 and c+5+int32(c+1) == target
+                        uint8(c) == 0xe8 and c+5+int32(c+1) == dest
                       )
                     )
                   )
                 )
               )
             )
-        }
+          )
+      }
+- id: go-x86-window-callback-concatstring3
+  desc: Window callback calls concatstring3
+  crit: component
+  conf: 0.98
+  if:
+    type: yara
+    source: |
+      import "pe"
+      rule go_window_callback_concatenates_strings {
+        strings:
+          $header = { F1 FF FF FF 00 00 01 04 }
+          $reader = "main.windowChangeCallback\x00"
+          $concat = "runtime.concatstring3\x00"
+        condition:
+          with h = @header, n = uint32(h+8), table = h+uint32(h+36),
+               names = h+uint32(h+20), text = uint32(h+16) : (
+            n > 0 and n < 50000 and table+n*8+8 < filesize and
+            for any r in (0..n-1) : (
+              names+uint32(table+uint32(table+r*8+4)+4) == @reader and
+              with start = pe.rva_to_offset(text+uint32(table+r*8)-pe.image_base),
+                   end = pe.rva_to_offset(text+uint32(table+(r+1)*8)-pe.image_base) : (
+                end > start and end-start < 50000 and
+                for all callee in (@concat) : (
+                  for any t in (0..n-1) : (
+                    names+uint32(table+uint32(table+t*8+4)+4) == callee and
+                    with dest = pe.rva_to_offset(text+uint32(table+t*8)-pe.image_base) : (
+                      for any c in (start..end-5) : (
+                        uint8(c) == 0xe8 and c+5+int32(c+1) == dest
+                      )
+                    )
+                  )
+                )
+              )
+            )
+          )
+      }
+composite_rules:
+- id: go-window-callback-clipboard-recording-calls
+  desc: Go window callback records clipboard text
+  crit: notable
+  conf: 0.97
+  all:
+  - id: go-x86-window-callback-reads-clipboard-writes
+  - id: go-x86-window-callback-concatstring3
+  - id: micro-behaviors/os/clipboard/monitor::go-clipboard-record-label

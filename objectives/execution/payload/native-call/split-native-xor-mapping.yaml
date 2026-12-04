@@ -5,32 +5,56 @@ defaults:
   - c
   attack: T1027
 traits:
-- id: decoded-native-executable-mapping
-  desc: Decoded native mapping becomes executable code
-  crit: suspicious
+- id: xor-alias-region-invoked-source
+  desc: XOR-written region alias is protected and called
+  crit: component
   conf: 0.98
   if:
     type: tree-sitter
-    query: "\n(function_definition\n body: (compound_statement\n   (declaration declarator: (init_declarator\n\
-      \     declarator: (pointer_declarator declarator: (identifier) @alias)\n     value: (cast_expression\
-      \ value: (identifier) @alias_region)))\n   (for_statement body: (expression_statement\n   \
-      \  (assignment_expression\n       left: (subscript_expression argument: (identifier) @xor_output)\n\
-      \       right: (binary_expression operator: \"^\"))))\n   (if_statement condition: (parenthesized_expression\
-      \ (binary_expression\n     left: (call_expression function: (identifier) @protect\n       arguments:\
-      \ (argument_list (identifier) @protected (_) (binary_expression\n         left: (identifier)\
-      \ @read_flag operator: \"|\" right: (identifier) @exec_flag))))))\n   (expression_statement\
-      \ (call_expression\n     function: (parenthesized_expression (cast_expression value: (identifier)\
-      \ @entry)))) @body\n (#eq? @alias @xor_output)\n (#eq? @alias_region @protected)\n (#eq? @protected\
-      \ @entry)\n (#eq? @protect \"mprotect\")\n (#eq? @read_flag \"PROT_READ\")\n (#eq? @exec_flag\
-      \ \"PROT_EXEC\"))\n)\n\n\n(function_definition body: (compound_statement\n (expression_statement\
-      \ (call_expression function: (identifier) @cipher\n   arguments: (argument_list (_) (cast_expression\
-      \ value: (identifier) @decoded) (_))))\n (if_statement condition: (parenthesized_expression\
-      \ (binary_expression\n   left: (call_expression function: (identifier) @protect\n     arguments:\
-      \ (argument_list (identifier) @protected (_) (binary_expression\n       left: (identifier)\
-      \ @read_flag operator: \"|\" right: (identifier) @exec_flag))))))\n (declaration declarator:\
-      \ (init_declarator declarator: (identifier) @entry\n   value: (cast_expression value: (identifier)\
-      \ @code)))\n (expression_statement (call_expression function: (identifier) @invoked\n   arguments:\
-      \ (argument_list (identifier) @argument (_))))) @loader\n (#eq? @cipher \"rc4_crypt\")\n (#eq?\
-      \ @protect \"mprotect\")\n (#eq? @read_flag \"PROT_READ\")\n (#eq? @exec_flag \"PROT_EXEC\"\
-      )\n (#eq? @decoded @protected)\n (#eq? @decoded @code)\n (#eq? @code @argument)\n (#eq? @entry\
-      \ @invoked))\n"
+    query: |
+      (function_definition body: (compound_statement
+        (declaration declarator: (init_declarator
+          declarator: (pointer_declarator declarator: (identifier) @alias)
+          value: (cast_expression value: (identifier) @region)))
+        (for_statement body: (expression_statement (assignment_expression
+          left: (subscript_expression argument: (identifier) @out)
+          right: (binary_expression operator: "^"))))
+        (if_statement condition: (parenthesized_expression (binary_expression
+          left: (call_expression function: (identifier) @protect
+            arguments: (argument_list . (identifier) @protected)))))
+        (expression_statement (call_expression
+          function: (parenthesized_expression (cast_expression value: (identifier) @entry))))) @body
+        (#eq? @protect "mprotect") (#eq? @alias @out)
+        (#eq? @region @protected) (#eq? @protected @entry))
+- id: rc4-decoded-region-invoked-source
+  desc: RC4-decoded region is protected and called
+  crit: component
+  conf: 0.98
+  if:
+    type: tree-sitter
+    query: |
+      (function_definition body: (compound_statement
+        (expression_statement (call_expression function: (identifier) @cipher
+          arguments: (argument_list (_) (cast_expression value: (identifier) @decoded) (_))))
+        (if_statement condition: (parenthesized_expression (binary_expression
+          left: (call_expression function: (identifier) @protect
+            arguments: (argument_list . (identifier) @protected)))))
+        (declaration declarator: (init_declarator declarator: (identifier) @entry
+          value: (cast_expression value: (identifier) @code)))
+        (expression_statement (call_expression function: (identifier) @invoked
+          arguments: (argument_list (identifier) @argument (_))))) @loader
+        (#eq? @cipher "rc4_crypt") (#eq? @protect "mprotect")
+        (#eq? @decoded @protected) (#eq? @decoded @code)
+        (#eq? @code @argument) (#eq? @entry @invoked))
+
+composite_rules:
+- id: decoded-native-executable-mapping
+  desc: Decoded native mapping becomes executable code
+  crit: suspicious
+  conf: 0.97
+  scope: file
+  all:
+    - id: micro-behaviors/mem/protect/modify/executable::mprotect-read-exec-source
+  any:
+    - id: xor-alias-region-invoked-source
+    - id: rc4-decoded-region-invoked-source

@@ -7,51 +7,75 @@ defaults:
   platforms: [windows]
   for: [pe]
 traits:
-  - id: native-mutated-self-image-loop
-    desc: Repeatedly writes mutated executable self-copies
-    crit: suspicious
+  - id: x86-own-image-path-opened-and-read
+    desc: Own module path is opened and read
+    crit: component
     conf: 0.99
     if:
       type: yara
       source: |
         import "pe"
-        rule native_mutated_self_image_loop {
+        rule x86_own_image_path_opened_and_read {
           strings:
             $own = { 50 68 ?? ?? ?? ?? 53 6A 00 E8 ?? ?? ?? ?? 50 68 ?? ?? ?? ?? 53 E8 ?? ?? ?? ?? }
             $read = { A3 ?? ?? ?? ?? 53 FF 35 ?? ?? ?? ?? 6A 01 50 E8 ?? ?? ?? ?? }
-            $sleep = { 83 EC 0C BB 01 00 00 00 8D 75 ?? 68 ?? ?? ?? ?? E8 ?? ?? ?? ?? }
+          condition:
+            pe.machine == pe.MACHINE_I386 and @own < @read and @read - @own < 2048 and
+            with a = @own+14+int32(@own+10), b = @own+26+int32(@own+22), c = @read+20+int32(@read+16) : (
+              uint16(a) == 0x25ff and uint16(b) == 0x25ff and uint16(c) == 0x25ff and
+              uint32(a+2) == pe.image_base + pe.import_rva("KERNEL32.dll", "GetModuleFileNameA") and
+              uint32(b+2) == pe.image_base + pe.import_rva("msvcrt.dll", "fopen") and
+              uint32(c+2) == pe.image_base + pe.import_rva("msvcrt.dll", "fread")
+            )
+        }
+  - id: x86-read-buffer-rand-patched-and-written
+    desc: Read buffer gets random bytes, rewritten
+    crit: component
+    conf: 0.99
+    if:
+      type: yara
+      # rand fills a short slot, then the same buffer and length are written to
+      # a newly opened name.
+      source: |
+        import "pe"
+        rule x86_read_buffer_rand_patched_and_written {
+          strings:
+            $read = { A3 ?? ?? ?? ?? 53 FF 35 ?? ?? ?? ?? 6A 01 50 E8 ?? ?? ?? ?? }
             $mut = { 8B 1D ?? ?? ?? ?? BE 01 00 00 00 03 1D ?? ?? ?? ?? 83 C4 10 E8 ?? ?? ?? ?? 88 44 1E FF 46 83 FE ?? 75 ?? 8D 75 ?? 51 51 68 ?? ?? ?? ?? 56 E8 ?? ?? ?? ?? 89 C3 83 C4 10 B8 01 00 00 00 85 DB 0F 84 ?? ?? ?? ?? 53 FF 35 ?? ?? ?? ?? 6A 01 FF 35 ?? ?? ?? ?? E8 ?? ?? ?? ?? }
+          condition:
+            @read < @mut and
+            uint32(@read+1) == uint32(@mut+13) and uint32(@read+1) == uint32(@mut+80) and
+            uint32(@read+8) == uint32(@mut+72) and
+            uint8(@mut+32) >= 2 and uint8(@mut+32) <= 64 and int8(@mut+34) == -15 and
+            with a = @mut+25+int32(@mut+21), b = @mut+51+int32(@mut+47), c = @mut+89+int32(@mut+85) : (
+              uint16(a) == 0x25ff and uint16(b) == 0x25ff and uint16(c) == 0x25ff and
+              uint32(a+2) == pe.image_base + pe.import_rva("msvcrt.dll", "rand") and
+              uint32(b+2) == pe.image_base + pe.import_rva("msvcrt.dll", "fopen") and
+              uint32(c+2) == pe.image_base + pe.import_rva("msvcrt.dll", "fwrite")
+            )
+        }
+  - id: x86-mutated-copy-unlinked-sleep-loop
+    desc: Copy is unlinked and loop sleeps again
+    crit: component
+    conf: 0.99
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule x86_mutated_copy_unlinked_sleep_loop {
+          strings:
+            $sleep = { 83 EC 0C BB 01 00 00 00 8D 75 ?? 68 ?? ?? ?? ?? E8 ?? ?? ?? ?? }
+            $mut = { 8B 1D ?? ?? ?? ?? BE 01 00 00 00 03 1D ?? ?? ?? ?? 83 C4 10 E8 ?? ?? ?? ?? 88 44 1E FF 46 83 FE ?? 75 ?? 8D 75 }
             $repeat = { 83 EC 0C 8D 45 ?? 50 E8 ?? ?? ?? ?? 31 C0 83 C4 10 85 DB 0F 94 C0 85 C0 0F 84 ?? ?? ?? ?? 83 EC 0C 68 ?? ?? ?? ?? E8 ?? ?? ?? ?? 83 C4 10 E9 ?? ?? ?? ?? }
           condition:
-            pe.is_pe and pe.machine == pe.MACHINE_I386 and
-            all of them and
-            @own < @read and @read < @sleep and @sleep < @mut and
-            @mut < @repeat and
-            @repeat - @own < 2048 and
-            uint32(@read+1) == uint32(@mut+13) and
-            uint32(@read+1) == uint32(@mut+80) and
-            uint32(@read+8) == uint32(@mut+72) and
+            @sleep < @mut and @mut < @repeat and @repeat - @sleep < 2048 and
             uint8(@mut+37) == uint8(@repeat+5) and
-            uint8(@mut+32) >= 2 and uint8(@mut+32) <= 64 and
-            35 + int8(@mut+34) == 20 and
-            @repeat+30+int32(@repeat+26) == @sleep and
-            @repeat+51+int32(@repeat+47) == @sleep and
-            uint16(@own+14+int32(@own+10)) == 0x25ff and
-            uint32(@own+14+int32(@own+10)+2) == pe.image_base + pe.import_rva("KERNEL32.dll", "GetModuleFileNameA") and
-            uint16(@own+26+int32(@own+22)) == 0x25ff and
-            uint32(@own+26+int32(@own+22)+2) == pe.image_base + pe.import_rva("msvcrt.dll", "fopen") and
-            uint16(@read+20+int32(@read+16)) == 0x25ff and
-            uint32(@read+20+int32(@read+16)+2) == pe.image_base + pe.import_rva("msvcrt.dll", "fread") and
-            uint16(@mut+25+int32(@mut+21)) == 0x25ff and
-            uint32(@mut+25+int32(@mut+21)+2) == pe.image_base + pe.import_rva("msvcrt.dll", "rand") and
-            uint16(@mut+51+int32(@mut+47)) == 0x25ff and
-            uint32(@mut+51+int32(@mut+47)+2) == pe.image_base + pe.import_rva("msvcrt.dll", "fopen") and
-            uint16(@mut+89+int32(@mut+85)) == 0x25ff and
-            uint32(@mut+89+int32(@mut+85)+2) == pe.image_base + pe.import_rva("msvcrt.dll", "fwrite") and
-            uint16(@repeat+12+int32(@repeat+8)) == 0x25ff and
-            uint32(@repeat+12+int32(@repeat+8)+2) == pe.image_base + pe.import_rva("msvcrt.dll", "_unlink") and
-            uint16(@sleep+21+int32(@sleep+17)) == 0x25ff and
-            uint32(@sleep+21+int32(@sleep+17)+2) == pe.image_base + pe.import_rva("KERNEL32.dll", "Sleep")
+            @repeat+30+int32(@repeat+26) == @sleep and @repeat+51+int32(@repeat+47) == @sleep and
+            with u = @repeat+12+int32(@repeat+8), s = @sleep+21+int32(@sleep+17) : (
+              uint16(u) == 0x25ff and uint16(s) == 0x25ff and
+              uint32(u+2) == pe.image_base + pe.import_rva("msvcrt.dll", "_unlink") and
+              uint32(s+2) == pe.image_base + pe.import_rva("KERNEL32.dll", "Sleep")
+            )
         }
 
 composite_rules:
@@ -62,3 +86,13 @@ composite_rules:
     all:
       - id: native-mutated-self-image-loop
       - id: micro-behaviors/communications/http/form::native-generated-file-multipart-submit
+
+  - id: native-mutated-self-image-loop
+    desc: Repeatedly writes mutated executable self-copies
+    crit: suspicious
+    conf: 0.99
+    near_bytes: 2048
+    all:
+      - id: x86-own-image-path-opened-and-read
+      - id: x86-read-buffer-rand-patched-and-written
+      - id: x86-mutated-copy-unlinked-sleep-loop

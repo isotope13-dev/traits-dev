@@ -10,28 +10,14 @@ defaults:
   attack: T1071.001,T1059.006
 
 traits:
-  - id: python-threadpool-http-exec-poll
-    desc: HTTP polling executes thread-pool callbacks
-    crit: suspicious
-    conf: 0.99
+  - id: python-retry-loop-runs-helper-in-executor
+    desc: Retry loop runs helper in executor
+    crit: component
     if:
       type: tree-sitter
       language: python
       query: |
-        ((module
-          (function_definition
-            name: (identifier) @fetch
-            parameters: (parameters . (identifier) @url .)
-            body: (block
-              . (expression_statement (assignment
-                left: (identifier) @response
-                right: (call function: (attribute
-                  object: (identifier) @client attribute: (identifier) @get)
-                  arguments: (argument_list . (identifier) @requested))))
-              . (expression_statement (call))?
-              . (return_statement (attribute
-                object: (identifier) @returned attribute: (identifier) @text)) .))
-          (function_definition
+        ((function_definition
             name: (identifier) @async_fetch
             parameters: (parameters . (identifier) @async_url .)
             body: (block
@@ -40,8 +26,16 @@ traits:
                   (return_statement (await (call
                     function: (attribute attribute: (identifier) @fetch_executor)
                     arguments: (argument_list
-                      . (_) . (identifier) @callback . (identifier) @forwarded .))))))))))
-          (function_definition
+                      . (_) . (identifier) . (identifier) @forwarded .))))))))))
+          (#eq? @fetch_executor "run_in_executor") (#eq? @async_url @forwarded))
+  - id: python-executor-runs-compiled-source
+    desc: Executor runs compiled source
+    crit: component
+    if:
+      type: tree-sitter
+      language: python
+      query: |
+        ((function_definition
             name: (identifier) @execute
             parameters: (parameters . (identifier) @source .)
             body: (block
@@ -54,7 +48,16 @@ traits:
                       function: (identifier) @compile
                       arguments: (argument_list
                         . (identifier) @compiled . (string) . (string) @mode)))))))))))
-          (function_definition
+          (#eq? @exec_executor "run_in_executor") (#eq? @exec "exec") (#eq? @compile "compile")
+          (#match? @mode "^['\"]exec['\"]$") (#eq? @source @compiled))
+  - id: python-step-executes-fetched-body
+    desc: Async step executes the fetched body
+    crit: component
+    if:
+      type: tree-sitter
+      language: python
+      query: |
+        ((function_definition
             name: (identifier) @step
             body: (block
               (expression_statement (assignment
@@ -63,33 +66,20 @@ traits:
               . (expression_statement (await (call
                 function: (identifier) @exec_call
                 arguments: (argument_list . (identifier) @submitted .))))))
-          (function_definition body: (block
-            (while_statement condition: (true) body: (block
-              (try_statement body: (block
-                (expression_statement (call
-                  function: (_)
-                  arguments: (argument_list . (call
-                    function: (identifier) @step_call
-                    arguments: (argument_list)) .))))))))))
-          (#match? @client "^(requests|httpx)$")
-          (#eq? @get "get")
-          (#eq? @text "text")
-          (#eq? @url @requested)
-          (#eq? @response @returned)
-          (#eq? @fetch_executor "run_in_executor")
-          (#eq? @fetch @callback)
-          (#eq? @async_url @forwarded)
-          (#eq? @exec_executor "run_in_executor")
-          (#eq? @exec "exec")
-          (#eq? @compile "compile")
-          (#match? @mode "^['\"]exec['\"]$")
-          (#eq? @source @compiled)
-          (#eq? @async_fetch @fetch_call)
-          (#eq? @execute @exec_call)
-          (#eq? @received @submitted)
-          (#eq? @step @step_call))
-    unless:
-      - id: metadata/file/parent
+          (#eq? @received @submitted))
+  - id: python-endless-loop-runs-async-step
+    desc: Endless loop runs async step
+    crit: component
+    if:
+      type: tree-sitter
+      language: python
+      query: |
+        ((while_statement condition: (true) body: (block
+            (try_statement body: (block
+              (expression_statement (call
+                function: (_) @runner
+                arguments: (argument_list . (call function: (identifier) @step_call) .)))))))
+          (#match? @runner "^(asyncio\\.run|[A-Za-z_]\\w*\\.run_until_complete)$"))
 
 composite_rules:
   - id: python-threadpool-http-exec-daemon
@@ -101,3 +91,16 @@ composite_rules:
       - id: python-threadpool-http-exec-poll
       - id: micro-behaviors/process/daemonize/detach/session::python-fork-new-session
       - id: micro-behaviors/process/fd/dup::python-dup2
+
+  - id: python-threadpool-http-exec-poll
+    desc: HTTP polling executes thread-pool callbacks
+    crit: suspicious
+    conf: 0.99
+    unless:
+      - id: metadata/file/parent
+    all:
+      - id: micro-behaviors/communications/http/response/body::python-http-helper-returns-response-text
+      - id: python-retry-loop-runs-helper-in-executor
+      - id: python-executor-runs-compiled-source
+      - id: python-step-executes-fetched-body
+      - id: python-endless-loop-runs-async-step

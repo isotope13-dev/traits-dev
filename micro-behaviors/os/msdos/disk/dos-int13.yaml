@@ -147,34 +147,24 @@ traits:
       type: yara
       source: |
         rule dos_int13_fixed_disk_mbr_write {
-          meta:
-            filetypes = "dos_com,data,static-lib,ole"
           strings:
-            $fn_ax  = { B8 ~00 03 }
-            $fn_ah  = { ( B4 03 [0-6] B0 ~00 | B0 ~00 [0-6] B4 03 ) }
+            $fn     = { ( B8 ~00 03 | B4 03 [0-6] B0 ~00 | B0 ~00 [0-6] B4 03 ) }
             $chs_cx = { ( B9 01 00 | 31 C9 41 | 33 C9 41 | ( B5 00 | 30 ED | 32 ED ) [0-6] B1 01 | B1 01 [0-6] ( B5 00 | 30 ED | 32 ED ) ) }
             $hdd_dx = { ( BA 80 00 | 31 D2 B2 80 | 33 D2 B2 80 | ( B6 00 | 30 F6 | 32 F6 ) [0-6] B2 80 | B2 80 [0-6] ( B6 00 | 30 F6 | 32 F6 ) ) }
             $int13  = { CD 13 }
           condition:
-            (#fn_ax > 0 or #fn_ah > 0) and #chs_cx > 0 and #hdd_dx > 0 and #int13 > 0 and
             for any i in (1..#int13) : (
               @int13[i] >= 8 and @int13[i] <= 512 and
-              (
-                for any a in (1..#fn_ax) : (
-                  @fn_ax[a] + 3 <= @int13[i] and @int13[i] - @fn_ax[a] <= 32 and
-                  (i == 1 or @fn_ax[a] >= @int13[i - 1] + 2)
-                ) or
-                for any b in (1..#fn_ah) : (
-                  @fn_ah[b] + 4 <= @int13[i] and @int13[i] - @fn_ah[b] <= 32 and
-                  (i == 1 or @fn_ah[b] >= @int13[i - 1] + 2)
-                )
+              for any a in (1..#fn) : (
+                @fn[a] + !fn[a] <= @int13[i] and @int13[i] - @fn[a] <= 32 and
+                (i == 1 or @fn[a] >= @int13[i - 1] + 2)
               ) and
               for any c in (1..#chs_cx) : (
-                @chs_cx[c] + 3 <= @int13[i] and @int13[i] - @chs_cx[c] <= 32 and
+                @chs_cx[c] + !chs_cx[c] <= @int13[i] and @int13[i] - @chs_cx[c] <= 32 and
                 (i == 1 or @chs_cx[c] >= @int13[i - 1] + 2)
               ) and
               for any d in (1..#hdd_dx) : (
-                @hdd_dx[d] + 3 <= @int13[i] and @int13[i] - @hdd_dx[d] <= 32 and
+                @hdd_dx[d] + !hdd_dx[d] <= @int13[i] and @int13[i] - @hdd_dx[d] <= 32 and
                 (i == 1 or @hdd_dx[d] >= @int13[i - 1] + 2)
               )
             )
@@ -274,6 +264,351 @@ traits:
     unless:
       - id: well-known/tool/reverse-engineering/pedump::pedump-packer-marker
 
+  - id: dos-int13-chs-read-then-nearby-write
+    desc: CHS first-sector read then nearby write
+    crit: component
+    conf: 0.96
+    if:
+      type: yara
+      source: |
+        rule dos_chs_read_then_write {
+          strings:
+            $int13 = { CD 13 }
+            $fn_rd = { ( B8 ?? 02 | B4 02 ) }
+            $fn_wr = { ( B8 ?? 03 | B4 03 ) }
+            $cx01 = { ( B9 01 00 | 31 C9 41 | 33 C9 41 | ( B5 00 | 30 ED | 32 ED ) [0-6] B1 01 | B1 01 [0-6] ( B5 00 | 30 ED | 32 ED ) ) }
+            $dh0 = { ( BA ?? 00 | 31 D2 | 33 D2 | B6 00 | 30 F6 | 32 F6 ) }
+          condition:
+            for any k in (1..#int13) : (
+              for any m in (k + 1 .. #int13) : (
+                @int13[m] - @int13[k] <= 96 and
+                $fn_rd in (@int13[k] - 32 .. @int13[k]) and
+                $cx01 in (@int13[k] - 32 .. @int13[k]) and
+                $dh0 in (@int13[k] - 32 .. @int13[k]) and
+                $fn_wr in (@int13[k] + 2 .. @int13[m])
+              )
+            )
+        }
+  - id: dos-int13-pair-brackets-displaced-bad-signature
+    desc: Non-55AA store at BX+1FEh between INT 13h
+    crit: component
+    conf: 0.96
+    if:
+      type: yara
+      source: |
+        rule dos_int13_displaced_signature_store {
+          strings:
+            $int13 = { CD 13 }
+            $st_bw = { C7 87 FE 01 ?? ?? }
+            $st_bb = { C6 87 ( FE | FF ) 01 ?? }
+          condition:
+            for any k in (1..#int13) : (
+              for any m in (k + 1 .. #int13) : (
+                @int13[m] - @int13[k] <= 96 and
+                (
+                  for any j in (1..#st_bw) : (
+                    @st_bw[j] > @int13[k] and @st_bw[j] < @int13[m] and uint16(@st_bw[j] + 4) != 0xAA55
+                  ) or
+                  for any j in (1..#st_bb) : (
+                    @st_bb[j] > @int13[k] and @st_bb[j] < @int13[m] and
+                    ((uint8(@st_bb[j] + 2) == 0xFE and uint8(@st_bb[j] + 4) != 0x55) or
+                     (uint8(@st_bb[j] + 2) == 0xFF and uint8(@st_bb[j] + 4) != 0xAA))
+                  )
+                )
+              )
+            )
+        }
+  - id: dos-int13-pair-brackets-absolute-word-signature
+    desc: Non-55AA word stored at buffer+1FEh
+    crit: component
+    conf: 0.96
+    if:
+      type: yara
+      source: |
+        rule dos_int13_absolute_word_store {
+          strings:
+            $int13 = { CD 13 }
+            $bx = { BB ?? ?? }
+            $st_w = { C7 06 ?? ?? ?? ?? }
+          condition:
+            for any k in (1..#int13) : (
+              for any m in (k + 1 .. #int13) : (
+                @int13[m] - @int13[k] <= 96 and
+                for any i in (1..#bx) : (
+                  @bx[i] < @int13[k] and @int13[k] - @bx[i] <= 32 and
+                  for any j in (1..#st_w) : (
+                    @st_w[j] > @int13[k] and @st_w[j] < @int13[m] and
+                    uint16(@st_w[j] + 2) == uint16(@bx[i] + 1) + 0x1FE and
+                    uint16(@st_w[j] + 4) != 0xAA55
+                  )
+                )
+              )
+            )
+        }
+  - id: dos-int13-pair-brackets-absolute-byte-signature
+    desc: Wrong byte stored at buffer signature
+    crit: component
+    conf: 0.96
+    if:
+      type: yara
+      source: |
+        rule dos_int13_absolute_byte_store {
+          strings:
+            $int13 = { CD 13 }
+            $bx = { BB ?? ?? }
+            $st_b = { C6 06 ?? ?? ?? }
+          condition:
+            for any k in (1..#int13) : (
+              for any m in (k + 1 .. #int13) : (
+                @int13[m] - @int13[k] <= 96 and
+                for any i in (1..#bx) : (
+                  @bx[i] < @int13[k] and @int13[k] - @bx[i] <= 32 and
+                  for any j in (1..#st_b) : (
+                    @st_b[j] > @int13[k] and @st_b[j] < @int13[m] and
+                    ((uint16(@st_b[j] + 2) == uint16(@bx[i] + 1) + 0x1FE and uint8(@st_b[j] + 4) != 0x55) or
+                     (uint16(@st_b[j] + 2) == uint16(@bx[i] + 1) + 0x1FF and uint8(@st_b[j] + 4) != 0xAA))
+                  )
+                )
+              )
+            )
+        }
+  - id: dos-int13-pair-brackets-zeroed-signature-word
+    desc: Zeroed AX stored at buffer+1FEh
+    crit: component
+    conf: 0.96
+    if:
+      type: yara
+      source: |
+        rule dos_int13_zero_ax_signature_store {
+          strings:
+            $int13 = { CD 13 }
+            $bx = { BB ?? ?? }
+            $st_ax = { ( 31 C0 | 33 C0 | 29 C0 | 2B C0 ) [0-6] A3 ?? ?? }
+          condition:
+            for any k in (1..#int13) : (
+              for any m in (k + 1 .. #int13) : (
+                @int13[m] - @int13[k] <= 96 and
+                for any i in (1..#bx) : (
+                  @bx[i] < @int13[k] and @int13[k] - @bx[i] <= 32 and
+                  for any j in (1..#st_ax) : (
+                    @st_ax[j] > @int13[k] and @st_ax[j] < @int13[m] and
+                    uint16(@st_ax[j] + !st_ax[j] - 2) == uint16(@bx[i] + 1) + 0x1FE
+                  )
+                )
+              )
+            )
+        }
+
+  - id: dos-early-int13-writes-chs-first-sector
+    desc: Early INT 13h writes CHS first sector
+    crit: component
+    conf: 0.95
+    if:
+      type: yara
+      source: |
+        rule dos_early_int13_first_sector_write {
+          strings:
+            $fn = { ( B8 01 03 | B4 03 [0-6] B0 01 | B0 01 [0-6] B4 03 ) }
+            $cx = { ( B9 01 00 | 31 C9 41 | 33 C9 41 | B1 01 [0-6] ( B5 00 | 30 ED | 32 ED ) | ( B5 00 | 30 ED | 32 ED ) [0-6] B1 01 ) }
+            $dh = { ( 31 D2 | 33 D2 | BA ?? 00 | B6 00 | 30 F6 | 32 F6 ) }
+            $int13 = { CD 13 }
+          condition:
+            #int13 > 0 and @int13[1] >= 8 and @int13[1] <= 256 and
+            $fn in (@int13[1] - 32 .. @int13[1]) and
+            $cx in (@int13[1] - 32 .. @int13[1]) and
+            $dh in (@int13[1] - 32 .. @int13[1])
+        }
+  - id: dos-early-int13-buffer-carries-boot-image
+    desc: Early INT 13h buffer ends in 55AAh
+    crit: component
+    conf: 0.95
+    if:
+      type: yara
+      source: |
+        rule dos_early_int13_embedded_boot_image {
+          strings:
+            $bx = { BB ?? ?? }
+            $int13 = { CD 13 }
+          condition:
+            #int13 > 0 and
+            for any i in (1 .. #bx) : (
+              @bx[i] < @int13[1] and @int13[1] - @bx[i] <= 32 and
+              uint16(@bx[i] + 1) >= 0x100 + @int13[1] + 2 and
+              uint16(@bx[i] + 1) + 0x100 <= filesize and
+              uint16be(uint16(@bx[i] + 1) + 0xFE) == 0x55AA and
+              uint8(uint16(@bx[i] + 1) - 0x100) != 0xEB and
+              uint8(uint16(@bx[i] + 1) - 0x100) != 0xE9
+            )
+        }
+  - id: dos-read-or-input-before-first-int13
+    desc: Read or input before first INT 13h
+    crit: component
+    conf: 0.9
+    if:
+      type: yara
+      source: |
+        rule dos_read_or_input_before_first_int13 {
+          strings:
+            $bios_read = { ( B8 ?? ( 02 | 0A | 42 ) | B4 ( 02 | 0A | 42 ) ) [0-28] CD 13 }
+            $dos_input = { ( B4 ( 01 | 06 | 07 | 08 | 0A | 0C | 3F ) | B8 ?? ( 01 | 06 | 07 | 08 | 0A | 0C | 3F ) ) [0-16] CD 21 }
+            $int16 = { CD 16 }
+            $int13 = { CD 13 }
+          condition:
+            #int13 > 0 and (
+              $bios_read in (0 .. @int13[1]) or
+              $dos_input in (0 .. @int13[1]) or
+              $int16 in (0 .. @int13[1])
+            )
+        }
+
+  - id: dos-int13-read-loads-chs-and-fixed-disk
+    desc: INT 13h reads CHS 1, disk 80h
+    crit: component
+    conf: 0.95
+    for: [dos_com, data, static-lib, ole]
+    if:
+      type: yara
+      source: |
+        rule dos_int13_read_chs_fixed_disk {
+          strings:
+            $rd = { ( B8 ?? 02 | B4 02 ) [0-20] CD 13 }
+            $chs = { ( B9 01 00 | 31 C9 41 | 33 C9 41 | ( B5 00 | 30 ED | 32 ED ) [0-6] B1 01 | B1 01 [0-6] ( B5 00 | 30 ED | 32 ED ) ) }
+            $hdd = { ( BA 80 00 | 31 D2 B2 80 | 33 D2 B2 80 | ( B6 00 | 30 F6 | 32 F6 ) [0-6] B2 80 | B2 80 [0-6] ( B6 00 | 30 F6 | 32 F6 ) ) }
+          condition:
+            for any i in (1..#rd) : (
+              for any c in (1..#chs) : ( @chs[c] + 3 <= @rd[i] + !rd[i] and @rd[i] + !rd[i] - @chs[c] <= 32 ) and
+              for any d in (1..#hdd) : ( @hdd[d] + 3 <= @rd[i] + !rd[i] and @rd[i] + !rd[i] - @hdd[d] <= 32 )
+            )
+        }
+  - id: dos-int13-read-moved-byte-transform-write
+    desc: Loaded bytes transformed in loop, rewritten
+    crit: component
+    conf: 0.95
+    for: [dos_com, data, static-lib, ole]
+    if:
+      type: yara
+      source: |
+        rule dos_int13_moved_transform_write {
+          strings:
+            $rd = { ( B8 ?? 02 | B4 02 ) [0-20] CD 13 }
+            $wr = { ( B8 ?? 03 | B4 03 ) [0-20] CD 13 }
+            $chs = { ( B9 01 00 | 31 C9 41 | 33 C9 41 | ( B5 00 | 30 ED | 32 ED ) [0-6] B1 01 | B1 01 [0-6] ( B5 00 | 30 ED | 32 ED ) ) }
+            $xf = { ( 8A ( 04 | 05 | 07 ) ( F6 D0 | F6 D8 | 34 ?? | 04 ?? | 2C ?? | D0 C0 | D0 C8 ) 88 ( 04 | 05 | 07 )
+                   | 8B ( 04 | 05 | 07 ) ( F7 D0 | F7 D8 | 35 ?? ?? | 05 ?? ?? | 2D ?? ?? ) 89 ( 04 | 05 | 07 ) )
+                   [0-8] ( 75 | 72 | 76 | 7C | 7E | E2 ) ( E? | F? ) }
+          condition:
+            for any i in (1..#rd) : (
+              for any k in (1..#xf) : (
+                @xf[k] >= @rd[i] + !rd[i] and @xf[k] - @rd[i] <= 96 and
+                for any j in (1..#wr) : (
+                  @wr[j] >= @xf[k] + !xf[k] and @wr[j] - @xf[k] <= 64 and
+                  for any e in (1..#chs) : ( @chs[e] >= @xf[k] + !xf[k] and @chs[e] + 3 <= @wr[j] + !wr[j] )
+                )
+              )
+            )
+        }
+  - id: dos-int13-read-string-op-transform-write
+    desc: LODS/STOS transform loop before write
+    crit: component
+    conf: 0.95
+    for: [dos_com, data, static-lib, ole]
+    if:
+      type: yara
+      source: |
+        rule dos_int13_string_transform_write {
+          strings:
+            $rd = { ( B8 ?? 02 | B4 02 ) [0-20] CD 13 }
+            $wr = { ( B8 ?? 03 | B4 03 ) [0-20] CD 13 }
+            $chs = { ( B9 01 00 | 31 C9 41 | 33 C9 41 | ( B5 00 | 30 ED | 32 ED ) [0-6] B1 01 | B1 01 [0-6] ( B5 00 | 30 ED | 32 ED ) ) }
+            $xf = { ( AC ( F6 D0 | F6 D8 | 34 ?? | 04 ?? | 2C ?? | D0 C0 | D0 C8 ) AA
+                   | AD ( F7 D0 | F7 D8 | 35 ?? ?? | 05 ?? ?? | 2D ?? ?? ) AB )
+                   [0-8] ( 75 | 72 | 76 | 7C | 7E | E2 ) ( E? | F? ) }
+          condition:
+            for any i in (1..#rd) : (
+              for any k in (1..#xf) : (
+                @xf[k] >= @rd[i] + !rd[i] and @xf[k] - @rd[i] <= 96 and
+                for any j in (1..#wr) : (
+                  @wr[j] >= @xf[k] + !xf[k] and @wr[j] - @xf[k] <= 64 and
+                  for any e in (1..#chs) : ( @chs[e] >= @xf[k] + !xf[k] and @chs[e] + 3 <= @wr[j] + !wr[j] )
+                )
+              )
+            )
+        }
+  - id: dos-int13-read-in-place-immediate-transform-write
+    desc: In-place unary transform loop before write
+    crit: component
+    conf: 0.95
+    for: [dos_com, data, static-lib, ole]
+    if:
+      type: yara
+      source: |
+        rule dos_int13_inplace_transform_write {
+          strings:
+            $rd = { ( B8 ?? 02 | B4 02 ) [0-20] CD 13 }
+            $wr = { ( B8 ?? 03 | B4 03 ) [0-20] CD 13 }
+            $chs = { ( B9 01 00 | 31 C9 41 | 33 C9 41 | ( B5 00 | 30 ED | 32 ED ) [0-6] B1 01 | B1 01 [0-6] ( B5 00 | 30 ED | 32 ED ) ) }
+            $xf = { ( ( F6 | F7 ) ( 14 | 15 | 17 | 1C | 1D | 1F )
+                   | 80 ( 34 | 35 | 37 | 04 | 05 | 07 | 2C | 2D | 2F ) ??
+                   | 81 ( 34 | 35 | 37 | 04 | 05 | 07 | 2C | 2D | 2F ) ?? ??
+                   | ( D0 | D1 ) ( 04 | 05 | 07 | 0C | 0D | 0F ) )
+                   [0-8] ( 75 | 72 | 76 | 7C | 7E | E2 ) ( E? | F? ) }
+          condition:
+            for any i in (1..#rd) : (
+              for any k in (1..#xf) : (
+                @xf[k] >= @rd[i] + !rd[i] and @xf[k] - @rd[i] <= 96 and
+                for any j in (1..#wr) : (
+                  @wr[j] >= @xf[k] + !xf[k] and @wr[j] - @xf[k] <= 64 and
+                  for any e in (1..#chs) : ( @chs[e] >= @xf[k] + !xf[k] and @chs[e] + 3 <= @wr[j] + !wr[j] )
+                )
+              )
+            )
+        }
+  - id: dos-int13-read-register-keyed-transform-write
+    desc: Register-keyed memory loop before write
+    crit: component
+    conf: 0.95
+    for: [dos_com, data, static-lib, ole]
+    if:
+      type: yara
+      source: |
+        rule dos_int13_register_keyed_write {
+          strings:
+            $rd = { ( B8 ?? 02 | B4 02 ) [0-20] CD 13 }
+            $wr = { ( B8 ?? 03 | B4 03 ) [0-20] CD 13 }
+            $chs = { ( B9 01 00 | 31 C9 41 | 33 C9 41 | ( B5 00 | 30 ED | 32 ED ) [0-6] B1 01 | B1 01 [0-6] ( B5 00 | 30 ED | 32 ED ) ) }
+            $xf = { ( 30 | 31 | 00 | 01 | 28 | 29 )
+                   ( 04 | 05 | 07 | 0C | 0D | 0F | 14 | 15 | 17 | 1C | 1D | 1F |
+                     24 | 25 | 27 | 2C | 2D | 2F | 34 | 35 | 37 | 3C | 3D | 3F )
+                   [0-8] ( 75 | 72 | 76 | 7C | 7E | E2 ) ( E? | F? ) }
+          condition:
+            for any i in (1..#rd) : (
+              for any k in (1..#xf) : (
+                @xf[k] >= @rd[i] + !rd[i] and @xf[k] - @rd[i] <= 96 and
+                for any j in (1..#wr) : (
+                  @wr[j] >= @xf[k] + !xf[k] and @wr[j] - @xf[k] <= 64 and
+                  for any e in (1..#chs) : ( @chs[e] >= @xf[k] + !xf[k] and @chs[e] + 3 <= @wr[j] + !wr[j] )
+                )
+              )
+            )
+        }
+
+  - id: dos-tiny-image-reads-disk-file-or-key
+    desc: Disk read, file read or key call
+    crit: component
+    conf: 0.9
+    size_max: 512
+    if:
+      type: yara
+      source: |
+        rule dos_image_reads_disk_file_or_key {
+          strings:
+            $bios_read = { ( B8 ?? ( 02 | 0A | 42 ) | B4 ( 02 | 0A | 42 ) ) [0-28] CD 13 }
+            $dos_read_or_prompt = { ( B4 ( 01 | 06 | 07 | 08 | 0A | 0C | 0F | 14 | 21 | 27 | 3D | 3F ) | B8 ?? ( 01 | 06 | 07 | 08 | 0A | 0C | 0F | 14 | 21 | 27 | 3D | 3F ) ) [0-16] CD 21 }
+            $int25 = { CD 25 }
+            $int16 = { CD 16 }
+          condition:
+            any of them
+        }
 
 composite_rules:
   - id: dos-fixed-disk-write-and-exit
@@ -343,4 +678,3 @@ composite_rules:
       - id: dos-int13-sector-write-exit
       - id: dos-int13-then-dos-exit
       - id: micro-behaviors/process/exit/terminate::dos-terminate-after-disk-service
-

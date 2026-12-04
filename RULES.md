@@ -672,6 +672,8 @@ the file it is part of, spelled as in `for`: the host of an anonymous leaf,
 the archive of a member, or the document an attachment came from.
 `file.encoding` is the encoding chain a leaf was decoded from (`base64+zlib`).
 `file.member` is set on a named member, a file of its own the parent holds.
+`file.sha256` is the lowercase hex digest of the file's bytes. Use it with
+`exact` to name one known file; it says nothing about files like it.
 A leaf with neither is quoted or carved where it lies. The atoms under
 `metadata/file/parent/<group>` name parents that do not run the code they
 carry, and match only quoted leaves: never a decoded one, which is concealed,

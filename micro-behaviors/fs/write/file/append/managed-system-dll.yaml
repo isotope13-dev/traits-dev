@@ -2,35 +2,51 @@ defaults:
   platforms: [windows]
   for: [pe, dll]
 traits:
-  - id: managed-system-dll-random-append-layout
-    desc: System-DLL target with random-byte append code
-    crit: notable
-    conf: 0.97
-    if:
-      type: yara
-      source: |
-        import "pe"
-        import "dotnet"
-        rule managed_system_dll_random_append {
-          strings:
-            $system = { 1F 25 28 ?? ?? ?? 0A 0A }
-            $target = { 72 ?? ?? ?? 70 A2 }
-            $dll1 = "kernel32.dll" wide fullword
-            $dll2 = "ntdll.dll" wide fullword
-            $dll3 = "user32.dll" wide fullword
-            $stream = "FileStream" ascii fullword
-            $random = "NextBytes" ascii fullword
-            $append = { 09 1C 18 73 ?? ?? ?? 0A 13 ?? 00
-                        20 00 04 00 00 8D ?? ?? ?? 01 13 ??
-                        73 ?? ?? ?? 0A 11 ?? 6F ?? ?? ?? 0A 00
-                        11 ?? 11 ?? 16 11 ?? 8E 69 6F ?? ?? ?? 0A }
-          condition:
-            $system and $target and 1 of ($dll*) and
-            $stream and $random and $append and
-            for any s in pe.sections : (
-              s.name == ".text" and
-              @append+51 <= s.raw_data_offset+s.raw_data_size and
-              for any r in (1..#system) : (
+- id: managed-random-1k-buffer-filestream-write-il
+  desc: CLR 1KB random buffer written to FileStream
+  crit: component
+  conf: 0.97
+  if:
+    type: yara
+    source: |
+      rule managed_random_buffer_filestream_write {
+        strings:
+          $append = { 09 1C 18 73 ?? ?? ?? 0A 13 ?? 00
+                20 00 04 00 00 8D ?? ?? ?? 01 13 ??
+                73 ?? ?? ?? 0A 11 ?? 6F ?? ?? ?? 0A 00
+                11 ?? 11 ?? 16 11 ?? 8E 69 6F ?? ?? ?? 0A }
+        condition:
+          for any i in (1..#append) : (
+            uint8(@append[i]+9) == uint8(@append[i]+37) and
+            uint8(@append[i]+22) == uint8(@append[i]+29) and
+            uint8(@append[i]+22) == uint8(@append[i]+39) and
+            uint8(@append[i]+22) == uint8(@append[i]+42)
+          )
+      }
+- id: managed-system-folder-dll-name-before-append
+  desc: System-folder DLL name loaded before append
+  crit: component
+  conf: 0.97
+  if:
+    type: yara
+    source: |
+      import "pe"
+      import "dotnet"
+      rule managed_system_dll_path_before_append {
+        strings:
+          $system = { 1F 25 28 ?? ?? ?? 0A 0A }
+          $target = { 72 ?? ?? ?? 70 A2 }
+          $dll1 = "kernel32.dll" wide fullword
+          $dll2 = "ntdll.dll" wide fullword
+          $dll3 = "user32.dll" wide fullword
+          $append = { 09 1C 18 73 ?? ?? ?? 0A 13 ?? 00
+                20 00 04 00 00 8D ?? ?? ?? 01 13 ??
+                73 ?? ?? ?? 0A 11 ?? 6F ?? ?? ?? 0A 00
+                11 ?? 11 ?? 16 11 ?? 8E 69 6F ?? ?? ?? 0A }
+        condition:
+          for any s in pe.sections : (
+            s.name == ".text" and @append+51 <= s.raw_data_offset+s.raw_data_size and
+            for any r in (1..#system) : (
               @system[r] >= s.raw_data_offset and
               @system[r] < @append and @append-@system[r] < 512 and
               for any t in (1..#target) : (
@@ -41,12 +57,18 @@ traits:
                     @ >= h.offset and @ < h.offset+h.size and
                     h.offset+(uint32(@target[t]+1) & 0xffffff)+1 == @
                   )
-                ) and
-                uint8(@append+9) == uint8(@append+37) and
-                uint8(@append+22) == uint8(@append+29) and
-                uint8(@append+22) == uint8(@append+39) and
-                uint8(@append+22) == uint8(@append+42)
-              )
+                )
               )
             )
-        }
+          )
+      }
+composite_rules:
+- id: managed-system-dll-random-append-layout
+  desc: System-DLL target with random-byte append code
+  crit: notable
+  conf: 0.97
+  all:
+  - id: managed-system-folder-dll-name-before-append
+  - id: managed-random-1k-buffer-filestream-write-il
+  - id: micro-behaviors/fs/file/handle::dotnet-filestream-type-reference
+  - id: micro-behaviors/os/random/prng/stdlib::random-nextbytes

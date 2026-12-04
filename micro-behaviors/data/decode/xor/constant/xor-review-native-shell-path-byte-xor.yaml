@@ -4,41 +4,62 @@ defaults:
   arch: [x86-64]
 
 traits:
-  - id: native-shell-path-byte-xor
-    desc: Byte-XOR decodes the /bin/sh shell path
-    crit: notable
+  # Each byte of a .data string is loaded RIP-relative, XORed with its own
+  # immediate and stored. YARA keeps the address arithmetic and the XOR; the
+  # eight-instruction run in .text is a native hex atom.
+  - id: rip-relative-byte-xor-bin-sh
+    desc: Immediate byte XOR of .data yields /bin/sh
+    crit: component
     conf: 0.99
     if:
       type: yara
       source: |
         import "elf"
-        rule xor_decoded_bin_sh_path {
+        rule rip_relative_byte_xor_bin_sh {
           strings:
-            $d = { 0F B6 05 ?? ?? ?? ?? 34 ?? 88 05 ?? ?? ?? ?? }
+            $d = { 0F B6 05 ?? ?? ?? ?? 34 ?? 88 05 ?? ?? ?? ?? 0F B6 05 }
           condition:
-            elf.machine == elf.EM_X86_64 and
-            for any t in (0..elf.number_of_sections-1) : (
-              elf.sections[t].name == ".text" and
-              for any s in (0..elf.number_of_sections-1) : (
-                elf.sections[s].name == ".data" and
+            for any t in elf.sections : (
+              t.name == ".text" and
+              for any s in elf.sections : (
+                s.name == ".data" and
                 for any i in (1..#d) : (
-                  @d[i] >= elf.sections[t].offset and
-                  @d[i] + 120 <= elf.sections[t].offset + elf.sections[t].size and
-                  elf.sections[t].address + @d[i] - elf.sections[t].offset + 15 + int32(@d[i]+11) >= elf.sections[s].address and
-                  elf.sections[t].address + @d[i] - elf.sections[t].offset + 23 + int32(@d[i]+11) <= elf.sections[s].address + elf.sections[s].size and
-                  for all j in (0..7) : (
-                    uint32(@d[i]+15*j) & 0x00ffffff == 0x0005b60f and
-                    uint8(@d[i]+15*j+7) == 0x34 and
-                    uint16(@d[i]+15*j+9) == 0x0588 and
-                    15*j + int32(@d[i]+15*j+11) == int32(@d[i]+11)+j and
-                    elf.sections[t].address + @d[i] + 15*j - elf.sections[t].offset + 7 + int32(@d[i]+15*j+3) >= elf.sections[s].address and
-                    elf.sections[t].address + @d[i] + 15*j - elf.sections[t].offset + 7 + int32(@d[i]+15*j+3) < elf.sections[s].address + elf.sections[s].size and
-                    (
-                      uint8(elf.sections[s].offset + elf.sections[t].address + @d[i] + 15*j - elf.sections[t].offset + 7 + int32(@d[i]+15*j+3) - elf.sections[s].address) ^
-                      uint8(@d[i]+15*j+8)
-                    ) == ((0x0068732f6e69622f >> (8*j)) & 0xff)
+                  with src = t.address - t.offset + @d[i] + 7 + int32(@d[i]+3) - s.address : (
+                    src >= 0 and src + 8 <= s.size and
+                    for all j in (0..7) : (
+                      15*j + int32(@d[i]+15*j+3) == int32(@d[i]+3) + j and
+                      uint8(s.offset + src + j) ^ uint8(@d[i]+15*j+8) ==
+                        (0x0068732f6e69622f >> (8*j)) & 0xff
+                    )
                   )
                 )
               )
             )
         }
+
+  - id: eight-rip-relative-byte-xor-stores
+    desc: Eight unrolled RIP-relative byte XOR stores
+    crit: component
+    conf: 0.95
+    if:
+      type: hex
+      section: .text
+      pattern: >-
+        0F B6 05 ?? ?? ?? ?? 34 ?? 88 05 ?? ?? ?? ??
+        0F B6 05 ?? ?? ?? ?? 34 ?? 88 05 ?? ?? ?? ??
+        0F B6 05 ?? ?? ?? ?? 34 ?? 88 05 ?? ?? ?? ??
+        0F B6 05 ?? ?? ?? ?? 34 ?? 88 05 ?? ?? ?? ??
+        0F B6 05 ?? ?? ?? ?? 34 ?? 88 05 ?? ?? ?? ??
+        0F B6 05 ?? ?? ?? ?? 34 ?? 88 05 ?? ?? ?? ??
+        0F B6 05 ?? ?? ?? ?? 34 ?? 88 05 ?? ?? ?? ??
+        0F B6 05 ?? ?? ?? ?? 34 ?? 88 05 ?? ?? ?? ??
+
+composite_rules:
+  - id: native-shell-path-byte-xor
+    desc: Byte-XOR decodes the /bin/sh shell path
+    crit: notable
+    conf: 0.99
+    near_bytes: 128
+    all:
+      - id: rip-relative-byte-xor-bin-sh
+      - id: eight-rip-relative-byte-xor-stores

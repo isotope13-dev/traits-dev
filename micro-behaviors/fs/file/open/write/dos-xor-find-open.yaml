@@ -1,0 +1,95 @@
+# XOR-hidden DOS search, read/write open and self-image write code, decoded
+# with the key the real decoder loop uses.
+defaults:
+  for: [dos_com]
+  platforms: [windows, unix]
+  size_max: 65536
+
+traits:
+  - id: dos-xor-find-open-host-code
+    desc: XOR-hidden wildcard search and host open
+    crit: notable
+    conf: 0.99
+    if:
+      type: yara
+      source: |
+        rule dos_xor_find_open_host_code {
+          strings:
+            $decode = { E8 00 00 5F 81 EF ?? ?? B9 ?? ?? 8A 95 ?? ?? 30 95 ?? ?? 47 E2 F9 C3 }
+            $find = "\x33\xc9\xb4\x4e\x8d\x96" xor(1-255)
+            $open = "\xb8\x02\x3d\x8d\x96" xor(1-255)
+          condition:
+            for any d in (1..#decode) : (
+              @decode[d] + 3 >= uint16(@decode[d] + 6) and
+              uint16(@decode[d] + 13) >= uint16(@decode[d] + 17) + uint16(@decode[d] + 9) and
+              with b = @decode[d] + 3 - uint16(@decode[d] + 6),
+                   s = b + uint16(@decode[d] + 17), e = s + uint16(@decode[d] + 9),
+                   k = uint8(b + uint16(@decode[d] + 13)), w = k * 257 : (
+                b + uint16(@decode[d] + 13) < filesize and
+                @find >= s and (uint8(@find) ^ 0x33) == k and
+                with mask = b + (uint16(@find + 6) ^ w) : (
+                  (uint16(mask) ^ w) == 0x2e2a
+                ) and
+                @open > @find and @open + 12 <= e and
+                (uint8(@open) ^ 0xb8) == k and
+                (uint16(@open + 7) ^ w) == 0x21cd and
+                (uint8(@open + 9) ^ k) == 0x93 and
+                (uint16(@open + 10) ^ w) == 0x3fb4
+              )
+            )
+        }
+
+  - id: dos-xor-dta-host-update-open-code
+    desc: XOR body opens DTA name for update
+    for: [dos_com, data]
+    size_max: 4096
+    crit: notable
+    conf: 0.99
+    if:
+      type: yara
+      source: |
+        rule dos_xor_dta_host_update_open_code {
+          meta:
+            filetypes = "dos_com,data"
+          strings:
+            $loop = { B9 ?? 00 BE 08 01 80 34 ?? 46 E2 FA B1 ?? CD 21 C3 }
+            $inc = "\xfe\x06" xor(1-255)
+            $open = "\xba\x9e\x00\xb8\x02\x3d\xcd\x21\x93\xeb" xor(1-255)
+          condition:
+            for any i in (1..#loop) : (
+              with l = @loop[i], k = uint8(@loop[i] + 8) : (
+                l < 240 and l == 8 + uint16(6) and uint16(l + 1) == l - 8 and
+                uint8(l + 13) >= l + 17 and uint8(l + 13) <= filesize and
+                $inc at 8 and (uint16(8) ^ (k * 257)) == 0x06fe and
+                (uint16(10) ^ (k * 257)) == l + 0x108 and
+                $open at 12 and (uint8(12) ^ 0xba) == k and
+                23 + (uint8(22) ^ k) == l - 5
+              )
+            )
+        }
+
+  - id: dos-xor-com-mask-image-write-code
+    desc: XOR body holds COM mask, writes image
+    for: [dos_com, data]
+    size_max: 4096
+    crit: notable
+    conf: 0.99
+    if:
+      type: yara
+      source: |
+        rule dos_xor_com_mask_image_write_code {
+          meta:
+            filetypes = "dos_com,data"
+          strings:
+            $loop = { B9 ?? 00 BE 08 01 80 34 ?? 46 E2 FA B1 ?? CD 21 C3 }
+            $write = "\xb4\x40\xba\x00\x01" xor(1-255)
+            $mask = "*.COM\x00" xor(1-255)
+          condition:
+            for any i in (1..#loop) : (
+              with l = @loop[i], k = uint8(@loop[i] + 8), m = uint16(3) - 0x100 : (
+                l < 240 and l == 8 + uint16(6) and uint16(l + 1) == l - 8 and
+                m >= 23 and m + 6 <= l - 5 and $mask at m and (uint8(m) ^ 0x2a) == k and
+                $write at l - 5 and (uint8(l - 5) ^ 0xb4) == k
+              )
+            )
+        }

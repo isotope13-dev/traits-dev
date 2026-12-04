@@ -1,50 +1,39 @@
 # Full decoded content is verified from a referenced buffer and decoder.
 # Affine multiplier and addend are read from code, not specimen constants.
+# YARA keeps the rotate-XOR arithmetic and the LEA/CALL binding to the
+# buffer and decoder; the decoder prologue and key step are native atoms.
 defaults:
-  platforms:
-  - windows
-  for:
-  - pe
-  - dll
-  arch:
-  - x86-64
+  platforms: [windows]
+  for: [pe, dll]
+  arch: [x86-64]
   crit: notable
+
 traits:
-- id: rotate-xor-open-session-name
-  desc: Rotate-XOR concealed AmsiOpenSession name
-  conf: 0.99
-  if:
-    type: yara
-    source: |-
-      import "pe"
-      rule rotate_xor_open_session_name {
-        strings:
-          $key = { 0F B6 C0 6B C0 ?? 05 ?? ?? ?? ?? 25 FF 00 00 00 }
-          $source = { 48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? }
-          $decoder = { 56 48 83 EC 40 48 89 54 24 38 48 89 4C 24 30 48 8B 74 24 30 }
-        condition:
-          pe.is_64bit() and all of them and
-          for any k in (1..#key) : (
-            for any c in (1..#source) : (
-              for any s in (0..pe.number_of_sections-1) : (
-                pe.sections[s].characteristics & pe.SECTION_MEM_EXECUTE != 0 and
-                @key[k] >= pe.sections[s].raw_data_offset and
-                @key[k]+!key[k] <= pe.sections[s].raw_data_offset+pe.sections[s].raw_data_size and
-                @source[c] >= pe.sections[s].raw_data_offset and
-                @source[c]+!source[c] <= pe.sections[s].raw_data_offset+pe.sections[s].raw_data_size and
-                with source_rva = pe.sections[s].virtual_address + @source[c] - pe.sections[s].raw_data_offset,
-                     data = pe.rva_to_offset(source_rva+7+int32(@source[c]+3)),
-                     decoder = pe.rva_to_offset(source_rva+12+int32(@source[c]+8)) : (
-                  for any d in (1..#decoder) : (
-                    @decoder[d] == decoder and uint8(decoder+34) >= 16 and
+  - id: rotate-xor-open-session-decode
+    desc: Rotate-XOR bytes decode to AmsiOpenSession
+    crit: component
+    conf: 0.99
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule rotate_xor_open_session_name {
+          strings:
+            $k = { 0F B6 C0 6B C0 ?? 05 ?? ?? ?? ?? 25 FF 00 00 00 }
+            $s = { 48 8D 0D ?? ?? ?? ?? E8 }
+          condition:
+            for any c in (1..#s) : (
+              for any x in pe.sections : (
+                @s[c] >= x.raw_data_offset and @s[c] < x.raw_data_offset + x.raw_data_size and
+                with r = x.virtual_address + @s[c] - x.raw_data_offset,
+                     d = pe.rva_to_offset(r + 7 + int32(@s[c] + 3)),
+                     f = pe.rva_to_offset(r + 12 + int32(@s[c] + 8)) : (
+                  uint32(f) == 0xEC834856 and uint8(f + 34) >= 16 and
+                  for any k in (1..#k) : (
                     for all j in (0..15) : (
-                      with index = j+0,
-                           byte = uint8(data+(j+0)*1) : (
-                        with rotated = ((byte >> ((index%7)+1)) | (byte << (8-((index%7)+1)))) & 255 : (
-                          with decoded = rotated ^ ((index*uint8(@key[k]+5)+uint32(@key[k]+7)) & 255) : (
-                            (j >= 0 and j < 8 and decoded == ((0x6e65704f69736d41 >> ((j%8)*8)) & 255)) or
-                                  (j >= 8 and j < 16 and decoded == ((0x6e6f6973736553 >> ((j%8)*8)) & 255))
-                          )
+                      with i = j, n = i % 7 + 1 : (
+                        with p = (((uint8(d + i) >> n) | (uint8(d + i) << (8 - n))) ^ (i * uint8(@k[k] + 5) + uint32(@k[k] + 7))) & 255 : (
+                          p == ((j \ 8 * 0x006e6f6973736553 + (1 - j \ 8) * 0x6e65704f69736d41) >> j % 8 * 8) & 255
                         )
                       )
                     )
@@ -52,5 +41,13 @@ traits:
                 )
               )
             )
-          )
-      }
+        }
+
+composite_rules:
+  - id: rotate-xor-open-session-name
+    desc: Rotate-XOR concealed AmsiOpenSession name
+    conf: 0.99
+    all:
+      - id: rotate-xor-open-session-decode
+      - id: metadata/binary/instruction/sequence/integer-transform::x64-masked-imul-add-key-step
+      - id: metadata/binary/instruction/sequence/stack::x64-rsi-argument-spill-prologue

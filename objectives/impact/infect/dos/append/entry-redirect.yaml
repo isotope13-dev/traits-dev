@@ -29,49 +29,6 @@ traits:
             uint16(1) + 3 < filesize
         }
 
-  # CALL/POP BP establishes a file-relative image base. Bind EOF-3 to
-  # header+1, require E9 at that header, and bind the subsequent EOF write
-  # to an image range containing the relocation code. Addresses, body size,
-  # marker byte and optional processing before the append are not identities.
-  - id: com-relocated-four-byte-entry-append
-    desc: Redirects COM entry and appends own image
-    crit: suspicious
-    conf: 0.98
-    if:
-      type: yara
-      source: |
-        rule com_relocated_four_byte_entry_append {
-          strings:
-            $base = { E8 00 00 5D 81 ED ?? ?? }
-            $rewrite = { B8 02 42 (2B|33|31) C9 99 CD 21
-                         2D 03 00 89 86 ?? ??
-                         B8 00 42 (2B|33|31) C9 99 CD 21
-                         B8 00 40 B9 04 00 8D 96 ?? ?? CD 21 }
-            $append = { B8 02 42 (2B|33|31) C9 99 CD 21
-                        [0-32] B4 40 B9 ?? ?? 8D 96 ?? ?? CD 21 }
-            $body = { B4 40 B9 ?? ?? 8D 96 ?? ?? CD 21 }
-          condition:
-            for any b in (1..#base) : (
-              uint16(@base[b] + 6) == @base[b] + 3 and
-              for any r in (1..#rewrite) : (
-                @rewrite[r] > @base[b] and @rewrite[r] < @base[b] + 4096 and
-                uint16(@rewrite[r] + 13) == uint16(@rewrite[r] + 31) + 1 and
-                uint8(uint16(@rewrite[r] + 31)) == 0xE9 and
-                for any a in (1..#append) : (
-                  @append[a] >= @rewrite[r] + !rewrite[r] and
-                  @append[a] < @rewrite[r] + !rewrite[r] + 32 and
-                  for any w in (1..#body) : (
-                    @body[w] >= @append[a] + 8 and
-                    @body[w] + !body[w] == @append[a] + !append[a] and
-                    uint16(@body[w] + 7) <= @base[b] and
-                    uint16(@body[w] + 7) + uint16(@body[w] + 3) > @base[b] + !base[b] and
-                    uint16(@body[w] + 7) + uint16(@body[w] + 3) <= filesize
-                  )
-                )
-              )
-            )
-        }
-
   # DTA-length variant: subtract the three-byte entry jump length, store
   # its displacement at header+1, seek to BOF and write that header, then
   # seek to EOF and append code. Bind the write source to the displacement
@@ -96,61 +53,6 @@ traits:
               uint16(@rewrite[r] + 23) >= 0x100 and
               uint16(@rewrite[r] + 5) == uint16(@rewrite[r] + 23) + 1 and
               uint8(uint16(@rewrite[r] + 23) - 0x100) == 0xE9
-            )
-        }
-
-  # DTA-length variant: subtract the three-byte entry jump length, store
-  # its displacement at header+1, append code at EOF, seek to BOF and write
-  # that header. Bind the write source to the displacement store and require
-  # E9 in that source buffer; lengths and addresses vary. The DI-buffer form
-  # allows a generated body between displacement calculation and append;
-  # its four-byte header includes a marker after the three-byte entry jump.
-  - id: com-bp-append-then-entry-jump
-    desc: Appends code then writes COM entry jump
-    crit: suspicious
-    conf: 0.98
-    if:
-      type: yara
-      source: |
-        rule com_bp_append_then_entry_jump {
-          strings:
-            $calc1 = { 2D 03 00 89 86 ?? ?? }
-            $calc2 = { 2D 03 00 3E 89 86 ?? ?? }
-            $append = { B4 40 (B9 ?? ?? 8D 96 ?? ??|8D 96 ?? ?? B9 ?? ??) CD 21 }
-            $rewind = { B8 00 42 [0-6] CD 21 }
-            $write_entry = { B4 40 B9 (03|04) 00 8D 96 ?? ?? CD 21 }
-            $append_di = { B4 40 8B D7 CD 21 B8 00 42
-                            (2B|33|31) C9 (2B|33|31) D2 CD 21 }
-          condition:
-            for any w in (1..#write_entry) : (
-              @write_entry[w] < 4096 and
-              uint16(@write_entry[w] + 7) >= 0x100 and
-              uint8(uint16(@write_entry[w] + 7) - 0x100) == 0xE9 and
-              (for any a in (1..#append) : (
-                @append[a] < @write_entry[w] and
-                @append[a] > @write_entry[w] - 64 and
-                for any r in (1..#rewind) : (
-                  @rewind[r] > @append[a] and @rewind[r] < @write_entry[w] and
-                  (
-                    for any c in (1..#calc1) : (
-                      @calc1[c] < @append[a] and @calc1[c] > @append[a] - 32 and
-                      uint16(@calc1[c] + 5) == uint16(@write_entry[w] + 7) + 1
-                    ) or
-                    for any c in (1..#calc2) : (
-                      @calc2[c] < @append[a] and @calc2[c] > @append[a] - 32 and
-                      uint16(@calc2[c] + 6) == uint16(@write_entry[w] + 7) + 1
-                    )
-                  )
-                )
-              ) or
-              for any a in (1..#append_di) : (
-                @write_entry[w] == @append_di[a] + !append_di[a] and
-                for any c in (1..#calc1) : (
-                  @calc1[c] < @append_di[a] and
-                  @calc1[c] > @append_di[a] - 96 and
-                  uint16(@calc1[c] + 5) == uint16(@write_entry[w] + 7) + 1
-                )
-              ))
             )
         }
 
@@ -360,6 +262,111 @@ traits:
             )
         }
 
+  - id: com-bp-entry-write-holds-length-jump
+    desc: COM entry write holds E9 from length
+    crit: component
+    conf: 0.97
+    if:
+      type: yara
+      source: |
+        rule com_bp_entry_jump_from_length {
+          strings:
+            $calc1 = { 2D 03 00 89 86 ?? ?? }
+            $calc2 = { 2D 03 00 3E 89 86 ?? ?? }
+            $write_entry = { B4 40 B9 (03|04) 00 8D 96 ?? ?? CD 21 }
+          condition:
+            for any w in (1..#write_entry) : (
+              @write_entry[w] < 4096 and
+              uint16(@write_entry[w] + 7) >= 0x100 and
+              uint8(uint16(@write_entry[w] + 7) - 0x100) == 0xE9 and
+              (
+                for any c in (1..#calc1) : (
+                  @calc1[c] < @write_entry[w] and @calc1[c] + 128 > @write_entry[w] and
+                  uint16(@calc1[c] + 5) == uint16(@write_entry[w] + 7) + 1
+                ) or
+                for any c in (1..#calc2) : (
+                  @calc2[c] < @write_entry[w] and @calc2[c] + 128 > @write_entry[w] and
+                  uint16(@calc2[c] + 6) == uint16(@write_entry[w] + 7) + 1
+                )
+              )
+            )
+        }
+  - id: com-bp-append-rewind-before-entry-write
+    desc: Appends, rewinds, then writes entry
+    crit: component
+    conf: 0.97
+    if:
+      type: yara
+      source: |
+        rule com_bp_append_rewind_then_write {
+          strings:
+            $append = { B4 40 (B9 ?? ?? 8D 96 ?? ??|8D 96 ?? ?? B9 ?? ??) CD 21 }
+            $rewind = { B8 00 42 [0-6] CD 21 }
+            $append_di = { B4 40 8B D7 CD 21 B8 00 42 (2B|33|31) C9 (2B|33|31) D2 CD 21 }
+            $write_entry = { B4 40 B9 (03|04) 00 8D 96 ?? ?? CD 21 }
+          condition:
+            for any w in (1..#write_entry) : (
+              for any a in (1..#append) : (
+                @append[a] < @write_entry[w] and @append[a] + 64 > @write_entry[w] and
+                for any r in (1..#rewind) : (
+                  @rewind[r] > @append[a] and @rewind[r] < @write_entry[w]
+                )
+              ) or
+              for any a in (1..#append_di) : (
+                @write_entry[w] == @append_di[a] + !append_di[a]
+              )
+            )
+        }
+
+  - id: com-delta-base-four-byte-jump-rewrite
+    desc: Delta base then four-byte entry rewrite
+    crit: component
+    conf: 0.97
+    if:
+      type: yara
+      source: |
+        rule com_delta_base_entry_rewrite {
+          strings:
+            $base = { E8 00 00 5D 81 ED ?? ?? }
+            $rewrite = { B8 02 42 (2B|33|31) C9 99 CD 21 2D 03 00 89 86 ?? ??
+                         B8 00 42 (2B|33|31) C9 99 CD 21 B8 00 40 B9 04 00 8D 96 ?? ?? CD 21 }
+          condition:
+            for any b in (1..#base) : (
+              uint16(@base[b] + 6) == @base[b] + 3 and
+              for any r in (1..#rewrite) : (
+                @rewrite[r] > @base[b] and @rewrite[r] < @base[b] + 4096 and
+                uint16(@rewrite[r] + 13) == uint16(@rewrite[r] + 31) + 1 and
+                uint8(uint16(@rewrite[r] + 31)) == 0xE9
+              )
+            )
+        }
+  - id: com-delta-base-inside-appended-image
+    desc: Appended write spans the delta base
+    crit: component
+    conf: 0.97
+    if:
+      type: yara
+      source: |
+        rule com_append_write_covers_delta_base {
+          strings:
+            $base = { E8 00 00 5D 81 ED ?? ?? }
+            $append = { B8 02 42 (2B|33|31) C9 99 CD 21 [0-32] B4 40 B9 ?? ?? 8D 96 ?? ?? CD 21 }
+            $body = { B4 40 B9 ?? ?? 8D 96 ?? ?? CD 21 }
+          condition:
+            for any b in (1..#base) : (
+              for any a in (1..#append) : (
+                @append[a] > @base[b] and @append[a] < @base[b] + 4200 and
+                for any w in (1..#body) : (
+                  @body[w] >= @append[a] + 8 and
+                  @body[w] + !body[w] == @append[a] + !append[a] and
+                  uint16(@body[w] + 7) <= @base[b] and
+                  uint16(@body[w] + 7) + uint16(@body[w] + 3) > @base[b] + !base[b] and
+                  uint16(@body[w] + 7) + uint16(@body[w] + 3) <= filesize
+                )
+              )
+            )
+        }
+
 composite_rules:
   - id: dos-com-goat-appended-polymorphic-virus-body
     desc: COM goat jumps to polymorphic anti-emulator body
@@ -424,3 +431,29 @@ composite_rules:
       - id: com-saved-handle-five-byte-entry-append
       - id: micro-behaviors/fs/search/command::dos-int21-find-first-call
       - id: micro-behaviors/fs/search/command::dos-int21-find-next
+
+  # DTA-length variant: subtract the three-byte entry jump length, store
+  # its displacement at header+1, append code at EOF, seek to BOF and write
+  # that header. Bind the write source to the displacement store and require
+  # E9 in that source buffer; lengths and addresses vary. The DI-buffer form
+  # allows a generated body between displacement calculation and append;
+  # its four-byte header includes a marker after the three-byte entry jump.
+  - id: com-bp-append-then-entry-jump
+    desc: Appends code then writes COM entry jump
+    crit: suspicious
+    conf: 0.96
+    all:
+    - id: com-bp-entry-write-holds-length-jump
+    - id: com-bp-append-rewind-before-entry-write
+
+  # CALL/POP BP establishes a file-relative image base. Bind EOF-3 to
+  # header+1, require E9 at that header, and bind the subsequent EOF write
+  # to an image range containing the relocation code. Addresses, body size,
+  # marker byte and optional processing before the append are not identities.
+  - id: com-relocated-four-byte-entry-append
+    desc: Redirects COM entry and appends own image
+    crit: suspicious
+    conf: 0.96
+    all:
+    - id: com-delta-base-four-byte-jump-rewrite
+    - id: com-delta-base-inside-appended-image

@@ -12,84 +12,64 @@ traits:
       type: literal
       regex: '^OnvifUser\s+-[ul]$'
 
-  # Go map fields are not projected correctly by the current flow producer
-  # ("command" becomes a "string" field). Proximity cannot bind a range
-  # variable to the RPC argument, so use the source structure for this join.
-  - id: go-onvif-console-command-dispatch
-    desc: Passes ONVIF dump commands to console RPC
-    crit: suspicious
-    conf: 0.98
+  # Go map fields are not projected correctly by the flow producer ("command"
+  # becomes a "string" field), so the source structure binds the argument.
+  - id: go-console-run-literal-onvif-dump
+    desc: Console RPC sends a literal ONVIF dump
+    crit: component
+    conf: 0.96
     if:
       type: tree-sitter
+      language: go
       query: |
-        ((statement_list
-          (short_var_declaration
-            left: (expression_list (identifier) @commands)
-            right: (expression_list (composite_literal
-              type: (slice_type element: (type_identifier) @element)
-              body: (literal_value (literal_element
-                [(interpreted_string_literal) (raw_string_literal)] @dump)))))
-          . (for_statement
-            (range_clause left: (expression_list (identifier) (identifier) @command)
-              right: (identifier) @commands_used)
-            body: (block (statement_list . (var_declaration)* .
-              (for_statement body: (block (statement_list . (var_declaration)* .
-                (short_var_declaration right: (expression_list
-                  (call_expression
-                    function: (selector_expression field: (field_identifier) @rpc)
-                    arguments: (argument_list
-                      [(interpreted_string_literal) (raw_string_literal)] @method
-                      (composite_literal body: (literal_value
-                        (keyed_element
-                          key: (literal_element [(interpreted_string_literal) (raw_string_literal)] @key)
-                          value: (literal_element (identifier) @command_used)))))) @evidence)))))))))
-          (#eq? @element "string")
-          (#match? @dump "^[\"`]OnvifUser[ \\t]+-[ul][\"`]$")
-          (#eq? @commands @commands_used) (#eq? @command @command_used)
-          (#match? @rpc "^CallT?$")
-          (#match? @method "^[\"`]console[.]runCmd[\"`]$")
-          (#match? @key "^[\"`]command[\"`]$"))
-        ((statement_list
-          (short_var_declaration
-            left: (expression_list (identifier) @commands)
-            right: (expression_list (composite_literal
-              type: (slice_type element: (type_identifier) @element)
-              body: (literal_value (literal_element
-                [(interpreted_string_literal) (raw_string_literal)] @dump)))))
-          . (for_statement
-            (range_clause left: (expression_list (identifier) (identifier) @command)
-              right: (identifier) @commands_used)
-            body: (block (statement_list . (var_declaration)* .
-              (short_var_declaration right: (expression_list
-                (call_expression
-                  function: (selector_expression field: (field_identifier) @rpc)
-                  arguments: (argument_list
-                    [(interpreted_string_literal) (raw_string_literal)] @method
-                    (composite_literal body: (literal_value
-                      (keyed_element
-                        key: (literal_element [(interpreted_string_literal) (raw_string_literal)] @key)
-                        value: (literal_element (identifier) @command_used)))))) @evidence))))))
-          (#eq? @element "string")
-          (#match? @dump "^[\"`]OnvifUser[ \\t]+-[ul][\"`]$")
-          (#eq? @commands @commands_used) (#eq? @command @command_used)
-          (#match? @rpc "^CallT?$")
-          (#match? @method "^[\"`]console[.]runCmd[\"`]$")
-          (#match? @key "^[\"`]command[\"`]$"))
-
         ((call_expression
           function: (selector_expression field: (field_identifier) @rpc)
-          arguments: (argument_list
-            [(interpreted_string_literal) (raw_string_literal)] @method
-            (composite_literal body: (literal_value
-              (keyed_element
-                key: (literal_element [(interpreted_string_literal) (raw_string_literal)] @key)
-                value: (literal_element [(interpreted_string_literal) (raw_string_literal)] @dump)))))) @evidence
-          (#match? @rpc "^CallT?$")
-          (#match? @method "^[\"`]console[.]runCmd[\"`]$")
-          (#match? @key "^[\"`]command[\"`]$")
+          arguments: (argument_list (_) @method (composite_literal body: (literal_value (keyed_element
+            key: (literal_element (_) @key) value: (literal_element (_) @dump)))))) @evidence
+          (#match? @rpc "^CallT?$") (#match? @method "^[\"`]console[.]runCmd[\"`]$")
+          (#match? @key "^[\"`]command[\"`]$") (#match? @dump "^[\"`]OnvifUser[ \\t]+-[ul][\"`]$"))
+
+  # Ranged form: the dump slice is looped over, and the loop value is the
+  # command argument, either directly or inside one retry loop.
+  - id: go-console-run-ranged-onvif-dump
+    desc: Console RPC sends ranged ONVIF dumps
+    crit: component
+    conf: 0.96
+    if:
+      type: tree-sitter
+      language: go
+      query: |
+        ((statement_list
+          (short_var_declaration left: (expression_list (identifier) @commands)
+            right: (expression_list (composite_literal type: (slice_type)
+              body: (literal_value (literal_element (_) @dump)))))
+          . (for_statement
+            (range_clause left: (expression_list (identifier) (identifier) @command) right: (identifier) @ranged)
+            body: (block (statement_list . (var_declaration)* . [
+              (short_var_declaration right: (expression_list (call_expression
+              function: (selector_expression field: (field_identifier) @rpc)
+              arguments: (argument_list (_) @method (composite_literal body: (literal_value (keyed_element
+                key: (literal_element (_) @key) value: (literal_element (identifier) @sent)))))) @evidence))
+              (for_statement body: (block (statement_list . (var_declaration)* . (short_var_declaration right: (expression_list (call_expression
+              function: (selector_expression field: (field_identifier) @rpc)
+              arguments: (argument_list (_) @method (composite_literal body: (literal_value (keyed_element
+                key: (literal_element (_) @key) value: (literal_element (identifier) @sent)))))) @evidence)))))
+            ]))))
+          (#eq? @commands @ranged) (#eq? @command @sent) (#match? @rpc "^CallT?$")
+          (#match? @method "^[\"`]console[.]runCmd[\"`]$") (#match? @key "^[\"`]command[\"`]$")
           (#match? @dump "^[\"`]OnvifUser[ \\t]+-[ul][\"`]$"))
 
 composite_rules:
+  - id: go-onvif-console-command-dispatch
+    desc: Passes ONVIF dump commands to console RPC
+    crit: suspicious
+    conf: 0.96
+    all:
+      - id: onvif-user-dump-command
+    any:
+      - id: go-console-run-literal-onvif-dump
+      - id: go-console-run-ranged-onvif-dump
+
   # The RPC console is explicitly asked to run the credential-dump command;
   # unrelated OnvifUser prose and generic console clients are insufficient.
   - id: go-onvif-console-credential-extraction
@@ -97,7 +77,6 @@ composite_rules:
     crit: hostile
     conf: 0.98
     all:
-      - id: onvif-user-dump-command
       - id: micro-behaviors/communications/rpc::go-dahua-console-run-command
       - id: go-onvif-console-command-dispatch
     any:

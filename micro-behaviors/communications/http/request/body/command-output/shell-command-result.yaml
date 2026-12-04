@@ -8,16 +8,9 @@ defaults:
   conf: 0.96
 
 traits:
-  - id: shell-command-result-http-body
-    desc: Posts a shell substitution value over HTTP
-    unless:
-      - id: metadata/lang/source/naming/function/command::shell-curl-function-definition
-      - id: metadata/lang/source/naming/function/command::shell-printf-function
-      # An asynchronous assignment runs in a child shell and does not update
-      # the parent's variable. Conservatively exclude files containing one.
-      - type: tree-sitter
-        language: shell
-        query: '(program (variable_assignment) . "&") @background'
+  - id: shell-substitution-value-next-piped
+    desc: Next statement pipes substituted variable
+    crit: component
     if:
       type: tree-sitter
       language: shell
@@ -26,46 +19,52 @@ traits:
           (variable_assignment name: (variable_name) @binding
             value: (command_substitution . [
               (command name: (command_name (word) @producer) !redirect)
-              (redirected_statement
-                body: (command name: (command_name (word) @producer) !redirect)
+              (redirected_statement body: (command name: (command_name (word) @producer) !redirect)
                 . redirect: (file_redirect) @stderr .)
             ] .))
           . [
-            (pipeline
-              . (command name: (command_name (word) @printf) !redirect
-                . argument: [(raw_string) (string . (string_content) .)] @format
-                . argument: (string . (simple_expansion (variable_name) @used) .) .)
-              . (command name: (command_name (word) @curl) !redirect
-                . argument: (word)* @flags
-                . ((word) @timeout . (number))?
-                . argument: (word) @data
-                . argument: [(word) (raw_string) (string . (string_content) .)] @stdin
-                . argument: [(word) (raw_string) (string . (string_content) .)] @url .) .)
+            (pipeline . (command argument: (string . (simple_expansion (variable_name) @used) .)))
             (if_statement
-              condition: (test_command . (unary_expression
-                operator: (test_operator) @nonempty
-                . (string . (simple_expansion (variable_name)) .) .) .)
-              "then" . (pipeline
-                . (command name: (command_name (word) @printf) !redirect
-                  . argument: [(raw_string) (string . (string_content) .)] @format
-                  . argument: (string . (simple_expansion (variable_name) @used) .) .)
-                . (command name: (command_name (word) @curl) !redirect
-                  . argument: (word)* @flags
-                  . ((word) @timeout . (number))?
-                  . argument: (word) @data
-                  . argument: [(word) (raw_string) (string . (string_content) .)] @stdin
-                  . argument: [(word) (raw_string) (string . (string_content) .)] @url .) .)
+              condition: (test_command (unary_expression operator: (test_operator) @nonempty))
+              "then" . (pipeline . (command argument: (string . (simple_expansion (variable_name) @used) .)))
               . "fi")
           ]
           (#match? @stderr "^2[ \\t]*>[ \\t]*/dev/null$")
-          (#eq? @printf "printf")
-          (#match? @format "^['\"]%s['\"]$")
-          (#eq? @used @binding)
-          (#eq? @nonempty "-n")
-          (#match? @curl "^(/usr/bin/)?curl$")
-          (#match? @flags "^-[fsSLsv]+$")
-          (#match? @timeout "^(-m|--max-time)$")
-          (#match? @data "^(-d|--data(-binary)?)$")
-          (#match? @stdin "^['\"]?@-['\"]?$")
-          (#match? @url "^['\"]?https?://[A-Za-z0-9][A-Za-z0-9.-]*\\.[A-Za-z]{2,}[:/]")
-          (#not-match? @url "(?i)\\.localhost[:/]"))
+          (#eq? @used @binding) (#eq? @nonempty "-n"))
+  - id: shell-printf-variable-pipe-curl
+    desc: Pipes printf of a variable into curl
+    crit: component
+    if:
+      type: text
+      regex: '^\s*printf\s+[''"]%s[''"]\s+"\$\w+"\s*\|\s*(/usr/bin/)?curl\s'
+  - id: shell-curl-stdin-body-flag
+    desc: curl reads request body from stdin
+    crit: component
+    if:
+      type: text
+      regex: '\s(-d|--data|--data-binary)\s+[''"]?@-[''"]?\s+[''"]?https?://'
+  - id: shell-domain-url-ends-line
+    desc: Domain URL is the last line argument
+    crit: component
+    if:
+      type: text
+      regex: 'https?://[\w.-]{1,99}\.[A-Za-z]{2,}[:/][^\s<>|&]{0,200}\s*$'
+      not:
+        - regex: '(?i)\.localhost[:/]'
+
+composite_rules:
+  - id: shell-command-result-http-body
+    desc: Posts a shell substitution value over HTTP
+    conf: 0.93
+    unless:
+      - id: metadata/lang/source/naming/function/command::shell-curl-function-definition
+      - id: metadata/lang/source/naming/function/command::shell-printf-function
+      # An asynchronous assignment runs in a child shell and does not update
+      # the parent's variable. Conservatively exclude files containing one.
+      - id: metadata/lang/source/syntax/statement::shell-background-variable-assignment
+    near_lines: 3
+    all:
+      - id: shell-substitution-value-next-piped
+      - id: shell-printf-variable-pipe-curl
+      - id: shell-curl-stdin-body-flag
+      - id: shell-domain-url-ends-line

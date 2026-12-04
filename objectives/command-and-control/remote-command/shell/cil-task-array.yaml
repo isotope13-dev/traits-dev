@@ -9,54 +9,86 @@ defaults:
   attack: T1059.003
 
 traits:
-  - id: cil-decoded-task-shell-field
-    desc: Decoded task-array field reaches VB shell call
-    crit: suspicious
-    conf: 0.98
+  # Element 0 of a decoded task array is stored in a local that is then compared
+  # with a #US literal; element 1 goes to a four-argument call.
+  - id: cil-decoded-array-command-local-dispatch
+    desc: Decoded array command local drives call
+    crit: component
+    conf: 0.97
     if:
       type: yara
       source: |
         import "pe"
         import "dotnet"
-        rule cil_encrypted_task_shell_dispatch {
+        rule cil_decoded_array_command_local_dispatch {
           strings:
-            $shutdown = "shutdown.exe /f /s /t 0" wide
-            $vb = "Microsoft.VisualBasic" ascii fullword
             $decode = { 02 28 ?? ?? ?? 06 28 ?? ?? ?? 06
                         7E ?? ?? ?? 04 15 16 28 ?? ?? ?? 0A
                         0A 06 16 9A 13 ?? }
             $dispatch = { 11 ?? 72 ?? ?? ?? 70 16 28 ?? ?? ?? 0A
                           16 33 ?? 06 17 9A 16 16 15
                           28 ?? ?? ?? 0A 26 }
-            $literal = { 72 ?? ?? ?? 70 16 16 15 28 ?? ?? ?? 0A 26 }
           condition:
-            all of them and
             for any s in pe.sections : (
               s.name == ".text" and
-              for all of them : (
-                $ in (s.raw_data_offset .. s.raw_data_offset + s.raw_data_size - 1)
+              for any d in (1..#dispatch) : (
+                @dispatch[d] >= s.raw_data_offset and
+                @dispatch[d] < s.raw_data_offset + s.raw_data_size and
+                for any a in (1..#decode) : (
+                  @decode[a] >= s.raw_data_offset and
+                  @dispatch[d] > @decode[a] and @dispatch[d] < @decode[a]+4096 and
+                  uint8(@decode[a]+28) == uint8(@dispatch[d]+1)
+                ) and
+                for any h in dotnet.streams : (
+                  h.name == "#US" and
+                  (uint32(@dispatch[d]+3) & 0xffffff) < h.size - 2 and
+                  uint8(h.offset + (uint32(@dispatch[d]+3) & 0xffffff)) >= 3 and
+                  uint8(h.offset + (uint32(@dispatch[d]+3) & 0xffffff)) < 128
+                )
               )
-            ) and
+            )
+        }
+
+  # An earlier call with a literal shutdown command in #US uses the same
+  # method token as the compared task's call, naming it as the shell launcher.
+  - id: cil-task-call-shared-with-literal-shutdown
+    desc: Task call also runs literal shutdown
+    crit: component
+    conf: 0.97
+    if:
+      type: yara
+      source: |
+        import "dotnet"
+        rule cil_task_call_shared_with_literal_shutdown {
+          strings:
+            $shutdown = "shutdown.exe /f /s /t 0" wide
+            $literal = { 72 ?? ?? ?? 70 16 16 15 28 ?? ?? ?? 0A 26 }
+            $dispatch = { 11 ?? 72 ?? ?? ?? 70 16 28 ?? ?? ?? 0A
+                          16 33 ?? 06 17 9A 16 16 15
+                          28 ?? ?? ?? 0A 26 }
+          condition:
             for any h in dotnet.streams : (
               h.name == "#US" and
-              for any d in (1..#dispatch) : (
-                (uint32(@dispatch[d]+3) & 0xffffff) < h.size - 2 and
-                uint8(h.offset + (uint32(@dispatch[d]+3) & 0xffffff)) >= 3 and
-                uint8(h.offset + (uint32(@dispatch[d]+3) & 0xffffff)) < 128 and
-                for any a in (1..#decode) : (
-                  @dispatch[d] > @decode[a] and @dispatch[d] < @decode[a]+4096 and
-                  uint8(@decode[a]+28) == uint8(@dispatch[d]+1) and
-                  for any l in (1..#literal) : (
-                    h.offset + (uint32(@literal[l]+1) & 0xffffff) + 1 == @shutdown and
-                    @literal[l] > @decode[a] and @literal[l] < @dispatch[d] and
-                    uint32(@literal[l]+9) == uint32(@dispatch[d]+23)
-                  )
+              for any l in (1..#literal) : (
+                h.offset + (uint32(@literal[l]+1) & 0xffffff) + 1 == @shutdown and
+                for any d in (1..#dispatch) : (
+                  @literal[l] < @dispatch[d] and @dispatch[d] < @literal[l]+4096 and
+                  uint32(@literal[l]+9) == uint32(@dispatch[d]+23)
                 )
               )
             )
         }
 
 composite_rules:
+  - id: cil-decoded-task-shell-field
+    desc: Decoded task-array field reaches VB shell call
+    crit: suspicious
+    conf: 0.96
+    all:
+      - id: cil-decoded-array-command-local-dispatch
+      - id: cil-task-call-shared-with-literal-shutdown
+      - id: metadata/lang/compiler/managed::visual-basic-runtime
+
   - id: cil-encrypted-task-shell-dispatch
     desc: Encrypted socket tasking with shell-field execution
     crit: hostile

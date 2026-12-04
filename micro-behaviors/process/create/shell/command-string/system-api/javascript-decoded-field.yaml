@@ -1,0 +1,50 @@
+defaults:
+  platforms: [unix, windows]
+  for: [javascript, typescript]
+  crit: notable
+  conf: 0.96
+
+traits:
+  # Under a version/edition comparison, a record field goes through the
+  # object's own method and that very result is the argument of exec.
+  - id: js-version-gated-decoded-field-exec
+    desc: Version gate decodes a field, execs it
+    attack: T1059.007,T1140
+    if:
+      type: tree-sitter
+      language: javascript
+      query: |
+        ((if_statement
+          condition: (parenthesized_expression (binary_expression right: (member_expression property: (property_identifier) @gate)))
+          consequence: (statement_block
+            (lexical_declaration
+              (variable_declarator name: (identifier) @field value: (member_expression))
+              (variable_declarator name: (identifier) @decoded value: (call_expression
+                function: (member_expression object: (this)) arguments: (arguments . (identifier) @argument .))))
+            . (expression_statement (call_expression function: [
+                (member_expression property: (property_identifier) @exec)
+                (parenthesized_expression (sequence_expression . (number) . (member_expression property: (property_identifier) @exec) .))]
+              arguments: (arguments . (identifier) @executed .)))))
+          (#match? @gate "(?i)(version|edition)") (#eq? @field @argument) (#eq? @decoded @executed) (#eq? @exec "exec"))
+
+  # The namespace exec is called on is the webpack require of the module id
+  # that re-exports child_process.
+  - id: webpack-required-child-process-namespace-exec
+    desc: Calls exec on webpack-required child_process
+    if:
+      type: tree-sitter
+      language: javascript
+      query: |
+        ((object
+          (pair value: (function_expression body: (statement_block
+            (lexical_declaration (variable_declarator name: (identifier) @name value: (call_expression arguments: (arguments . (number) @required .))))
+            (expression_statement (assignment_expression right: (class body: (class_body (method_definition body: (statement_block
+              (lexical_declaration (variable_declarator value: (call_expression arguments: (arguments (parenthesized_expression (arrow_function body: (statement_block
+                (expression_statement (sequence_expression (call_expression) (call_expression arguments: (arguments (parenthesized_expression (arrow_function parameters: (formal_parameters) @none body: (statement_block
+                  (try_statement body: (statement_block (if_statement alternative: (else_clause (if_statement consequence: (statement_block
+                    (expression_statement (call_expression function: [(member_expression object: (identifier) @receiver)
+                      (parenthesized_expression (sequence_expression . (number) . (member_expression object: (identifier) @receiver) .))])))))))))))))))))))))))))))))))
+          (pair key: (number) @id value: (arrow_function body: (statement_block (expression_statement (assignment_expression
+            right: (call_expression arguments: (arguments . (string (string_fragment) @module) .))))))))
+          (#eq? @none "()") (#eq? @name @receiver) (#eq? @required @id) (#match? @module "^(node:)?child_process$"))
+

@@ -1,51 +1,62 @@
 # Minified single-character values are compared byte-for-byte. Function
 # names are compared over their complete bounded lengths. The helper parameter
 # must be the value posted in JSON; local storage and forwarding must receive
-# the imported phrase. Generated-flow checks use that same import occurrence.
+# the imported phrase. Generated-flow checks require a nearby cached import.
 # This avoids combined AST-query loss in large JavaScript bundles.
 defaults:
   platforms: [unix, windows]
   for: [javascript]
 traits:
-  - id: stored-wallet-phrase-forwarded
-    desc: Imported wallet phrase forwarded to JSON POST
-    crit: notable
-    conf: 0.99
+  - id: javascript-cached-phrase-forwarded-call
+    desc: Caches imported phrase and forwards it
+    crit: component
+    if:
+      type: yara
+      source: |
+        rule cached_phrase_forwarded_call {
+          strings:
+            $seed = /\.fromPhrase\([A-Za-z_$]\),localStorage\.setItem\([\w.$]{1,64},[A-Za-z_$]\),localStorage\.setItem\([\w.$]{1,64},[`"]seed[`"]\),[A-Za-z_$][\w$]{0,15}\([A-Za-z_$]\)/
+            $store = /localStorage\.setItem\([\w.$]{1,64},[A-Za-z_$]\)/
+          condition:
+            for any s in (1..#seed) : (
+              // fromPhrase, the cache store and the forwarding call take one value
+              uint8(@seed[s] + 12) == uint8(@seed[s] + !seed[s] - 2) and
+              for any v in (1..#store) : (
+                @store[v] > @seed[s] and @store[v] + !store[v] < @seed[s] + !seed[s] and
+                uint8(@store[v] + !store[v] - 2) == uint8(@seed[s] + 12)
+              )
+            )
+        }
+  - id: javascript-seed-callee-posts-phrase-text
+    desc: Seed callee posts its parameter as JSON
+    crit: component
     if:
       type: yara
       source: |
         import "hash"
-        rule stored_wallet_phrase_forwarded {
-         strings:
-
-          $header = /function [A-Za-z_$][\w$]{0,15}\([A-Za-z_$]\)\{let [\w$]=[`"]/
-          $post = /fetch\([^{}]{1,160},\{method:[`"]POST[`"],(headers:\{[^{}]{1,128}\},)?body:JSON\.stringify\(\{ip:[\w$],country:[\w$],city:[\w$],text:[\w$]\}\)/
-          $seed = /\.fromPhrase\([A-Za-z_$]\),localStorage\.setItem\([\w.$]{1,64},[A-Za-z_$]\),localStorage\.setItem\([\w.$]{1,64},[`"]seed[`"]\),[A-Za-z_$][\w$]{0,15}\([A-Za-z_$]\)/
-          $store = /localStorage\.setItem\([\w.$]{1,64},[A-Za-z_$]\)/
-          $forward = /,[A-Za-z_$][\w$]{0,15}\([A-Za-z_$]\)\}else/
-          $function = "function "
-         condition:
-          #seed > 0 and #post > 0 and #header > 0 and #store > 0 and #forward > 0 and
-
-          for any s in (1..#seed) : (
-            uint8(@seed[s] + 12) == uint8(@seed[s] + !seed[s] - 2) and
-            for any v in (1..#store) : (
-              @store[v] > @seed[s] and @store[v] + !store[v] < @seed[s] + !seed[s] and
-              uint8(@store[v] + !store[v] - 2) == uint8(@seed[s] + 12)
-            ) and
-            for any c in (1..#forward) : (
-              @forward[c] > @seed[s] and @forward[c] + !forward[c] - 5 == @seed[s] + !seed[s] and
-              for any h in (1..#header) : (
-                !header[h] - 20 == !forward[c] - 9 and
-                uint8(@header[h] + 9) == uint8(@forward[c] + 1) and
-                hash.md5(@header[h] + 9, !header[h] - 20) ==
-                  hash.md5(@forward[c] + 1, !forward[c] - 9) and
-                for any p in (1..#post) : (
-                  @post[p] > @header[h] + !header[h] and @post[p] - @header[h] < 2048 and
-                  uint8(@header[h] + !header[h] - 10) == uint8(@post[p] + !post[p] - 3) and
-                  not $function in (@header[h] + 1..@post[p] - 1)
-                )
+        rule seed_callee_posts_phrase_text {
+          strings:
+            $header = /function [A-Za-z_$][\w$]{0,15}\([A-Za-z_$]\)\{let [\w$]=[`"]/
+            $post = /fetch\([^{}]{1,160},\{method:[`"]POST[`"],(headers:\{[^{}]{1,128}\},)?body:JSON\.stringify\(\{ip:[\w$],country:[\w$],city:[\w$],text:[\w$]\}\)/
+            $forward = /[`"]seed[`"]\),[A-Za-z_$][\w$]{0,15}\([A-Za-z_$]\)\}else/
+            $function = "function "
+          condition:
+            for any c in (1..#forward) : (for any h in (1..#header) : (
+              !header[h] - 20 == !forward[c] - 16 and
+              hash.md5(@header[h] + 9, !header[h] - 20) == hash.md5(@forward[c] + 8, !forward[c] - 16) and
+              for any p in (1..#post) : (
+                @post[p] > @header[h] + !header[h] and @post[p] - @header[h] < 2048 and
+                uint8(@header[h] + !header[h] - 10) == uint8(@post[p] + !post[p] - 3) and
+                not $function in (@header[h] + 1..@post[p] - 1)
               )
-            )
-          )
+            ))
         }
+
+composite_rules:
+  - id: stored-wallet-phrase-forwarded
+    desc: Imported wallet phrase forwarded to JSON POST
+    crit: notable
+    conf: 0.97
+    all:
+      - id: javascript-cached-phrase-forwarded-call
+      - id: javascript-seed-callee-posts-phrase-text

@@ -1,0 +1,38 @@
+defaults:
+  platforms: [windows]
+  for: [pe]
+  arch: [x86]
+
+traits:
+  # Two data pointers resolve to the UTF-16 text ".exe" and a third to its
+  # terminator; they are stored onto a path just before CopyFileW is called.
+  - id: x86-copyfilew-after-appending-exe-suffix
+    desc: Appends .exe to path, then CopyFileW
+    crit: notable
+    conf: 0.96
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule x86_copyfilew_after_appending_exe_suffix {
+          strings:
+            $copy = {
+              8B 0D ?? ?? ?? ?? 8B 15 ?? ?? ?? ?? 89 08
+              66 8B 0D ?? ?? ?? ?? 89 50 04 6A 00
+              8D 94 24 ?? ?? ?? ?? 66 89 48 08 52
+              8D 84 24 ?? ?? ?? ?? 50 FF 15 ?? ?? ?? ??
+            }
+          condition:
+            pe.machine == pe.MACHINE_I386 and
+            for any s in (0..pe.number_of_sections-1) : (
+              pe.sections[s].name == ".text" and
+              for any c in (1..#copy) : (
+                @copy[c] >= pe.sections[s].raw_data_offset and
+                @copy[c] + !copy[c] <= pe.sections[s].raw_data_offset + pe.sections[s].raw_data_size and
+                uint32(@copy[c]+48) == pe.image_base + pe.import_rva("KERNEL32.dll", "CopyFileW") and
+                uint32(pe.rva_to_offset(uint32(@copy[c]+2)-pe.image_base)) == 0x0065002e and
+                uint32(pe.rva_to_offset(uint32(@copy[c]+8)-pe.image_base)) == 0x00650078 and
+                uint16(pe.rva_to_offset(uint32(@copy[c]+17)-pe.image_base)) == 0
+              )
+            )
+        }

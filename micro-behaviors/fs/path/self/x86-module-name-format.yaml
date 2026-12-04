@@ -1,0 +1,37 @@
+defaults:
+  platforms: [windows]
+  for: [pe]
+  arch: [x86]
+
+traits:
+  # The GetModuleFileNameA output buffer, resolved through the IAT, is pushed
+  # twice into one formatting call that follows in the same code section.
+  - id: x86-module-name-buffer-formatted-twice
+    desc: Module file name buffer formatted twice
+    crit: notable
+    conf: 0.96
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule x86_module_name_buffer_formatted_twice {
+          strings:
+            $zero_setup = { 33 DB 56 (89 5D ?? | 89 9D ?? ?? ?? ??) FF 15 ?? ?? ?? ?? }
+            $module = { 56 8D 85 ?? ?? ?? ?? 50 53 FF 15 ?? ?? ?? ?? }
+            $format = { 8D 85 ?? ?? ?? ?? 50 50 57 FF 75 ?? 56 E8 ?? ?? ?? ?? }
+          condition:
+            pe.machine == pe.MACHINE_I386 and
+            for any s in (0..pe.number_of_sections-1) : (
+              pe.sections[s].characteristics & pe.SECTION_MEM_EXECUTE != 0 and
+              for any m in (1..#module) : (
+                @module[m] >= pe.sections[s].raw_data_offset and
+                uint32(@module[m]+11) == pe.image_base + pe.import_rva("KERNEL32.dll", "GetModuleFileNameA") and
+                $zero_setup in (@module[m]-64..@module[m]) and
+                for any f in (1..#format) : (
+                  @format[f] > @module[m] and @format[f] < @module[m]+384 and
+                  @format[f]+!format[f] <= pe.sections[s].raw_data_offset+pe.sections[s].raw_data_size and
+                  uint32(@format[f]+2) == uint32(@module[m]+3)
+                )
+              )
+            )
+        }

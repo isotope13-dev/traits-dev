@@ -9,32 +9,18 @@ defaults:
   - x86-64
   attack: T1055
 traits:
-- id: delete-pending-executable-section
-  desc: Embedded delete-pending image setup sequence
-  crit: suspicious
+- id: image-section-create-call-x64
+  desc: SEC_IMAGE setup calls NtCreateSection
+  crit: component
   conf: 0.98
   if:
     type: yara
     source: |
       import "pe"
-      rule delete_pending_executable_section {
+      rule image_section_create_call {
         strings:
-          $dispose = {
-            C6 84 24 ?? ?? ?? ?? 01
-            41 B9 01 00 00 00 C7 44 24 20 0D 00 00 00
-            4C 8D 84 24 ?? ?? ?? ?? 48 8B C8
-            48 8D 54 24 ?? [0-8] FF 15 ?? ?? ?? ??
-          }
-          $short = {
-            C6 44 24 ?? 01 C7 44 24 20 0D 00 00 00
-            4C 8D 74 24 ?? 4C 8D 44 24 ??
-            48 89 F1 4C 89 F2 41 B9 01 00 00 00 FF 15 ?? ?? ?? ??
-          }
           $image = { C7 44 24 28 00 00 00 01 [0-40] FF 15 ?? ?? ?? ?? }
         condition:
-          pe.is_64bit() and $image and ($dispose or $short) and
-          pe.imports("ntdll.dll", "NtWriteFile") and
-          pe.imports("ntdll.dll", "NtMapViewOfSection") and
           for any s in pe.sections : (
             s.characteristics & pe.SECTION_MEM_EXECUTE != 0 and
             for any m in (1..#image) : (
@@ -42,33 +28,49 @@ traits:
               @image[m]+!image[m] <= s.raw_data_offset+s.raw_data_size and
               s.virtual_address+@image[m]-s.raw_data_offset+!image[m]+
                 int32(@image[m]+!image[m]-4) ==
-                pe.import_rva("ntdll.dll", "NtCreateSection") and (
-                for any d in (1..#dispose) : (
-                  @dispose[d] >= s.raw_data_offset and
-                  @dispose[d]+!dispose[d] <= s.raw_data_offset+s.raw_data_size and
-                  @image[m] > @dispose[d] and @image[m] < @dispose[d]+512 and
-                  uint32(@dispose[d]+3) == uint32(@dispose[d]+26) and
-                  s.virtual_address+@dispose[d]-s.raw_data_offset+!dispose[d]+
-                    int32(@dispose[d]+!dispose[d]-4) ==
-                    pe.import_rva("ntdll.dll", "NtSetInformationFile")
-                )
-                or
-                for any d in (1..#short) : (
-                  @short[d] >= s.raw_data_offset and
-                  @short[d]+!short[d] <= s.raw_data_offset+s.raw_data_size and
-                  @image[m] > @short[d] and @image[m] < @short[d]+512 and
-                  uint8(@short[d]+3) == uint8(@short[d]+22) and
-                  s.virtual_address+@short[d]-s.raw_data_offset+!short[d]+
-                    int32(@short[d]+!short[d]-4) ==
-                    pe.import_rva("ntdll.dll", "NtSetInformationFile")
-                )
+                pe.import_rva("ntdll.dll", "NtCreateSection")
+            )
+          )
+      }
+- id: delete-disposition-set-call-x64
+  desc: Delete disposition calls NtSetInformationFile
+  crit: component
+  conf: 0.98
+  if:
+    type: yara
+    source: |
+      import "pe"
+      rule delete_disposition_set_call {
+        strings:
+          $d = {
+            C6 84 24 ?? ?? ?? ?? 01 41 B9 01 00 00 00 C7 44 24 20 0D 00 00 00
+            4C 8D 84 24 ?? ?? ?? ?? 48 8B C8 48 8D 54 24 ?? [0-8] FF 15 ?? ?? ?? ??
+          }
+          $s = {
+            C6 44 24 ?? 01 C7 44 24 20 0D 00 00 00 4C 8D 74 24 ?? 4C 8D 44 24 ??
+            48 89 F1 4C 89 F2 41 B9 01 00 00 00 FF 15 ?? ?? ?? ??
+          }
+        condition:
+          for any x in pe.sections : (
+            x.characteristics & pe.SECTION_MEM_EXECUTE != 0 and (
+              for any i in (1..#d) : (
+                @d[i] >= x.raw_data_offset and
+                @d[i]+!d[i] <= x.raw_data_offset+x.raw_data_size and
+                uint32(@d[i]+3) == uint32(@d[i]+26) and
+                x.virtual_address+@d[i]-x.raw_data_offset+!d[i]+int32(@d[i]+!d[i]-4) ==
+                  pe.import_rva("ntdll.dll", "NtSetInformationFile")
+              ) or
+              for any j in (1..#s) : (
+                @s[j] >= x.raw_data_offset and
+                @s[j]+!s[j] <= x.raw_data_offset+x.raw_data_size and
+                uint8(@s[j]+3) == uint8(@s[j]+22) and
+                x.virtual_address+@s[j]-x.raw_data_offset+!s[j]+int32(@s[j]+!s[j]-4) ==
+                  pe.import_rva("ntdll.dll", "NtSetInformationFile")
               )
             )
           )
       }
-  downgrade:
-    any:
-    - id: metadata/binary/code/control-transfer::pe-return-entry-without-callbacks
+
 composite_rules:
 - id: delete-pending-image-context-redirection
   desc: Ghosted-image context-redirection code sequence
@@ -79,6 +81,25 @@ composite_rules:
   - id: micro-behaviors/process/inject/runtime/thread-context::x64-context-rcx-write-call
   - id: micro-behaviors/process/info/thread::set-thread-context-import
   - id: micro-behaviors/process/info/thread::resume-thread-import
+  downgrade:
+    any:
+    - id: metadata/binary/code/control-transfer::pe-return-entry-without-callbacks
+- id: delete-pending-image-call-pair-x64
+  desc: Delete disposition precedes image section
+  crit: component
+  conf: 0.98
+  near_bytes: 512
+  all:
+    - id: delete-disposition-set-call-x64
+    - id: image-section-create-call-x64
+- id: delete-pending-executable-section
+  desc: Embedded delete-pending image setup sequence
+  crit: suspicious
+  conf: 0.97
+  all:
+    - id: delete-pending-image-call-pair-x64
+    - id: micro-behaviors/fs/file/handle::nt-write-file-import
+    - id: micro-behaviors/mem/map::nt-map-view-of-section-import
   downgrade:
     any:
     - id: metadata/binary/code/control-transfer::pe-return-entry-without-callbacks

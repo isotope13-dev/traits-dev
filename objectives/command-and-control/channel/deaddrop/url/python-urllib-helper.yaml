@@ -5,16 +5,14 @@ defaults:
   for: [python]
   attack: T1102.001,T1059.006
 traits:
-  - id: python-urllib-response-host-compiled-exec
-    desc: Response selects executed HTTP source host
-    crit: suspicious
-    conf: 0.99
+  - id: python-urlopen-helper-returns-decoded-body
+    desc: Helper returns decoded urlopen body
+    crit: component
     if:
       type: tree-sitter
       language: python
       query: |
-        ((module
-          (function_definition
+        ((function_definition
             name: (identifier) @fetcher
             parameters: (parameters . (identifier) @url .)
             body: (block . (with_statement
@@ -29,7 +27,17 @@ traits:
                   arguments: (argument_list))
                   attribute: (identifier) @decode)
                 arguments: (argument_list))) .)) .))
-          (function_definition body: (block
+          (#eq? @urlopen "urllib.request.urlopen")
+          (#eq? @url @requested) (#eq? @response @read_handle)
+          (#eq? @read "read") (#eq? @decode "decode"))
+  - id: python-response-line-selects-host-then-compiled-exec
+    desc: Fetched first line selects host then execs
+    crit: component
+    if:
+      type: tree-sitter
+      language: python
+      query: |
+        ((function_definition body: (block
             (expression_statement (assignment left: (identifier) @host
               right: (subscript value: (call function: (attribute
                 object: (call function: (attribute object: (call
@@ -45,11 +53,8 @@ traits:
             . (expression_statement (call function: (identifier) @exec
               arguments: (argument_list . (call function: (identifier) @compile
                 arguments: (argument_list . (identifier) @compiled
-                  (string) (string) @mode .))))))))
-          (#eq? @urlopen "urllib.request.urlopen")
-          (#eq? @url @requested) (#eq? @response @read_handle)
-          (#eq? @read "read") (#eq? @decode "decode")
-          (#eq? @fetcher @first_fetch) (#eq? @fetcher @second_fetch)
+                  (string) (string) @mode .)))))))
+          (#eq? @first_fetch @second_fetch)
           (#eq? @strip "strip") (#eq? @splitlines "splitlines")
           (#eq? @index "0") (#eq? @host @used_host)
           (#match? @template "^['\"]https?://%s/")
@@ -65,3 +70,11 @@ composite_rules:
     all:
       - id: python-urllib-response-host-compiled-exec
       - id: objectives/command-and-control/remote-command/http-poll::python-urllib-fork-loop-exec
+
+  - id: python-urllib-response-host-compiled-exec
+    desc: Response selects executed HTTP source host
+    crit: suspicious
+    conf: 0.99
+    all:
+      - id: python-urlopen-helper-returns-decoded-body
+      - id: python-response-line-selects-host-then-compiled-exec

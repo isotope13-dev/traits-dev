@@ -4,24 +4,15 @@ defaults:
   attack: T1102.001,T1059.004,T1105
 
 traits:
-  - id: shell-profile-resolved-stage
-    desc: Telegram profile URL feeds shell stage
-    crit: hostile
-    conf: 0.98
-    unless:
-      - id: metadata/lang/source/naming/function/command::shell-curl-function-definition
-      - {type: symbol, kind: function, exact: grep}
-      - {type: symbol, kind: function, exact: sh}
-      - id: metadata/lang/source/naming/function/command::shell-bash-function-definition
+  - id: shell-telegram-profile-url-extracted
+    desc: Variable takes URL grepped from Telegram profile
+    crit: notable
     if:
       type: tree-sitter
       language: shell
-      # Keep the assignment adjacent to its use, allowing only comments in
-      # between. Bind the extracted URL to the next downloader's argument;
-      # unrelated downloads and reassigned variables do not prove a dead drop.
+      # Unrelated downloads and proxy links do not prove a dead drop.
       query: |
-        ((_
-          (variable_assignment name: (variable_name) @resolved
+        ((variable_assignment name: (variable_name)
             value: (command_substitution .
               (pipeline .
                 (command name: (command_name) @fetch
@@ -29,41 +20,71 @@ traits:
                 . "|" . (command name: (command_name) @extract
                   . argument: (word) @option
                   . argument: [(raw_string) (string)] @filter .) .) .))
-          . (comment)* .
-          [
-            (pipeline .
-              (command name: (command_name) @next_fetch
-                argument: [
-                  (string . [(simple_expansion (variable_name) @used)
-                             (expansion (variable_name) @used)] (string_content)? .)
-                  (simple_expansion (variable_name) @used)
-                  (expansion (variable_name) @used)
-                  (concatenation . [(simple_expansion (variable_name) @used)
-                                    (expansion (variable_name) @used)] (word)? .)
-                ] .) @stage
-              . "|" . (command name: (command_name) @interpreter) @shell .) @evidence
-            (list . (test_command) .
-              (pipeline .
-                (command name: (command_name) @next_fetch
-                  argument: [
-                    (string . [(simple_expansion (variable_name) @used)
-                               (expansion (variable_name) @used)] (string_content)? .)
-                    (simple_expansion (variable_name) @used)
-                    (expansion (variable_name) @used)
-                    (concatenation . [(simple_expansion (variable_name) @used)
-                                      (expansion (variable_name) @used)] (word)? .)
-                  ] .) @stage
-                . "|" . (command name: (command_name) @interpreter) @shell .) @evidence .)
-          ])
           (#match? @fetch "^(/usr/bin/)?curl$")
           (#match? @download "^(/usr/bin/)?curl(\\s+-[fsSL]+)*\\s+['\"]?https?://")
           (#match? @profile "^['\"]?https?://(t|telegram)\\.me/")
           (#not-match? @profile "/(proxy|share|addstickers|joinchat)([/?#'\"]|$)")
           (#eq? @extract "grep")
           (#match? @option "^-[Ei]*o[Ei]*$")
-          (#match? @filter "^['\"]https")
+          (#match? @filter "^['\"]https"))
+  - id: shell-resolved-variable-fed-to-shell-stage
+    desc: Fetched variable feeds curl piped to shell
+    crit: notable
+    if:
+      type: tree-sitter
+      language: shell
+      # The assignment stays adjacent to the staged download; only comments may
+      # sit between. A different or reassigned variable does not qualify.
+      query: |
+        ((_
+            (variable_assignment name: (variable_name) @resolved
+              value: (command_substitution . (pipeline .
+                (command name: (command_name) @fetch) . "|"
+                . (command name: (command_name) @extract) .) .))
+            . (comment)* .
+            (pipeline .
+              (command name: (command_name) @next_fetch
+                argument: [(_ (variable_name) @used)
+                           (string (_ (variable_name) @used))
+                           (concatenation (_ (variable_name) @used))] .) @stage
+              . "|" . (command name: (command_name) @interpreter) @shell .) @evidence)
+          (#match? @fetch "^(/usr/bin/)?curl$") (#eq? @extract "grep")
           (#eq? @resolved @used)
           (#match? @next_fetch "^(/usr/bin/)?curl$")
-          (#match? @stage "^(/usr/bin/)?curl(\\s+-[fsSL]+)*\\s+\"?\\$")
+          (#match? @stage "^(/usr/bin/)?curl(\\s+-[fsSL]+)*\\s+[\"']?\\$")
           (#match? @interpreter "^(/(usr/)?bin/)?(ba)?sh$")
           (#match? @shell "^(/(usr/)?bin/)?(ba)?sh(\\s+-s)?$"))
+        ((_
+            (variable_assignment name: (variable_name) @resolved
+              value: (command_substitution . (pipeline .
+                (command name: (command_name) @fetch) . "|"
+                . (command name: (command_name) @extract) .) .))
+            . (comment)* .
+            (list . (test_command) .
+              (pipeline .
+                (command name: (command_name) @next_fetch
+                  argument: [(_ (variable_name) @used)
+                             (string (_ (variable_name) @used))
+                             (concatenation (_ (variable_name) @used))] .) @stage
+                . "|" . (command name: (command_name) @interpreter) @shell .) @evidence .))
+          (#match? @fetch "^(/usr/bin/)?curl$") (#eq? @extract "grep")
+          (#eq? @resolved @used)
+          (#match? @next_fetch "^(/usr/bin/)?curl$")
+          (#match? @stage "^(/usr/bin/)?curl(\\s+-[fsSL]+)*\\s+[\"']?\\$")
+          (#match? @interpreter "^(/(usr/)?bin/)?(ba)?sh$")
+          (#match? @shell "^(/(usr/)?bin/)?(ba)?sh(\\s+-s)?$"))
+
+composite_rules:
+  - id: shell-profile-resolved-stage
+    desc: Telegram profile URL feeds shell stage
+    crit: hostile
+    conf: 0.98
+    near_lines: 4
+    unless:
+      - id: metadata/lang/source/naming/function/command::shell-curl-function-definition
+      - id: metadata/lang/source/naming/function/command::shell-grep-function-name-symbol
+      - id: metadata/lang/source/naming/function/command::shell-sh-function-name-symbol
+      - id: metadata/lang/source/naming/function/command::shell-bash-function-definition
+    all:
+      - id: shell-telegram-profile-url-extracted
+      - id: shell-resolved-variable-fed-to-shell-stage

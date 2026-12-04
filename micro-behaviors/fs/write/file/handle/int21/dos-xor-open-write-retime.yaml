@@ -1,0 +1,66 @@
+# XOR-encrypted DOS open/write sequences decoded with the key the entry stub
+# uses: an inline-key stub at offset 0 (key byte at offset 5), or a memory-key
+# loop whose key byte sits at offset 8. The stub atoms supply the entry bytes.
+defaults:
+  for: [dos_com, data, text]
+  platforms: [windows, unix]
+  size_min: 16
+  size_max: 65536
+
+traits:
+  - id: dos-inline-key-xor-open-write-retime-body
+    desc: Inline-key XOR body opens, writes, retimes
+    crit: component
+    conf: 0.98
+    if:
+      type: yara
+      source: |
+        rule dos_inline_key_xor_open_write_retime_body {
+          meta:
+            filetypes = "dos_com,data,text"
+          strings:
+            $write = "\xba\x9e\x00\xb8\x02\x3d\xcd\x21\xb7\x40\x93\xba\x00\x03\xb1\x52\xcd\x21\xb8\x01\x57\x33\xc9\xcd\x21" xor(1-255)
+          condition:
+            for any i in (1..#write) : (
+              @write[i] > 0 and (uint8(@write[i]) ^ 0xba) == uint8(5)
+            )
+        }
+
+  - id: dos-memory-key-xor-open-call-body
+    desc: Memory-key XOR body opens, calls writer
+    crit: component
+    conf: 0.98
+    if:
+      type: yara
+      source: |
+        rule dos_memory_key_xor_open_call_body {
+          meta:
+            filetypes = "dos_com,data,text"
+          strings:
+            $open = "\xba\x9e\x00\xb9\x00\x00\xb0\x01\xb4\x43\xcd\x21\xb0\x02\xb4\x3d\xcd\x21" xor(1-255)
+            $call = "\xe8\xe4\xfe" xor(1-255)
+          condition:
+            for any o in (1..#open) : (
+              @open[o] > 0x24 and (uint8(@open[o]) ^ 0xba) == uint8(8) and
+              $call at 0x122 and @open[o] < 0x122 and
+              (uint8(0x122) ^ 0xe8) == uint8(8) and
+              (uint16(0x123) ^ (uint8(8) * 0x0101)) == 0xfee4
+            )
+        }
+
+composite_rules:
+  - id: dos-inline-key-xor-open-write-retime-code
+    desc: Inline-key XOR stub hides open-write-retime
+    crit: component
+    conf: 0.98
+    all:
+      - id: micro-behaviors/data/decode/xor/transform::dos-entry-si-byte-xor-stub
+      - id: dos-inline-key-xor-open-write-retime-body
+
+  - id: dos-memory-key-xor-open-call-writer-code
+    desc: Memory-key XOR body opens and calls writer
+    crit: component
+    conf: 0.98
+    all:
+      - id: micro-behaviors/data/decode/xor/transform::dos-entry-memory-key-xor-loop-writer
+      - id: dos-memory-key-xor-open-call-body

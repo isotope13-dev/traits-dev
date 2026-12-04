@@ -73,7 +73,7 @@ def fixtures():
         ("hostile", "replacement-bot", classfile("RenamedSpreader", INFECTION, IRC + REPLACEMENT)),
         ("hostile", "redirector", classfile("RenamedRedirector", REDIRECT, REGISTRY)),
         ("suspicious", "rat-idle-helper", classfile("carLambo/RenamedIdle", ["A\x01B\x02C\x03D\x04EFGHIJKLM"], IDLE + CHAR, True)),
-        ("suspicious", "generic-xor-decoder", classfile("ExampleDecoder", ["A\x01B\x02C\x03D\x04EFGHIJKLM"], CHAR, True)),
+        ("notable", "generic-xor-decoder", classfile("ExampleDecoder", ["A\x01B\x02C\x03D\x04EFGHIJKLM"], CHAR, True)),
         ("suspicious", "catalog-without-irc", classfile("LocalMenu", CATALOG)),
         ("suspicious", "directives-without-writes", classfile("ConfigDocumentation", REDIRECT)),
         ("notable", "ordinary-idle-query", classfile("IdleTime", imports=IDLE)),

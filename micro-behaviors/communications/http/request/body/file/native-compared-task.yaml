@@ -3,87 +3,226 @@
 # that body to a helper given the wide POST method. CreateFileW saves its
 # handle in RSI; ReadFile and CloseHandle must both use RSI. Allowing any
 # register here confuses a pathname pointer with the opened file handle.
-# The length check may join the compare fallback at a different block.
+# The length check may join the compare fallback at a different block; both
+# targets must start a command comparison, not land inside an instruction.
 # This observes request-body provenance; it does not prove network success.
 defaults:
   platforms: [windows]
   for: [pe, dll]
   arch: [x86-64]
 traits:
-  - id: x64-task-file-read-post-body
-    desc: File-read buffer feeds POST helper
-    crit: notable
-    conf: 0.98
+  - id: x64-task-compare-branches-reach-fallback
+    desc: Task comparisons branch into fallback compares
+    crit: component
+    if:
+      type: yara
+      source: |
+        rule x64_task_compare_branches_reach_fallback {
+          strings:
+            $dispatch = {
+              48 83 FB ?? 0F 85 ?? ?? ?? ?? 4C 8B C3 48 8D 15 ?? ?? ?? ?? E8 ?? ?? ?? ??
+              85 C0 75 ?? 4C 8D 45 ?? 48 8D 15 ?? ?? ?? ?? 48 8D 4D ?? E8 ?? ?? ?? ?? 48 8B D8
+              48 8D 55 ?? 48 8D 4D ?? E8 ?? ?? ?? ?? 90 48 8B D3 48 8B C8 E8 ?? ?? ?? ??
+            }
+            $fallback = {
+              48 8D 4D ?? 49 83 FE 0F 48 0F 47 CE 48 83 FB ??
+            }
+          condition:
+            for any d in (1..#dispatch) : (
+              with after = @dispatch[d]+!dispatch[d],
+                   near_target = @dispatch[d]+29+int8(@dispatch[d]+28),
+                   far_target = @dispatch[d]+10+int32(@dispatch[d]+6) : (
+                far_target > after and far_target < after+256 and near_target > after and
+                $fallback at far_target and $fallback at near_target
+              )
+            )
+        }
+
+  - id: x64-task-dispatch-calls-file-opener
+    desc: Task dispatch calls function opening a file
+    crit: component
+    if:
+      type: yara
+      source: |
+        rule x64_task_dispatch_calls_file_opener {
+          strings:
+            $tail = {
+              90 48 8B D3 48 8B C8 E8 ?? ?? ?? ??
+            }
+            $entry = {
+              48 8B C4 48 89 58 ?? 48 89 50 ?? 55 56 57 41 54 41 55 41 56 41 57
+              48 8D A8 ?? ?? ?? ?? 48 81 EC ?? ?? ?? ??
+            }
+            $open = {
+              48 89 5C 24 30 89 5C 24 28 C7 44 24 20 03 00 00 00 45 33 C9 BA 00 00 00 80
+              41 B8 03 00 00 00 FF 15 ?? ?? ?? ?? 48 8B F0 48 83 F8 FF 0F 84 ?? ?? ?? ??
+            }
+          condition:
+            for any t in (1..#tail) : (
+              for any e in (1..#entry) : (
+                @entry[e] == @tail[t]+12+int32(@tail[t]+8) and
+                for any o in (1..#open) : (@open[o] > @entry[e] and @open[o] < @entry[e]+160)
+              )
+            )
+        }
+
+  - id: x64-rsi-file-open-then-size-query
+    desc: CreateFileW handle in RSI is sized
+    crit: component
     if:
       type: yara
       source: |
         import "pe"
-        rule x64_task_file_read_post_body {
+        rule x64_rsi_file_open_then_size_query {
           strings:
-            $dispatch = { 48 83 FB ?? 0F 85 ?? ?? ?? ?? 4C 8B C3 48 8D 15 ?? ?? ?? ?? E8 ?? ?? ?? ?? 85 C0 75 ?? 4C 8D 45 ?? 48 8D 15 ?? ?? ?? ?? 48 8D 4D ?? E8 ?? ?? ?? ?? 48 8B D8 48 8D 55 ?? 48 8D 4D ?? E8 ?? ?? ?? ?? 90 48 8B D3 48 8B C8 E8 ?? ?? ?? ?? }
-            $fallback = { 48 8D 4D ?? 49 83 FE 0F 48 0F 47 CE 48 83 FB ?? }
-            $entry = { 48 8B C4 48 89 58 ?? 48 89 50 ?? 55 56 57 41 54 41 55 41 56 41 57 48 8D A8 ?? ?? ?? ?? 48 81 EC ?? ?? ?? ?? }
-            $open = { 48 89 5C 24 30 89 5C 24 28 C7 44 24 20 03 00 00 00 45 33 C9 BA 00 00 00 80 41 B8 03 00 00 00 FF 15 ?? ?? ?? ?? 48 8B F0 48 83 F8 FF 0F 84 ?? ?? ?? ?? }
-            $size = { 48 89 5D ?? 48 8D 55 ?? 48 8B C8 FF 15 ?? ?? ?? ?? }
-            $read = { 48 89 5C 24 20 4C 8D 8D ?? ?? ?? ?? 49 8B D? 48 8B CE FF 15 ?? ?? ?? ?? 8B D8 48 8B CE FF 15 ?? ?? ?? ?? 85 DB }
-            $append = { 48 8D 04 31 48 89 44 24 50 48 8D 5C 24 ?? 48 83 FA 0F 48 0F 47 5C 24 ?? 48 03 D9 4C 8B C6 49 8B D? 48 8B CB E8 ?? ?? ?? ?? C6 04 33 00 EB ?? 48 89 74 24 20 4D 8B C? 45 33 C0 48 8B D6 48 8D 4C 24 ?? E8 ?? ?? ?? ?? }
-            $method = { 41 B8 04 00 00 00 48 8D 15 ?? ?? ?? ?? 48 8D 4C 24 ?? E8 ?? ?? ?? ?? }
-            $post = { 4C 8D 4D ?? 4C 8D 44 24 ?? 48 8D 54 24 ?? 48 8D 8D ?? ?? ?? ?? E8 ?? ?? ?? ?? 84 C0 }
+            $open = {
+              48 89 5C 24 30 89 5C 24 28 C7 44 24 20 03 00 00 00 45 33 C9 BA 00 00 00 80
+              41 B8 03 00 00 00 FF 15 ?? ?? ?? ?? 48 8B F0 48 83 F8 FF 0F 84 ?? ?? ?? ??
+            }
+            $size = {
+              48 89 5D ?? 48 8D 55 ?? 48 8B C8 FF 15 ?? ?? ?? ??
+            }
           condition:
-            pe.is_pe and all of them and
             for any s in pe.sections : (
               s.name == ".text" and
-              for any d in (1..#dispatch) : (
-                @dispatch[d] >= s.raw_data_offset and
-                @dispatch[d]+!dispatch[d] <= s.raw_data_offset+s.raw_data_size and
-                // The length check may join the compare fallback at a different
-                // block after a build-level relayout. Both targets must start
-                // a command comparison, not land inside an instruction.
-                @dispatch[d]+10+int32(@dispatch[d]+6) > @dispatch[d]+!dispatch[d] and
-                @dispatch[d]+10+int32(@dispatch[d]+6) < @dispatch[d]+!dispatch[d]+256 and
-                @dispatch[d]+29+int8(@dispatch[d]+28) > @dispatch[d]+!dispatch[d] and
-                $fallback at (@dispatch[d]+10+int32(@dispatch[d]+6)) and
-                $fallback at (@dispatch[d]+29+int8(@dispatch[d]+28)) and
-                for any e in (1..#entry) : (
-                  @entry[e] == @dispatch[d]+77+int32(@dispatch[d]+73) and
-                  @entry[e] >= s.raw_data_offset and
-                  for any o in (1..#open) : (
-                    @open[o] > @entry[e] and @open[o] < @entry[e]+160 and
-                    s.virtual_address+@open[o]-s.raw_data_offset+37+int32(@open[o]+33) == pe.import_rva("KERNEL32.dll", "CreateFileW") and
-                    for any z in (1..#size) : (
-                      @size[z] == @open[o]+50 and
-                      s.virtual_address+@size[z]-s.raw_data_offset+17+int32(@size[z]+13) == pe.import_rva("KERNEL32.dll", "GetFileSizeEx") and
-                      for any r in (1..#read) : (
-                        @read[r] > @size[z] and @read[r] < @size[z]+128 and
-                        @read[r]+!read[r] <= s.raw_data_offset+s.raw_data_size and
-                        s.virtual_address+@read[r]-s.raw_data_offset+24+int32(@read[r]+20) == pe.import_rva("KERNEL32.dll", "ReadFile") and
-                        s.virtual_address+@read[r]-s.raw_data_offset+35+int32(@read[r]+31) == pe.import_rva("KERNEL32.dll", "CloseHandle") and
-                        for any a in (1..#append) : (
-                          @append[a] > @read[r] and @append[a] < @read[r]+4096 and
-                          // Both append paths must source the ReadFile buffer.
-                          // Their ModRM register fields differ by destination.
-                          (uint8(@read[r]+14) & 248) == 208 and
-                          (uint8(@append[a]+32) & 248) == 208 and
-                          (uint8(@append[a]+54) & 248) == 200 and
-                          (uint8(@read[r]+14) & 7) == (uint8(@append[a]+32) & 7) and
-                          (uint8(@read[r]+14) & 7) == (uint8(@append[a]+54) & 7) and
-                          uint8(@append[a]+13) == uint8(@append[a]+23) and
-                          uint8(@append[a]+13) == uint8(@append[a]+65) and
-                          for any m in (1..#method) : (
-                            @method[m] > @append[a] and @method[m] < @append[a]+1536 and
-                            uint64(pe.rva_to_offset(s.virtual_address+@method[m]-s.raw_data_offset+13+int32(@method[m]+9))) == 0x00540053004f0050 and
-                            for any p in (1..#post) : (
-                              @post[p] > @method[m]+!method[m] and @post[p] < @method[m]+128 and
-                              @post[p]+!post[p] <= s.raw_data_offset+s.raw_data_size and
-                              uint8(@method[m]+17) == uint8(@post[p]+13) and
-                              uint8(@append[a]+13) == uint8(@post[p]+8)
-                            )
-                          )
-                        )
-                      )
-                    )
+              with delta = s.virtual_address-s.raw_data_offset : (
+                for any o in (1..#open) : (
+                  delta+@open[o]+37+int32(@open[o]+33) == pe.import_rva("KERNEL32.dll", "CreateFileW") and
+                  with z = @open[o]+50 : (
+                    $size at z and
+                    delta+z+17+int32(z+13) == pe.import_rva("KERNEL32.dll", "GetFileSizeEx")
                   )
                 )
               )
             )
         }
+
+  - id: x64-sized-rsi-handle-read-then-close
+    desc: Sized RSI handle is read and closed
+    crit: component
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule x64_sized_rsi_handle_read_then_close {
+          strings:
+            $size = {
+              48 89 5D ?? 48 8D 55 ?? 48 8B C8 FF 15 ?? ?? ?? ??
+            }
+            $read = {
+              48 89 5C 24 20 4C 8D 8D ?? ?? ?? ?? 49 8B D? 48 8B CE FF 15 ?? ?? ?? ??
+              8B D8 48 8B CE FF 15 ?? ?? ?? ?? 85 DB
+            }
+          condition:
+            for any s in pe.sections : (
+              s.name == ".text" and
+              with delta = s.virtual_address-s.raw_data_offset : (
+                for any z in (1..#size) : (
+                  for any r in (1..#read) : (
+                    @read[r] > @size[z] and @read[r] < @size[z]+128 and
+                    delta+@read[r]+24+int32(@read[r]+20) == pe.import_rva("KERNEL32.dll", "ReadFile") and
+                    delta+@read[r]+35+int32(@read[r]+31) == pe.import_rva("KERNEL32.dll", "CloseHandle")
+                  )
+                )
+              )
+            )
+        }
+
+  - id: x64-read-buffer-register-feeds-append-paths
+    desc: ReadFile buffer register feeds append paths
+    crit: component
+    if:
+      type: yara
+      source: |
+        rule x64_read_buffer_register_feeds_append_paths {
+          strings:
+            $read = {
+              48 89 5C 24 20 4C 8D 8D ?? ?? ?? ?? 49 8B D? 48 8B CE FF 15 ?? ?? ?? ??
+              8B D8 48 8B CE FF 15 ?? ?? ?? ?? 85 DB
+            }
+            $append = {
+              48 8D 04 31 48 89 44 24 50 48 8D 5C 24 ?? 48 83 FA 0F 48 0F 47 5C 24 ??
+              48 03 D9 4C 8B C6 49 8B D? 48 8B CB E8 ?? ?? ?? ?? C6 04 33 00 EB ??
+              48 89 74 24 20 4D 8B C? 45 33 C0 48 8B D6 48 8D 4C 24 ?? E8 ?? ?? ?? ??
+            }
+          condition:
+            for any r in (1..#read) : (
+              with reg = uint8(@read[r]+14) & 7 : (
+                (uint8(@read[r]+14) & 248) == 208 and
+                for any a in (1..#append) : (
+                  @append[a] > @read[r] and @append[a] < @read[r]+4096 and
+                  (uint8(@append[a]+32) & 248) == 208 and (uint8(@append[a]+32) & 7) == reg and
+                  (uint8(@append[a]+54) & 248) == 200 and (uint8(@append[a]+54) & 7) == reg
+                )
+              )
+            )
+        }
+
+  - id: x64-wide-post-method-precedes-helper-call
+    desc: Wide POST method passed before helper call
+    crit: component
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule x64_wide_post_method_precedes_helper_call {
+          strings:
+            $method = {
+              41 B8 04 00 00 00 48 8D 15 ?? ?? ?? ?? 48 8D 4C 24 ?? E8 ?? ?? ?? ??
+            }
+            $post = {
+              4C 8D 4D ?? 4C 8D 44 24 ?? 48 8D 54 24 ?? 48 8D 8D ?? ?? ?? ?? E8 ?? ?? ?? ?? 84 C0
+            }
+          condition:
+            for any s in pe.sections : (
+              s.name == ".text" and
+              for any m in (1..#method) : (
+                uint64(pe.rva_to_offset(s.virtual_address+@method[m]-s.raw_data_offset+13+int32(@method[m]+9))) == 0x00540053004f0050 and
+                for any p in (1..#post) : (
+                  @post[p] > @method[m]+!method[m] and @post[p] < @method[m]+128 and
+                  uint8(@method[m]+17) == uint8(@post[p]+13)
+                )
+              )
+            )
+        }
+
+  - id: x64-appended-buffer-slot-feeds-helper-call
+    desc: Appended buffer slot passed to helper
+    crit: component
+    if:
+      type: yara
+      source: |
+        rule x64_appended_buffer_slot_feeds_helper_call {
+          strings:
+            $append = {
+              48 8D 04 31 48 89 44 24 50 48 8D 5C 24 ?? 48 83 FA 0F 48 0F 47 5C 24 ??
+              48 03 D9 4C 8B C6 49 8B D? 48 8B CB E8 ?? ?? ?? ?? C6 04 33 00 EB ??
+              48 89 74 24 20 4D 8B C? 45 33 C0 48 8B D6 48 8D 4C 24 ?? E8 ?? ?? ?? ??
+            }
+            $post = {
+              4C 8D 4D ?? 4C 8D 44 24 ?? 48 8D 54 24 ?? 48 8D 8D ?? ?? ?? ?? E8 ?? ?? ?? ?? 84 C0
+            }
+          condition:
+            for any a in (1..#append) : (
+              uint8(@append[a]+13) == uint8(@append[a]+23) and
+              uint8(@append[a]+13) == uint8(@append[a]+65) and
+              for any p in (1..#post) : (
+                @post[p] > @append[a] and @post[p] < @append[a]+1664 and
+                uint8(@append[a]+13) == uint8(@post[p]+8)
+              )
+            )
+        }
+
+composite_rules:
+  - id: x64-task-file-read-post-body
+    desc: File-read buffer feeds POST helper
+    crit: notable
+    conf: 0.97
+    all:
+      - id: x64-task-compare-branches-reach-fallback
+      - id: x64-task-dispatch-calls-file-opener
+      - id: x64-rsi-file-open-then-size-query
+      - id: x64-sized-rsi-handle-read-then-close
+      - id: x64-read-buffer-register-feeds-append-paths
+      - id: x64-wide-post-method-precedes-helper-call
+      - id: x64-appended-buffer-slot-feeds-helper-call

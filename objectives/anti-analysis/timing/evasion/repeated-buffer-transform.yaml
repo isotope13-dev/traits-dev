@@ -8,52 +8,69 @@ defaults:
   for: [pe]
   arch: [x86]
 traits:
-  - id: repeated-buffer-transform-before-transfer
-    desc: Repeated buffer transform precedes execution
-    crit: suspicious
+  - id: x86-large-counted-transform-loop
+    desc: Stack counter loops large transform call
+    crit: component
     conf: 0.98
-    attack: T1497.003
     if:
       type: yara
+      # One stack counter is initialised, stepped and compared against a
+      # large bound; the per-iteration call has a bounded length argument.
       source: |
-        import "pe"
-        rule repeated_buffer_transform_before_transfer {
+        rule x86_large_counted_transform_loop {
           strings:
-            $loop = { C7 45 ?? 00 00 00 00 EB 09
-                      8B 45 ?? 83 C0 01 89 45 ??
-                      81 7D ?? ?? ?? ?? ?? 7D 20
-                      8D 4D ?? 51
+            $loop = { C7 45 ?? 00 00 00 00 EB 09 8B 45 ?? 83 C0 01 89 45 ??
+                      81 7D ?? ?? ?? ?? ?? 7D 20 8D 4D ?? 51
                       68 ?? ?? ?? ?? 68 ?? ?? ?? ?? 68 ?? ?? ?? ??
                       E8 ?? ?? ?? ?? 83 C4 10 89 45 ?? EB CE }
-            $transfer = { 8D 05 ?? ?? ?? ?? FF E0 }
           condition:
-            pe.is_pe and pe.machine == pe.MACHINE_I386 and
             for any l in (1..#loop) : (
               uint8(@loop[l]+2) == uint8(@loop[l]+11) and
               uint8(@loop[l]+2) == uint8(@loop[l]+17) and
               uint8(@loop[l]+2) == uint8(@loop[l]+20) and
               uint32(@loop[l]+21) >= 10000 and uint32(@loop[l]+21) <= 0x7fffffff and
-              uint32(@loop[l]+37) > 0 and uint32(@loop[l]+37) <= 0x800000 and
+              uint32(@loop[l]+37) > 0 and uint32(@loop[l]+37) <= 0x800000
+            )
+        }
+  - id: x86-loop-output-is-jmp-target
+    desc: RWX loop output is jumped into
+    crit: component
+    conf: 0.98
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule x86_loop_output_is_jmp_target {
+          strings:
+            $loop = { C7 45 ?? 00 00 00 00 EB 09 [16] 7D 20 8D 4D ?? 51
+                      68 ?? ?? ?? ?? 68 ?? ?? ?? ?? 68 ?? ?? ?? ?? E8 }
+            $transfer = { 8D 05 ?? ?? ?? ?? FF E0 }
+          condition:
+            for any l in (1..#loop) : (
               for any t in (1..#transfer) : (
-                @transfer[t] >= @loop[l]+!loop[l] and @transfer[t] < @loop[l]+512 and
-                uint32(@loop[l]+32) == uint32(@transfer[t]+2) and
-                for any output in pe.sections : (
-                  output.characteristics & pe.SECTION_MEM_WRITE != 0 and
-                  output.characteristics & pe.SECTION_MEM_EXECUTE != 0 and
-                  uint32(@loop[l]+32) >= pe.image_base+output.virtual_address and
-                  uint32(@loop[l]+32) < pe.image_base+output.virtual_address+output.virtual_size
-                ) and
-                for any input in pe.sections : (
-                  uint32(@loop[l]+42) >= pe.image_base+input.virtual_address and
-                  uint32(@loop[l]+42)+uint32(@loop[l]+37) <= pe.image_base+input.virtual_address+input.raw_data_size
-                ) and
-                for any code in pe.sections : (
-                  code.characteristics & pe.SECTION_MEM_EXECUTE != 0 and
-                  @loop[l] >= code.raw_data_offset and
-                  @transfer[t]+!transfer[t] <= code.raw_data_offset+code.raw_data_size and
-                  @loop[l]+51+int32(@loop[l]+47) >= code.raw_data_offset and
-                  @loop[l]+51+int32(@loop[l]+47) < code.raw_data_offset+code.raw_data_size
-                )
+                @transfer[t] > @loop[l]+50 and @transfer[t] < @loop[l]+512 and
+                uint32(@loop[l]+32) == uint32(@transfer[t]+2)
+              ) and
+              for any s in pe.sections : (
+                s.characteristics & pe.SECTION_MEM_WRITE != 0 and
+                s.characteristics & pe.SECTION_MEM_EXECUTE != 0 and
+                uint32(@loop[l]+32) >= pe.image_base+s.virtual_address and
+                uint32(@loop[l]+32) < pe.image_base+s.virtual_address+s.virtual_size
+              ) and
+              for any s in pe.sections : (
+                uint32(@loop[l]+42) >= pe.image_base+s.virtual_address and
+                uint32(@loop[l]+42)+uint32(@loop[l]+37) <= pe.image_base+s.virtual_address+s.raw_data_size
               )
             )
         }
+
+composite_rules:
+  - id: repeated-buffer-transform-before-transfer
+    desc: Repeated buffer transform precedes execution
+    crit: suspicious
+    conf: 0.98
+    attack: T1497.003
+    near_bytes: 512
+    all:
+      - id: x86-large-counted-transform-loop
+      - id: x86-loop-output-is-jmp-target

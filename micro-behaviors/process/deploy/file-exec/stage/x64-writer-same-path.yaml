@@ -1,0 +1,93 @@
+defaults:
+  platforms: [windows]
+  for: [pe, dll]
+  arch: [x86-64]
+
+traits:
+  - id: x64-handoff-calls-file-writer-function
+    desc: x64 path handoff calls a file writer
+    crit: component
+    if:
+      type: yara
+      source: |
+        rule x64_handoff_calls_writer_function {
+          strings:
+            $handoff = { 48 8D 55 ?? 48 8D 4D ?? E8 ?? ?? ?? ?? 84 C0 0F 85 ?? ?? ?? ?? }
+            $entry = { 48 89 5C 24 ?? 48 89 74 24 ?? 55 57 41 54 41 56 41 57 48 8D 6C 24 ?? 48 81 EC ?? ?? ?? ?? 4C 8B F2 45 33 E4 }
+            $open = { 49 83 7E 18 07 76 03 4D 8B 36 4C 89 64 24 30 C7 44 24 28 80 00 00 00 }
+          condition:
+            for any h in (1..#handoff) : (
+              for any e in (1..#entry) : (
+                @entry[e] == @handoff[h] + 13 + int32(@handoff[h] + 9) and
+                for any w in (1..#open) : (@open[w] > @entry[e] and @open[w] < @entry[e] + 1024)
+              )
+            )
+        }
+  - id: x64-create-write-close-file-writer
+    desc: x64 creates, writes and closes a file
+    crit: component
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule x64_create_write_close_file_writer {
+          strings:
+            $writer = { 49 83 7E 18 07 76 03 4D 8B 36 4C 89 64 24 30 C7 44 24 28 80 00 00 00 C7 44 24 20 02 00 00 00 45 33 C9 45 33 C0 BA 00 00 00 40 49 8B CE FF 15 ?? ?? ?? ?? 48 8B D8 48 83 F8 FF 74 ?? 44 89 A5 ?? ?? ?? ?? 48 8D 54 24 ?? 48 83 7D ?? 0F 48 0F 47 54 24 ?? 4C 89 64 24 20 4C 8D 8D ?? ?? ?? ?? 44 8B 44 24 ?? 48 8B C8 FF 15 ?? ?? ?? ?? 48 8B CB FF 15 ?? ?? ?? ?? }
+          condition:
+            for any s in pe.sections : (
+              s.name == ".text" and
+              for any i in (1..#writer) : (
+                @writer[i] >= s.raw_data_offset and
+                @writer[i] + !writer[i] <= s.raw_data_offset + s.raw_data_size and
+                uint8(@writer[i] + 59) + @writer[i] + 60 >= @writer[i] + !writer[i] and
+                s.virtual_address + @writer[i] - s.raw_data_offset + 51 + int32(@writer[i] + 47) == pe.import_rva("KERNEL32.dll", "CreateFileW") and
+                s.virtual_address + @writer[i] - s.raw_data_offset + 109 + int32(@writer[i] + 105) == pe.import_rva("KERNEL32.dll", "WriteFile") and
+                s.virtual_address + @writer[i] - s.raw_data_offset + 118 + int32(@writer[i] + 114) == pe.import_rva("KERNEL32.dll", "CloseHandle")
+              )
+            )
+        }
+  - id: x64-writer-success-reaches-same-path-launch
+    desc: x64 success branch launches the same path
+    crit: component
+    if:
+      type: yara
+      source: |
+        rule x64_handoff_success_launches_same_path {
+          strings:
+            $handoff = { 48 8D 55 ?? 48 8D 4D ?? E8 ?? ?? ?? ?? 84 C0 0F 85 ?? ?? ?? ?? }
+            $setup = { C7 85 ?? ?? ?? ?? 68 00 00 00 0F 57 C0 0F 11 85 ?? ?? ?? ?? 0F 11 85 ?? ?? ?? ?? 0F 11 85 ?? ?? ?? ?? 0F 11 85 ?? ?? ?? ?? 0F 11 85 ?? ?? ?? ?? 0F 11 85 ?? ?? ?? ?? 33 C0 0F 11 45 ?? 48 89 45 ?? }
+            $head = { 48 8D 4D ?? 48 83 7D ?? 07 48 0F 47 4D ?? 48 8D }
+          condition:
+            for any h in (1..#handoff) : (
+              for any u in (1..#setup) : (
+                @setup[u] == @handoff[h] + 21 + int32(@handoff[h] + 17) and
+                for any l in (1..#head) : (
+                  @head[l] == @setup[u] + !setup[u] and
+                  // Same stack path object as the writer's argument.
+                  uint8(@head[l] + 13) == uint8(@handoff[h] + 3) and
+                  (uint8(@head[l] + 3) == uint8(@handoff[h] + 3) or uint8(@head[l] + 3) == uint8(@handoff[h] + 3) + 8) and
+                  uint8(@head[l] + 7) == (uint8(@head[l] + 13) + 24) % 256
+                )
+              )
+            )
+        }
+  - id: x64-createprocessw-wide-path-launch
+    desc: x64 CreateProcessW launch of wide path
+    crit: component
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule x64_createprocessw_hidden_launch_call {
+          strings:
+            $launch = { 48 8D 4D ?? 48 83 7D ?? 07 48 0F 47 4D ?? 48 8D 45 ?? 48 89 44 24 48 48 8D 85 ?? ?? ?? ?? 48 89 44 24 40 4C 89 6C 24 38 4C 89 6C 24 30 C7 44 24 28 00 00 00 08 44 89 6C 24 20 45 33 C9 45 33 C0 33 D2 FF 15 ?? ?? ?? ?? }
+          condition:
+            for any s in pe.sections : (
+              s.name == ".text" and
+              for any i in (1..#launch) : (
+                @launch[i] >= s.raw_data_offset and
+                @launch[i] + !launch[i] <= s.raw_data_offset + s.raw_data_size and
+                s.virtual_address + @launch[i] - s.raw_data_offset + 72 + int32(@launch[i] + 68) == pe.import_rva("KERNEL32.dll", "CreateProcessW")
+              )
+            )
+        }

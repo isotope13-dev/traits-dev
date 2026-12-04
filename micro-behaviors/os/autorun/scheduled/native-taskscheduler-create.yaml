@@ -1,0 +1,62 @@
+# rclsid and riid are RIP-relative loads of CLSID_TaskScheduler and
+# IID_ITaskService ahead of the imported CoCreateInstance call.
+defaults:
+  platforms: [windows]
+  for: [pe, dll]
+  arch: [x86-64]
+traits:
+- id: x64-cocreate-args-resolve-taskscheduler-guids
+  desc: Create arguments load Task Scheduler GUIDs
+  crit: component
+  conf: 0.97
+  if:
+    type: yara
+    source: |
+      import "pe"
+      rule x64_taskscheduler_guid_argument_refs {
+        strings:
+          $create = { 4C 8D 0D [4] 33 D2 41 B8 01 00 00 00 48 8D 0D [4] FF 15 }
+        condition:
+          for any c in (1..#create) : (
+            for any s in pe.sections : (
+              s.characteristics & pe.SECTION_MEM_EXECUTE != 0 and
+              @create[c] >= s.raw_data_offset and
+              @create[c] < s.raw_data_offset+s.raw_data_size and
+              with va = s.virtual_address+@create[c]-s.raw_data_offset : (
+                with iid = pe.rva_to_offset(va+7+int32(@create[c]+3)),
+                     clsid = pe.rva_to_offset(va+22+int32(@create[c]+18)) : (
+                  uint64(iid) == 0x40134da92faba4c7 and
+                  uint64(iid+8) == 0x850fd43fcc209796 and
+                  uint64(clsid) == 0x4cfca4e50f87369f and
+                  uint64(clsid+8) == 0xdd724515e6733ebd
+                )
+              )
+            )
+          )
+      }
+- id: x64-cocreate-args-call-cocreateinstance
+  desc: GUID argument setup calls CoCreateInstance
+  crit: component
+  conf: 0.97
+  if:
+    type: yara
+    source: |
+      import "pe"
+      rule x64_taskscheduler_cocreate_import_call {
+        strings:
+          $create = { 4C 8D 0D [4] 33 D2 41 B8 01 00 00 00 48 8D 0D [4] FF 15 ?? ?? ?? ?? }
+        condition:
+          for any c in (1..#create) : (
+            for any s in pe.sections : (
+              @create[c] >= s.raw_data_offset and
+              @create[c] < s.raw_data_offset+s.raw_data_size and
+              for any i in (0..pe.number_of_imports-1) : (
+                for any f in (0..pe.import_details[i].number_of_functions-1) : (
+                  pe.import_details[i].functions[f].name == "CoCreateInstance" and
+                  s.virtual_address+@create[c]-s.raw_data_offset+28+int32(@create[c]+24) ==
+                    pe.import_details[i].functions[f].rva
+                )
+              )
+            )
+          )
+      }

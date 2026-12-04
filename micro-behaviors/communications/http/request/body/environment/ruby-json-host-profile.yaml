@@ -4,38 +4,70 @@ defaults:
   - windows
   for:
   - ruby
+
 traits:
-- id: ruby-json-hostname-path-form-post
-  desc: Posts hostname JSON and source path
-  crit: notable
-  conf: 0.99
-  if:
-    type: tree-sitter
-    query: |
-      ((_ (assignment left: (identifier) @profile
-              right: (hash (pair value: [(call receiver: (constant) @socket method: (identifier) @hostname)
-                (parenthesized_statements (rescue_modifier body: (call receiver: (constant) @socket method: (identifier) @hostname)))])))
-          . (assignment left: (identifier) @uri right:
-            [(call method: (constant) @uri_class arguments: (argument_list . (string (string_content) @destination) .))
-             ((call receiver: (constant) @uri_class method: (identifier) @uri_method
-               arguments: (argument_list . (string (string_content) @destination) .))
-               (#eq? @uri_method "parse"))])
-          . (assignment left: (identifier) @form right:
-            [(hash (pair value: (call receiver: (constant) @json method: (identifier) @serialize
-        arguments: (argument_list . (identifier) @serialized_profile .))) (pair value: (call receiver: (constant) @file method: (identifier) @expand
-        arguments: (argument_list . (identifier) @self .))))
-             (hash (pair value: (call receiver: (constant) @file method: (identifier) @expand
-        arguments: (argument_list . (identifier) @self .))) (pair value: (call receiver: (constant) @json method: (identifier) @serialize
-        arguments: (argument_list . (identifier) @serialized_profile .))))])
-          . [(call receiver: (scope_resolution) @http method: (identifier) @post
-        arguments: (argument_list . (identifier) @sent_uri . (identifier) @sent_form .)) @evidence (assignment right: (call receiver: (scope_resolution) @http method: (identifier) @post
-        arguments: (argument_list . (identifier) @sent_uri . (identifier) @sent_form .)) @evidence)])
-        (#eq? @socket "Socket") (#eq? @hostname "gethostname")
-        (#eq? @uri_class "URI") (#match? @destination "^https?://")
-        (#not-match? @destination "^https?://(localhost[:/]|127\\.|0\\.0\\.0\\.0[:/]|\\[::1\\])")
-        (#eq? @json "JSON") (#match? @serialize "^(generate|dump)$")
-        (#eq? @profile @serialized_profile) (#eq? @file "File")
-        (#eq? @expand "expand_path") (#eq? @self "__FILE__")
-        (#eq? @http "Net::HTTP") (#eq? @post "post_form")
-        (#eq? @uri @sent_uri) (#eq? @form @sent_form)
-        (#set! cleave.ignore-comments "true"))
+  - id: ruby-hostname-serialized-as-json
+    desc: Serializes a socket hostname as JSON
+    crit: component
+    if:
+      type: symbol
+      kind: call
+      regex: '^JSON\.(generate|dump)$'
+      arg: {index: 0, from: {call: '^gethostname$'}}
+
+  - id: ruby-post-form-to-literal-uri
+    desc: post_form targets a literal URI
+    crit: component
+    if:
+      type: symbol
+      kind: call
+      exact: Net::HTTP.post_form
+      arg: {index: 0, from: {call: '^(URI|parse)$', literal: '^https?://'}}
+
+  - id: ruby-post-form-json-field
+    desc: post_form fields carry JSON
+    crit: component
+    if:
+      type: symbol
+      kind: call
+      exact: Net::HTTP.post_form
+      arg: {index: 1, from: {call: '^(generate|dump)$'}}
+
+  - id: ruby-post-form-expanded-path-field
+    desc: post_form fields carry expanded path
+    crit: component
+    if:
+      type: symbol
+      kind: call
+      exact: Net::HTTP.post_form
+      arg: {index: 1, from: {call: '^expand_path$'}}
+
+  - id: ruby-loopback-uri-literal
+    desc: Ruby URI literal names loopback
+    crit: component
+    if:
+      type: text
+      regex: 'URI(\.parse)?[( ]\s*[''"]https?://(localhost|127\.|0\.0\.0\.0|\[::1\])'
+
+composite_rules:
+  - id: ruby-json-hostname-path-form-post
+    desc: Posts hostname JSON and source path
+    crit: notable
+    conf: 0.96
+    near_lines: 10
+    all:
+      - id: ruby-hostname-serialized-as-json
+      - id: ruby-uri-form-post-json-and-expanded-path
+      - id: micro-behaviors/fs/path/self::ruby-expand-file-path
+    unless:
+      - id: ruby-loopback-uri-literal
+
+  - id: ruby-uri-form-post-json-and-expanded-path
+    desc: post_form sends JSON and expanded path
+    crit: component
+    near_bytes: 1
+    all:
+      - id: ruby-post-form-to-literal-uri
+      - id: ruby-post-form-json-field
+      - id: ruby-post-form-expanded-path-field
+

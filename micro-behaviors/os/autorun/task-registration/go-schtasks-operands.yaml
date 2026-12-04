@@ -1,0 +1,116 @@
+defaults:
+  platforms: [windows]
+  for: [pe]
+  arch: [x86-64]
+
+traits:
+  - id: go-slash-create-string-operand
+    desc: Go stores a /create argument operand
+    crit: component
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule go_slash_create_string_operand {
+          strings:
+            $large = { 48 C7 84 24 [4] 07 00 00 00 48 8D 0D [4] 48 89 8C 24 ?? ?? ?? ?? }
+            $small = { 48 C7 44 24 ?? 07 00 00 00 48 8D 0D [4] 48 89 4C 24 ?? }
+          condition:
+            for any s in pe.sections : (
+              s.name == ".text" and (
+              for any i in (1..#large) : (
+                @large[i] >= s.raw_data_offset and @large[i] < s.raw_data_offset + s.raw_data_size and
+                with p = pe.rva_to_offset(s.virtual_address + @large[i] - s.raw_data_offset + 19 + int32(@large[i] + 15)) : (
+                  uint32(p) == 0x6572632f and uint16(p + 4) == 0x7461 and uint8(p + 6) == 0x65
+                )
+              ) or
+              for any i in (1..#small) : (
+                @small[i] >= s.raw_data_offset and @small[i] < s.raw_data_offset + s.raw_data_size and
+                with p = pe.rva_to_offset(s.virtual_address + @small[i] - s.raw_data_offset + 16 + int32(@small[i] + 12)) : (
+                  uint32(p) == 0x6572632f and uint16(p + 4) == 0x7461 and uint8(p + 6) == 0x65
+                )
+              )
+            ))
+        }
+  - id: go-hourly-string-operand
+    desc: Go stores an hourly argument operand
+    crit: component
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule go_hourly_string_operand {
+          strings:
+            $large = { 48 C7 84 24 [4] 06 00 00 00 48 8D 0D [4] 48 89 8C 24 ?? ?? ?? ?? }
+            $small = { 48 C7 44 24 ?? 06 00 00 00 48 8D 0D [4] 48 89 4C 24 ?? }
+          condition:
+            for any s in pe.sections : (
+              s.name == ".text" and (
+              for any i in (1..#large) : (
+                @large[i] >= s.raw_data_offset and @large[i] < s.raw_data_offset + s.raw_data_size and
+                with p = pe.rva_to_offset(s.virtual_address + @large[i] - s.raw_data_offset + 19 + int32(@large[i] + 15)) : (
+                  uint32(p) == 0x72756f68 and uint16(p + 4) == 0x796c
+                )
+              ) or
+              for any i in (1..#small) : (
+                @small[i] >= s.raw_data_offset and @small[i] < s.raw_data_offset + s.raw_data_size and
+                with p = pe.rva_to_offset(s.virtual_address + @small[i] - s.raw_data_offset + 16 + int32(@small[i] + 12)) : (
+                  uint32(p) == 0x72756f68 and uint16(p + 4) == 0x796c
+                )
+              )
+            ))
+        }
+  - id: go-schtasks-command-operand
+    desc: Go loads schtasks command name and args
+    crit: component
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule go_schtasks_command_operand {
+          strings:
+            $cmd = { 48 8D 05 [4] BB 08 00 00 00 ( 48 8D 8C 24 ?? ?? ?? ?? | 48 8D 4C 24 ?? ) BF 0A 00 00 00 48 89 FE E8 ?? ?? ?? ?? }
+          condition:
+            for any s in pe.sections : (
+              s.name == ".text" and
+              for any j in (1..#cmd) : (
+                @cmd[j] >= s.raw_data_offset and @cmd[j] < s.raw_data_offset + s.raw_data_size and
+                with p = pe.rva_to_offset(s.virtual_address + @cmd[j] - s.raw_data_offset + 7 + int32(@cmd[j] + 3)) : (
+                  uint32(p) == 0x74686373 and uint32(p + 4) == 0x736b7361
+                )
+              )
+            )
+        }
+  - id: go-argument-slots-96-apart-before-command
+    desc: Go argument slots precede command setup
+    crit: component
+    if:
+      type: yara
+      source: |
+        rule go_argument_slots_96_apart_before_command {
+          strings:
+            $create_large = { 48 C7 84 24 [4] 07 00 00 00 }
+            $create_small = { 48 C7 44 24 ?? 07 00 00 00 }
+            $hour_large = { 48 C7 84 24 [4] 06 00 00 00 }
+            $hour_small = { 48 C7 44 24 ?? 06 00 00 00 }
+            $cmd = { BB 08 00 00 00 48 8D }
+          condition:
+            for any i in (1..#create_large) : (
+              for any k in (1..#hour_large) : (
+                @hour_large[k] > @create_large[i] and int32(@hour_large[k] + 4) == int32(@create_large[i] + 4) + 96 and
+                for any j in (1..#cmd) : (@cmd[j] > @hour_large[k] and @cmd[j] - @create_large[i] < 512)
+              )
+            ) or
+            for any i in (1..#create_small) : (
+              for any k in (1..#hour_small) : (
+                @hour_small[k] > @create_small[i] and uint8(@hour_small[k] + 4) == uint8(@create_small[i] + 4) + 96 and
+                for any j in (1..#cmd) : (@cmd[j] > @hour_small[k] and @cmd[j] - @create_small[i] < 512)
+              )
+            ) or
+            for any i in (1..#create_small) : (
+              for any k in (1..#hour_large) : (
+                @hour_large[k] > @create_small[i] and int32(@hour_large[k] + 4) == uint8(@create_small[i] + 4) + 96 and
+                for any j in (1..#cmd) : (@cmd[j] > @hour_large[k] and @cmd[j] - @create_small[i] < 512)
+              )
+            )
+        }

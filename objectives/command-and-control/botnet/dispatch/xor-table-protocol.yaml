@@ -1,74 +1,54 @@
 # Resolve fixed-stride XOR table operands from executable decoder code.
 # The key, slot count/stride and data addresses vary. Decoded prefixes are
 # behavior evidence; no campaign endpoint, process label or exact size gates.
+# YARA keeps only the operand binding and the XOR comparison over each
+# command prefix; the decoder in .text is the shared string-table hex atom.
 defaults:
   platforms: [linux]
   for: [elf]
   arch: [x86]
 
 traits:
+  - id: xor-table-task-command-slots
+    desc: XOR table slots decode attack/exec commands
+    crit: component
+    conf: 0.98
+    if:
+      type: yara
+      source: |
+        import "elf"
+        rule xor_table_task_commands {
+          strings:
+            $d = { 81 FE [4] 77 [10] 0F B6 BE [8] 69 C6 [4] B9 [13] 8A 82 [7] 32 84 13 }
+          condition:
+            for any i in (1..#d) : (
+              for any s in elf.sections : (
+                s.name == ".rodata" and
+                with o = s.address - s.offset, n = uint32(@d[i]+2) + 1, w = uint32(@d[i]+30),
+                     kl = uint32(@d[i]+35), k = uint32(@d[i]+50) - o, t = uint32(@d[i]+60) + 1 - o : (
+                  n <= 1024 and k >= s.offset and
+                  t >= s.offset and t + n*w <= s.offset + s.size and
+                  for any j in (0..n-1) : (
+                    for all b in (0..4) : ((uint8(t+j*w+b) ^ uint8(k+b%kl)) == ((0x204B544121 >> 8*b) & 255))
+                  ) and
+                  for any j in (0..n-1) : (
+                    for all b in (0..5) : ((uint8(t+j*w+b) ^ uint8(k+b%kl)) == ((0x204345584521 >> 8*b) & 255))
+                  ) and
+                  for any j in (0..n-1) : (
+                    for all b in (0..7) : ((uint8(t+j*w+b) ^ uint8(k+b%kl)) == ((0x7325205243455845 >> 8*b) & 255))
+                  )
+                )
+              )
+            )
+        }
+
+composite_rules:
   - id: xor-table-shell-attack-commands
     desc: XOR table holds attack/shell task protocol
     crit: suspicious
     conf: 0.98
     attack: T1059.004,T1095
-    if:
-      type: yara
-      source: |
-        import "elf"
-        rule xor_shell_attack_commands {
-          strings:
-            $decode = { 0F B6 BE ?? ?? ?? ?? 31 D2 EB ?? 69 C6 ?? ?? ?? ?? B9 ?? ?? ?? ?? 89 45 ?? 89 D0 31 D2 F7 F1 8A 82 ?? ?? ?? ?? 8B 55 ?? 32 84 13 ?? ?? ?? ?? 88 84 13 ?? ?? ?? ?? }
-          condition:
-            uint16(0) == 0x457f and elf.machine == elf.EM_386 and
-            for any d in (1..#decode) : (
-              uint16(@decode[d]-17) == 0xfe81 and uint8(@decode[d]-11) == 0x77 and
-              for any c in (0..elf.number_of_sections-1) : (
-                elf.sections[c].name == ".text" and
-                @decode[d] >= elf.sections[c].offset and
-                @decode[d]+!decode[d] <= elf.sections[c].offset+elf.sections[c].size
-              ) and
-              for any s in (0..elf.number_of_sections-1) : (
-                elf.sections[s].name == ".rodata" and
-                for any delta in (elf.sections[s].address-elf.sections[s].offset..elf.sections[s].address-elf.sections[s].offset) : (
-                  uint32(@decode[d]+13) >= 32 and uint32(@decode[d]+13) <= 512 and
-                  uint32(@decode[d]+18) >= 2 and uint32(@decode[d]+18) <= 64 and
-                  (uint32(@decode[d]-15)+1) >= 2 and (uint32(@decode[d]-15)+1) <= 1024 and
-                  (uint32(@decode[d]+3)-delta) >= elf.sections[s].offset and (uint32(@decode[d]+3)-delta)+(uint32(@decode[d]-15)+1) <= elf.sections[s].offset+elf.sections[s].size and
-                  (uint32(@decode[d]+33)-delta) >= elf.sections[s].offset and (uint32(@decode[d]+33)-delta)+uint32(@decode[d]+18) <= elf.sections[s].offset+elf.sections[s].size and
-                  (uint32(@decode[d]+43)+1-delta) >= elf.sections[s].offset and (uint32(@decode[d]+43)+1-delta)+(uint32(@decode[d]-15)+1)*uint32(@decode[d]+13) <= elf.sections[s].offset+elf.sections[s].size and
-                    for any slot in (0..(uint32(@decode[d]-15)+1)-1) : (
-                      uint8((uint32(@decode[d]+3)-delta) + slot) <= uint32(@decode[d]+13) and
-                        uint8((uint32(@decode[d]+3)-delta) + slot) >= 5 and
-                        (uint8((uint32(@decode[d]+43)+1-delta) + slot * uint32(@decode[d]+13) + 0) ^ uint8((uint32(@decode[d]+33)-delta) + (0 % uint32(@decode[d]+18)))) == 33 and
-                        (uint8((uint32(@decode[d]+43)+1-delta) + slot * uint32(@decode[d]+13) + 1) ^ uint8((uint32(@decode[d]+33)-delta) + (1 % uint32(@decode[d]+18)))) == 65 and
-                        (uint8((uint32(@decode[d]+43)+1-delta) + slot * uint32(@decode[d]+13) + 2) ^ uint8((uint32(@decode[d]+33)-delta) + (2 % uint32(@decode[d]+18)))) == 84 and
-                        (uint8((uint32(@decode[d]+43)+1-delta) + slot * uint32(@decode[d]+13) + 3) ^ uint8((uint32(@decode[d]+33)-delta) + (3 % uint32(@decode[d]+18)))) == 75 and
-                        (uint8((uint32(@decode[d]+43)+1-delta) + slot * uint32(@decode[d]+13) + 4) ^ uint8((uint32(@decode[d]+33)-delta) + (4 % uint32(@decode[d]+18)))) == 32
-                    ) and
-                    for any slot in (0..(uint32(@decode[d]-15)+1)-1) : (
-                      uint8((uint32(@decode[d]+3)-delta) + slot) <= uint32(@decode[d]+13) and
-                        uint8((uint32(@decode[d]+3)-delta) + slot) >= 6 and
-                        (uint8((uint32(@decode[d]+43)+1-delta) + slot * uint32(@decode[d]+13) + 0) ^ uint8((uint32(@decode[d]+33)-delta) + (0 % uint32(@decode[d]+18)))) == 33 and
-                        (uint8((uint32(@decode[d]+43)+1-delta) + slot * uint32(@decode[d]+13) + 1) ^ uint8((uint32(@decode[d]+33)-delta) + (1 % uint32(@decode[d]+18)))) == 69 and
-                        (uint8((uint32(@decode[d]+43)+1-delta) + slot * uint32(@decode[d]+13) + 2) ^ uint8((uint32(@decode[d]+33)-delta) + (2 % uint32(@decode[d]+18)))) == 88 and
-                        (uint8((uint32(@decode[d]+43)+1-delta) + slot * uint32(@decode[d]+13) + 3) ^ uint8((uint32(@decode[d]+33)-delta) + (3 % uint32(@decode[d]+18)))) == 69 and
-                        (uint8((uint32(@decode[d]+43)+1-delta) + slot * uint32(@decode[d]+13) + 4) ^ uint8((uint32(@decode[d]+33)-delta) + (4 % uint32(@decode[d]+18)))) == 67 and
-                        (uint8((uint32(@decode[d]+43)+1-delta) + slot * uint32(@decode[d]+13) + 5) ^ uint8((uint32(@decode[d]+33)-delta) + (5 % uint32(@decode[d]+18)))) == 32
-                    ) and
-                    for any slot in (0..(uint32(@decode[d]-15)+1)-1) : (
-                      uint8((uint32(@decode[d]+3)-delta) + slot) <= uint32(@decode[d]+13) and
-                        uint8((uint32(@decode[d]+3)-delta) + slot) >= 8 and
-                        (uint8((uint32(@decode[d]+43)+1-delta) + slot * uint32(@decode[d]+13) + 0) ^ uint8((uint32(@decode[d]+33)-delta) + (0 % uint32(@decode[d]+18)))) == 69 and
-                        (uint8((uint32(@decode[d]+43)+1-delta) + slot * uint32(@decode[d]+13) + 1) ^ uint8((uint32(@decode[d]+33)-delta) + (1 % uint32(@decode[d]+18)))) == 88 and
-                        (uint8((uint32(@decode[d]+43)+1-delta) + slot * uint32(@decode[d]+13) + 2) ^ uint8((uint32(@decode[d]+33)-delta) + (2 % uint32(@decode[d]+18)))) == 69 and
-                        (uint8((uint32(@decode[d]+43)+1-delta) + slot * uint32(@decode[d]+13) + 3) ^ uint8((uint32(@decode[d]+33)-delta) + (3 % uint32(@decode[d]+18)))) == 67 and
-                        (uint8((uint32(@decode[d]+43)+1-delta) + slot * uint32(@decode[d]+13) + 4) ^ uint8((uint32(@decode[d]+33)-delta) + (4 % uint32(@decode[d]+18)))) == 82 and
-                        (uint8((uint32(@decode[d]+43)+1-delta) + slot * uint32(@decode[d]+13) + 5) ^ uint8((uint32(@decode[d]+33)-delta) + (5 % uint32(@decode[d]+18)))) == 32 and
-                        (uint8((uint32(@decode[d]+43)+1-delta) + slot * uint32(@decode[d]+13) + 6) ^ uint8((uint32(@decode[d]+33)-delta) + (6 % uint32(@decode[d]+18)))) == 37 and
-                        (uint8((uint32(@decode[d]+43)+1-delta) + slot * uint32(@decode[d]+13) + 7) ^ uint8((uint32(@decode[d]+33)-delta) + (7 % uint32(@decode[d]+18)))) == 115
-                    )
-                )
-              )
-            )
-        }
+    near_bytes: 64
+    all:
+      - id: xor-table-task-command-slots
+      - id: objectives/anti-static/obfuscation/string/encrypt::i386-indexed-xor-string-table

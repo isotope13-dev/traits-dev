@@ -6,51 +6,40 @@ defaults:
   for: [pe, dll]
   attack: T1115,T1565.001
 traits:
-  - id: managed-wallet-regex-clipboard-replacement
-    desc: Wallet-regex clipboard replacement code
-    crit: suspicious
+  - id: il-clipboard-compare-replace-same-field
+    desc: IL guards and replaces using one field
+    crit: component
     conf: 0.97
     if:
       type: yara
       source: |
-        import "pe"
-        rule managed_wallet_regex_clipboard_replacement {
+        rule il_compare_then_replace_same_destination {
           strings:
-            $clr = "BSJB"
-            $forms = "System.Windows.Forms" fullword
-            $clipboard_word = "Clipboard" fullword
-            // CLR #Strings heaps may reuse the suffix of currentClipboard
-            // for the Clipboard type name. Retain the original word form
-            // and accept a terminated suffix in that valid heap layout.
-            $clipboard_suffix = "Clipboard\x00"
-            $read = "GetText" fullword
-            $write = "SetText" fullword
-            $listener = "AddClipboardFormatListener" fullword
-            $regex = "System.Text.RegularExpressions" fullword
-            $replace = "Replace" fullword
-            $wallet_btc = "\\b(bc1|[13])" wide
-            $wallet_btc_base58 = "[a-km-zA-HJ-NP-Z1-9]{26,33}|bc1" wide
-            $wallet_eth = "\\b(0x)" wide
             $swap = { 7E ?? ?? ?? 04 7E ?? ?? ?? 04 6F ?? ?? ?? 0A
                       2D ?? 7E ?? ?? ?? 04 7E ?? ?? ?? 04 7E ?? ?? ?? 04
                       6F ?? ?? ?? 0A (0A|0B|0C|0D) (06|07|08|09)
                       (28 ?? ?? ?? 0A 28 ?? ?? ?? 06 | 28 ?? ?? ?? 06) }
           condition:
-            all of ($clr, $forms, $read, $write, $listener,
-                    $regex, $replace) and any of ($clipboard_*) and
-            any of ($wallet_*) and
             for any i in (1..#swap) : (
               uint32(@swap[i] + 1) == uint32(@swap[i] + 23) and
               uint32(@swap[i] + 6) == uint32(@swap[i] + 28) and
-              uint8(@swap[i] + 37) == uint8(@swap[i] + 38) + 4 and
-              for any s in (0..pe.number_of_sections - 1) : (
-                pe.sections[s].name == ".text" and
-                @swap[i] >= pe.sections[s].raw_data_offset and
-                @swap[i] + !swap[i] <= pe.sections[s].raw_data_offset +
-                                      pe.sections[s].raw_data_size
-              )
+              uint8(@swap[i] + 37) == uint8(@swap[i] + 38) + 4
             )
         }
+  - id: wide-bitcoin-boundary-wallet-regex
+    desc: Wallet regex starts bc1, 1 or 3
+    crit: component
+    conf: 0.9
+    if:
+      type: text
+      substr: '\b(bc1|[13])'
+  - id: wide-ether-boundary-wallet-regex
+    desc: Wallet regex opens at 0x boundary
+    crit: component
+    conf: 0.85
+    if:
+      type: text
+      substr: '\b(0x)'
 
 composite_rules:
   - id: managed-backdoor-wallet-clipboard-replacement
@@ -60,3 +49,18 @@ composite_rules:
     all:
       - id: managed-wallet-regex-clipboard-replacement
       - id: objectives/command-and-control/backdoor/dispatch/module::managed-plugin-tasking-backdoor
+
+  - id: managed-wallet-regex-clipboard-replacement
+    desc: Wallet-regex clipboard replacement code
+    crit: suspicious
+    conf: 0.96
+    all:
+    - id: il-clipboard-compare-replace-same-field
+    - id: micro-behaviors/os/clipboard/reference::dotnet-clipboard-text-read-write-members
+    - id: micro-behaviors/os/clipboard/monitor::add-clipboard-format-listener-reference
+    - id: micro-behaviors/data/string/replace::dotnet-regex-replace-import
+    any:
+    - id: micro-behaviors/data/format/crypto-address::btc-base58-range-regex
+    - id: micro-behaviors/data/format/crypto-address::btc-chaos-regex
+    - id: wide-bitcoin-boundary-wallet-regex
+    - id: wide-ether-boundary-wallet-regex

@@ -1,0 +1,99 @@
+# Instruction shapes where both sides of a conditional branch pass the same
+# first argument. Callee identity is a separate observation.
+defaults:
+  platforms: [linux, macos]
+  for: [elf, macho]
+  crit: component
+  size_max: 52428800
+
+traits:
+  - id: x64-branch-arms-load-same-first-argument
+    desc: Two post-branch calls load the same RDI
+    crit: component
+    arch: [x86-64]
+    if:
+      type: yara
+      source: |
+        rule x64_branch_arms_load_same_first_argument {
+          strings:
+            $br = { (E8 | FF 15) ?? ?? ?? ?? [0-7] (85 C0 | 83 (F8 | 7D ?? | BD ?? ?? ?? ?? | 7C 24 ??) 00) (7? | 0F 8?) (0? | 1? | 2? | 3?) }
+            $ld = { (48 89 (DF | EF) | 4C 89 (E7 | EF | F7 | FF) | 48 8B (7D ?? | 3C 24 | 7C 24 ?? | BD ?? ?? ?? ?? | BC 24 ?? ?? ?? ??) | 48 8D 3D ?? ?? ?? ??) }
+          condition:
+            for any b in (1..#br) : (
+              with s = @br[b] + !br[b] - 1 : (
+                for any t in (s + 1 + uint8(s), s + 4 + uint8(s)) : (
+                  (uint8(s-1) < 0x80 and t == s + 1 + uint8(s) or uint8(s-1) > 0x7f and t == s + 4 + uint8(s)) and
+                  for any d in (1..#ld) : (
+                    @ld[d] > s and @ld[d] < t - 4 and
+                    for any e in (1..#ld) : (
+                      @ld[e] >= t and @ld[e] < t + 45 and
+                      with x = @ld[d], y = @ld[e], k = !ld[d] - 4 : (
+                        uint32(x) & 0xffffff == uint32(y) & 0xffffff and (
+                          uint8(x+1) == 0x89 or
+                          uint8(x+1) == 0x8d and x + int32(x+3) == y + int32(y+3) or
+                          uint8(x+1) == 0x8b and !ld[e] - 4 == k and uint32(x) == uint32(y) and uint32(x+k) == uint32(y+k)
+                        )
+                      )
+                    )
+                  )
+                )
+              )
+            )
+        }
+
+  - id: x64-hoisted-first-argument-branch-calls
+    desc: RDI loaded before branch, both arms call
+    crit: component
+    arch: [x86-64]
+    if:
+      type: yara
+      source: |
+        rule x64_hoisted_first_argument_branch_calls {
+          strings:
+            $h = { (E8 ?? ?? ?? ?? | FF 15 ?? ?? ?? ??) (48 89 (DF | EF) | 4C 89 (E7 | EF | F7 | FF) | 48 8B 7D ?? | 48 8B 7C 24 ?? | 48 8D 3D ?? ?? ?? ??) 85 C0 (74 | 75) (0? | 1? | 2? | 3?) }
+          condition:
+            for any i in (1..#h) : (
+              with j = @h[i] + !h[i] - 2 : (
+                with t = j + 2 + int8(j+1) : (
+                  // both arms call before reloading rdi
+                  for any k in (0..4) : (uint8(j+2+k) == 0xe8) and
+                  for any m in (0..4) : (uint8(t+m) == 0xe8)
+                )
+              )
+            )
+        }
+
+  - id: arm64-branch-arms-load-same-first-argument
+    desc: Two post-branch calls load the same X0
+    crit: component
+    arch: [aarch64]
+    if:
+      type: yara
+      source: |
+        rule arm64_branch_arms_load_same_first_argument {
+          strings:
+            $br = { ?? ?? ?? (94 | 95 | 96 | 97) [0-12] ?? (00 | 01 | 02) 00 (34 | 35) }
+            $ld = { (E0 ?? ?? F9 | A0 ?? ?? F8 | E0 03 ?? AA | ?? ?? ?? (10 | 30 | 50 | 70) | ?? ?? ?? (90 | B0 | D0 | F0) ?? ?? ?? 91) }
+          condition:
+            for any b in (1..#br) : (
+              @br[b] % 4 == 0 and
+              with c = @br[b] + !br[b] - 4 : (
+              with t = c + 4 * ((uint32(c) >> 5) & 0x7ffff) : (
+              for any d in (1..#ld) : (
+                @ld[d] > c and @ld[d] < t - 4 and
+                for any e in (1..#ld) : (
+                  @ld[e] >= t and @ld[e] < t + 48 and
+                  with x = @ld[d], y = @ld[e], w = uint32(@ld[d]), v = uint32(@ld[e]) : (
+                    w == v and ((w & 0xffc003ff) == 0xf94003e0 or (w & 0xffe00fff) == 0xf84003a0 or (w & 0xffe0ffff) == 0xaa0003e0) or
+                    (w & 0x1f) == 0 and (v & 0x1f) == 0 and
+                    with p = ((((w >> 5) & 0x7ffff) * 4 + ((w >> 29) & 3)) ^ 0x100000) - 0x100000,
+                         q = ((((v >> 5) & 0x7ffff) * 4 + ((v >> 29) & 3)) ^ 0x100000) - 0x100000 : (
+                      (w & 0x9f000000) == 0x10000000 and (v & 0x9f000000) == 0x10000000 and x + p == y + q or
+                      (w & 0x9f000000) == 0x90000000 and uint32(x+4) == uint32(y+4) and (x & ~0xfff) + p * 4096 == (y & ~0xfff) + q * 4096
+                    )
+                  )
+                )
+              )
+              ))
+            )
+        }

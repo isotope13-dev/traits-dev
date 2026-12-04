@@ -10,42 +10,58 @@ traits:
       type: encoded
       encoding: xor
       substr: EtwEventWrite
-  - id: etw-event-write-index-xor
-    desc: Index-XOR encoded EtwEventWrite API name
+  # A 13-byte SSE load whose bytes XOR with an incrementing key (k, k+1,
+  # ...) to EtwEventWrite. YARA keeps the RIP-relative address and the XOR;
+  # the load-and-shift code is a native hex atom.
+  - id: rip-load-incrementing-xor-etw-event-write
+    desc: SSE-loaded bytes XOR to EtwEventWrite
+    crit: component
     conf: 0.99
     arch: [x86-64]
     if:
       type: yara
       source: |
         import "pe"
-        rule etw_event_write_index_xor {
+        rule rip_load_incrementing_xor_etw_event_write {
           strings:
             $mov = { (66 | F3) 0F 6F (05 | 0D | 15 | 1D) ?? ?? ?? ?? [0-16] 66 0F 6F ?? 66 0F 73 }
           condition:
-            pe.is_64bit() and $mov and
-            for any s in (0..pe.number_of_sections - 1) : (
-              pe.sections[s].characteristics & pe.SECTION_MEM_EXECUTE != 0 and
+            for any s in pe.sections : (
               for any i in (1..#mov) : (
-                @mov[i] >= pe.sections[s].raw_data_offset and
-                @mov[i] + 8 <= pe.sections[s].raw_data_offset + pe.sections[s].raw_data_size and
-                with rva = pe.sections[s].virtual_address + (@mov[i] - pe.sections[s].raw_data_offset) + 8 + int32(@mov[i] + 4),
-                     off = pe.rva_to_offset(rva) : (
-                  off >= 0 and off + 13 <= filesize and
-                  with k = uint8(off) ^ 0x45 : (
-                    (uint8(off + 1) ^ 0x74) == ((k + 1) & 255) and
-                    (uint8(off + 2) ^ 0x77) == ((k + 2) & 255) and
-                    (uint8(off + 3) ^ 0x45) == ((k + 3) & 255) and
-                    (uint8(off + 4) ^ 0x76) == ((k + 4) & 255) and
-                    (uint8(off + 5) ^ 0x65) == ((k + 5) & 255) and
-                    (uint8(off + 6) ^ 0x6e) == ((k + 6) & 255) and
-                    (uint8(off + 7) ^ 0x74) == ((k + 7) & 255) and
-                    (uint8(off + 8) ^ 0x57) == ((k + 8) & 255) and
-                    (uint8(off + 9) ^ 0x72) == ((k + 9) & 255) and
-                    (uint8(off + 10) ^ 0x69) == ((k + 10) & 255) and
-                    (uint8(off + 11) ^ 0x74) == ((k + 11) & 255) and
-                    (uint8(off + 12) ^ 0x65) == ((k + 12) & 255)
-                  )
+                @mov[i] >= s.raw_data_offset and @mov[i] < s.raw_data_offset + s.raw_data_size and
+                with off = pe.rva_to_offset(s.virtual_address + @mov[i] - s.raw_data_offset + 8 + int32(@mov[i] + 4)),
+                     k = uint8(off) ^ 0x45 : (
+                  (uint8(off + 1) ^ 0x74) == ((k + 1) & 255) and
+                  (uint8(off + 2) ^ 0x77) == ((k + 2) & 255) and
+                  (uint8(off + 3) ^ 0x45) == ((k + 3) & 255) and
+                  (uint8(off + 4) ^ 0x76) == ((k + 4) & 255) and
+                  (uint8(off + 5) ^ 0x65) == ((k + 5) & 255) and
+                  (uint8(off + 6) ^ 0x6e) == ((k + 6) & 255) and
+                  (uint8(off + 7) ^ 0x74) == ((k + 7) & 255) and
+                  (uint8(off + 8) ^ 0x57) == ((k + 8) & 255) and
+                  (uint8(off + 9) ^ 0x72) == ((k + 9) & 255) and
+                  (uint8(off + 10) ^ 0x69) == ((k + 10) & 255) and
+                  (uint8(off + 11) ^ 0x74) == ((k + 11) & 255) and
+                  (uint8(off + 12) ^ 0x65) == ((k + 12) & 255)
                 )
               )
             )
         }
+  - id: x64-rip-sse-load-shift
+    desc: RIP-relative SSE load then byte shift
+    crit: component
+    conf: 0.9
+    arch: [x86-64]
+    if:
+      type: hex
+      section: .text
+      pattern: '(66|F3) 0F 6F (05|0D|15|1D) ?? ?? ?? ?? [0-16] 66 0F 6F ?? 66 0F 73'
+composite_rules:
+  - id: etw-event-write-index-xor
+    desc: Index-XOR encoded EtwEventWrite API name
+    conf: 0.99
+    arch: [x86-64]
+    near_bytes: 64
+    all:
+      - id: rip-load-incrementing-xor-etw-event-write
+      - id: x64-rip-sse-load-shift

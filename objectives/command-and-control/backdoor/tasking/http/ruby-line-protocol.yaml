@@ -3,16 +3,14 @@ defaults:
   for: [ruby]
   attack: T1059.001,T1059.003,T1071.001
 traits:
-  - id: ruby-line-command-dispatch
-    desc: Polls cmd/PowerShell tasks and posts output
-    crit: suspicious
-    conf: 0.99
+  - id: ruby-shell-helper-cmd-or-powershell
+    desc: Helper runs cmd or PowerShell text
+    crit: component
     if:
       type: tree-sitter
       language: ruby
       query: |
-        (program
-          (method name: (identifier) @shell
+        ((method name: (identifier) @shell
             parameters: (method_parameters . (identifier) @mode . (identifier) @payload .)
             body: (body_statement
               (assignment left: (identifier) @built
@@ -21,7 +19,17 @@ traits:
                 (assignment left: (identifier) @built1
                   right: (binary left: (string (string_content) @ps_prefix) operator: "+" right: (identifier) @payload2))))
               (begin (return (argument_list (subshell . (interpolation (identifier) @built2) .))))))
-          (method name: (identifier) @fetch_definition
+          (#eq? @cmd_prefix "cmd /c ") (#eq? @ps_prefix "powershell ")
+          (#eq? @mode @mode1) (#eq? @payload @payload1) (#eq? @payload @payload2)
+          (#eq? @built @built1) (#eq? @built @built2))
+  - id: ruby-curl-get-wrapper-method
+    desc: Method wraps curl GET through the shell
+    crit: component
+    if:
+      type: tree-sitter
+      language: ruby
+      query: |
+        ((method name: (identifier) @fetch_definition
             parameters: (method_parameters . (identifier) @fetch_url . (identifier) .)
             body: (body_statement
               (assignment left: (identifier) @fetch_curl
@@ -29,7 +37,16 @@ traits:
               (if consequence: (then (return (argument_list
                 (call method: (identifier) @fetch_shell
                   arguments: (argument_list . (false) . (identifier) @fetch_curl1 .))))))))
-          (method name: (identifier) @post_definition
+          (#eq? @fetch_curl @fetch_curl1) (#eq? @fetch_url @fetch_url1)
+          (#match? @fetch_command "CURL.*-X GET"))
+  - id: ruby-curl-post-wrapper-method
+    desc: Method posts Base64 data through curl
+    crit: component
+    if:
+      type: tree-sitter
+      language: ruby
+      query: |
+        ((method name: (identifier) @post_definition
             parameters: (method_parameters . (identifier) @post_url . (identifier) @post_data . (identifier) .)
             body: (body_statement
               (assignment left: (identifier) @post_curl right: (string) @post_command)
@@ -43,7 +60,18 @@ traits:
                 right: (string (interpolation (identifier) @post_url1)) @post_flag)
               (call method: (identifier) @post_shell
                 arguments: (argument_list . (false) . (identifier) @post_curl3 .))))
-          (method name: (identifier) @executor
+          (#eq? @post_curl @post_curl1) (#eq? @post_curl @post_curl2) (#eq? @post_curl @post_curl3)
+          (#eq? @post_url @post_url1) (#eq? @post_data @post_data1) (#eq? @encoded @encoded1)
+          (#eq? @encoder "Base64") (#eq? @encode "encode64")
+          (#match? @post_command "CURL") (#match? @data_form "-F") (#match? @post_flag "-X POST"))
+  - id: ruby-executor-posts-shell-output
+    desc: Method posts the shell output
+    crit: component
+    if:
+      type: tree-sitter
+      language: ruby
+      query: |
+        ((method name: (identifier) @executor
             parameters: (method_parameters . (identifier) @task . (identifier) @flag .)
             body: (body_statement
               (if alternative: (else
@@ -52,7 +80,15 @@ traits:
                     (call method: (identifier) @shell_call
                       arguments: (argument_list . (identifier) @flag1 . (identifier) @task1 .))
                     (string) .))))))
-          (method body: (body_statement
+          (#eq? @flag @flag1) (#eq? @task @task1))
+  - id: ruby-poll-loop-cmd-powershell-dispatch
+    desc: Poll loop dispatches cmd or PowerShell
+    crit: component
+    if:
+      type: tree-sitter
+      language: ruby
+      query: |
+        ((method body: (body_statement
             (while condition: (true) body: (do
               (assignment left: (identifier) @reply
                 right: (call method: (identifier) @fetch arguments: (argument_list . (global_variable) (string) .)))
@@ -68,25 +104,12 @@ traits:
                 alternative: (elsif condition: (binary left: (identifier) @kind2 operator: "==" right: (string (string_content) @ps))
                   consequence: (then (call method: (identifier) @dispatch1
                     arguments: (argument_list . (identifier) @command2 . (true) .)))))))))
-          (#eq? @fetch @fetch_definition) (#eq? @shell @fetch_shell)
-          (#eq? @fetch_curl @fetch_curl1) (#eq? @fetch_url @fetch_url1)
-          (#match? @fetch_command "CURL.*-X GET")
-          (#eq? @post @post_definition) (#eq? @shell @post_shell)
-          (#eq? @post_curl @post_curl1) (#eq? @post_curl @post_curl2) (#eq? @post_curl @post_curl3)
-          (#eq? @post_url @post_url1) (#eq? @post_data @post_data1) (#eq? @encoded @encoded1)
-          (#eq? @encoder "Base64") (#eq? @encode "encode64")
-          (#match? @post_command "CURL") (#match? @data_form "-F") (#match? @post_flag "-X POST")
-          (#eq? @cmd_prefix "cmd /c ") (#eq? @ps_prefix "powershell ")
-          (#eq? @mode @mode1) (#eq? @payload @payload1) (#eq? @payload @payload2)
-          (#eq? @built @built1) (#eq? @built @built2)
-          (#eq? @shell @shell_call) (#eq? @flag @flag1) (#eq? @task @task1)
           (#eq? @reply @reply1) (#eq? @split "split")
           (#eq? @lines @lines1) (#eq? @lines @lines2)
           (#eq? @zero "0") (#eq? @one "1")
           (#eq? @kind @kind1) (#eq? @kind @kind2)
           (#eq? @cmd "cmd") (#eq? @ps "powershell")
-          (#eq? @executor @dispatch) (#eq? @executor @dispatch1)
-          (#eq? @command @command1) (#eq? @command @command2)) @tasking
+          (#eq? @dispatch @dispatch1) (#eq? @command @command1) (#eq? @command @command2))
 
 composite_rules:
   - id: ruby-line-polled-cmd-powershell-backdoor
@@ -96,3 +119,14 @@ composite_rules:
     all:
       - id: ruby-line-command-dispatch
       - id: micro-behaviors/communications/http/curl/body::curl-post-flag
+
+  - id: ruby-line-command-dispatch
+    desc: Polls cmd/PowerShell tasks and posts output
+    crit: suspicious
+    conf: 0.95
+    all:
+      - id: ruby-shell-helper-cmd-or-powershell
+      - id: ruby-curl-get-wrapper-method
+      - id: ruby-curl-post-wrapper-method
+      - id: ruby-executor-posts-shell-output
+      - id: ruby-poll-loop-cmd-powershell-dispatch

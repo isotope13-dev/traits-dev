@@ -3,60 +3,34 @@ defaults:
   for: [pe, dll]
   arch: [x86-64]
 traits:
-  - id: go-root-certificate-request-routine
-    desc: Go ROOT certificate-install request routine
-    crit: suspicious
-    conf: 0.98
+  - id: go-install-cert-calls-lazyproc
+    desc: Certificate installer calls LazyProc.Call
+    crit: component
+    size_max: 67108864
     if:
       type: yara
       source: |
         import "pe"
-        rule go_root_certificate_request_routine {
+        rule go_install_cert_calls_lazyproc {
           strings:
             $pcln = { F1 FF FF FF 00 00 01 08 }
-            $caller = /[A-Za-z0-9_\x2f.\x2d]{1,160}\.(installCertToStore|installCertificateToStore)\x00/
+            $caller = /\x00[^\x00]{1,160}\.(installCertToStore|installCertificateToStore)\x00/
             $callee = "golang.org/x/sys/windows.(*LazyProc).Call\x00"
-            $asn = { 48 C7 40 08 01 00 01 00 [0-40] 48 C7 40 20 03 00 00 00 }
           condition:
-            pe.is_pe and pe.machine == pe.MACHINE_AMD64 and filesize < 64MB and
-            $caller and $callee and $pcln and
-            for any h in (1..#pcln) : (
-              with hdr = @pcln[h] : (
-                uint64(hdr+8) > 0 and uint64(hdr+8) < 100000 and
-                with table = hdr+uint64(hdr+64), names = hdr+uint64(hdr+32), text = uint64(hdr+24) : (
-                  table+uint64(hdr+8)*8+8 < filesize and names < filesize and
-                  for any i in (0..uint64(hdr+8)-1) : (
-                    with funcmeta = table+uint32(table+i*8+4) : (
-                      funcmeta+8 < filesize and
-                      for any n in (1..#caller) : (
-                        names+int32(funcmeta+4) <= @caller[n] and
-                        @caller[n]-(names+int32(funcmeta+4)) < 160 and
-                        for all z in (names+int32(funcmeta+4)..@caller[n]) : (uint8(z) != 0) and
-                        with start = text+uint32(table+i*8), extent = uint32(table+(i+1)*8)-uint32(table+i*8) : (
-                          extent > 5 and extent < 32768 and
-                          with code = pe.rva_to_offset(start-pe.image_base) : (
-                            code+extent <= filesize and
-                            (for any r in (code..code+extent-16) : (
-          uint32(r) & 0xffffff == 0x058d48 and uint8(r+7) == 0xbb and uint32(r+8) == 4 and
-          uint8(r+12) == 0xe8 and
-          uint32(pe.rva_to_offset(start+(r-code)+7+int32(r+3)-pe.image_base)) == 0x544f4f52
-        ) and
-        for any k in (1..#asn) : (@asn[k] >= code and @asn[k] < code+extent)) and
-                            for any j in (0..uint64(hdr+8)-1) : (
-                              with destmeta = table+uint32(table+j*8+4) : (
-                                destmeta+8 < filesize and
-                                for any m in (1..#callee) : (
-                                  names+int32(destmeta+4) <= @callee[m] and
-                                  @callee[m]-(names+int32(destmeta+4)) < 160 and
-                                  for all z in (names+int32(destmeta+4)..@callee[m]) : (uint8(z) != 0) and
-                                  for any callsite in (code..code+extent-5) : (
-                                    uint8(callsite) == 0xe8 and
-                                    start+(callsite-code)+5+int32(callsite+1) == text+uint32(table+j*8)
-                                  )
-                                )
-                              )
-                            )
-                          )
+            filesize < 64MB and for any h in (1..#pcln) : (
+              with n = uint64(@pcln[h]+8), tab = @pcln[h]+uint64(@pcln[h]+64),
+                   names = @pcln[h]+uint64(@pcln[h]+32), text = uint64(@pcln[h]+24) : (
+                n > 0 and n < 100000 and tab+n*8+8 < filesize and
+                for any i in (0..n-1) : (
+                  with name = names+int32(tab+uint32(tab+i*8+4)+4), start = uint32(tab+i*8),
+                       size = uint32(tab+i*8+8)-uint32(tab+i*8) : (
+                    size > 15 and size < 32768 and
+                    for any k in (1..#caller) : (@caller[k] == name-1) and
+                    with code = pe.rva_to_offset(text+start-pe.image_base) : (
+                      for any j in (0..n-1) : (
+                        names+int32(tab+uint32(tab+j*8+4)+4) == @callee and
+                        for any c in (code..code+size-5) : (
+                          uint8(c) == 0xe8 and start+(c-code)+5+int32(c+1) == uint32(tab+j*8)
                         )
                       )
                     )
@@ -65,3 +39,56 @@ traits:
               )
             )
         }
+  - id: go-install-cert-passes-root-store-name
+    desc: Certificate installer passes four-byte ROOT
+    crit: component
+    size_max: 67108864
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule go_install_cert_passes_root_store_name {
+          strings:
+            $pcln = { F1 FF FF FF 00 00 01 08 }
+            $caller = /\x00[^\x00]{1,160}\.(installCertToStore|installCertificateToStore)\x00/
+          condition:
+            filesize < 64MB and for any h in (1..#pcln) : (
+              with n = uint64(@pcln[h]+8), tab = @pcln[h]+uint64(@pcln[h]+64),
+                   names = @pcln[h]+uint64(@pcln[h]+32), text = uint64(@pcln[h]+24) : (
+                n > 0 and n < 100000 and tab+n*8+8 < filesize and
+                for any i in (0..n-1) : (
+                  with name = names+int32(tab+uint32(tab+i*8+4)+4), start = uint32(tab+i*8),
+                       size = uint32(tab+i*8+8)-uint32(tab+i*8) : (
+                    size > 15 and size < 32768 and
+                    for any k in (1..#caller) : (@caller[k] == name-1) and
+                    with code = pe.rva_to_offset(text+start-pe.image_base) : (
+                      for any r in (code..code+size-16) : (
+                        // lea rax, [rip+name]; mov ebx, 4; call
+                        uint32(r) & 0xffffff == 0x058d48 and uint8(r+7) == 0xbb and uint32(r+8) == 4 and
+                        uint8(r+12) == 0xe8 and
+                        uint32(pe.rva_to_offset(text+start+(r-code)+7+int32(r+3)-pe.image_base)) == 0x544f4f52
+                      )
+                    )
+                  )
+                )
+              )
+            )
+        }
+  - id: go-oid-encoding-store-fields
+    desc: Stores X509 encoding and add disposition
+    crit: component
+    if:
+      type: hex
+      section: .text
+      pattern: >-
+        48 C7 40 08 01 00 01 00 [0-40] 48 C7 40 20 03 00 00 00
+
+composite_rules:
+  - id: go-root-certificate-request-routine
+    desc: Go ROOT certificate-install request routine
+    crit: suspicious
+    conf: 0.96
+    all:
+      - id: go-install-cert-calls-lazyproc
+      - id: go-install-cert-passes-root-store-name
+      - id: go-oid-encoding-store-fields

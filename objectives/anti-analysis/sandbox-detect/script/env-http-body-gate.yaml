@@ -1,53 +1,53 @@
-traits:
-- id: shell-vm-name-gated-env-http-body
-  desc: VM-name gate with credential-env HTTP body
-  crit: suspicious
-  conf: 0.9
+defaults:
   platforms:
   - unix
   for:
   - shell
-  attack: T1497.001
+
+traits:
+- id: shell-hostname-vm-name-case-exit
+  desc: Hostname case exits on VM names
+  crit: component
+  conf: 0.9
   if:
     type: tree-sitter
     query: |
       ((program
-        (variable_assignment
-          name: (variable_name) @host
-          value: (command_substitution
-            (command . name: (command_name) @hostname .)))
+        (variable_assignment name: (variable_name) @host
+          value: (command_substitution (command . name: (command_name) @hostname .)))
         . (variable_assignment name: (variable_name) @other)
-        . (case_statement
-          value: (string . (simple_expansion (variable_name) @host_use) .)
+        . (case_statement value: (string . (simple_expansion (variable_name) @host_use) .)
           . (case_item value: (extglob_pattern) @vm_pattern
-            . (command . name: (command_name) @abort . argument: (number) @status .)))
-        . (variable_assignment
-          name: (variable_name) @selected
-          value: (command_substitution
-            (pipeline
-              . (command . name: (command_name) @env .)
-              . (command . name: (command_name) @grep
-                . argument: (word) @grep_flags
-                . argument: (raw_string) @terms .))))
-        . (variable_assignment
-          name: (variable_name) @body
-          value: (string (simple_expansion (variable_name) @embedded)) @body_value)
-        . [(command . name: (command_name) @curl
-            . argument: (word)*
-            . argument: (word) @data_flag
-            . argument: (string . (simple_expansion (variable_name) @sent) .)
-            . argument: [(word) (raw_string) (string)] @url .)
-           (redirected_statement
-            body: (command . name: (command_name) @curl
-              . argument: (word)*
-              . argument: (word) @data_flag
-              . argument: (string . (simple_expansion (variable_name) @sent) .)
-              . argument: [(word) (raw_string) (string)] @url .))])
+            . (command . name: (command_name) @abort . argument: (number) @status .))))
         (#eq? @hostname "hostname")
         (#eq? @host @host_use)
         (#match? @vm_pattern "(?i)^\\*(vmware|vbox|sandbox)\\*$")
         (#eq? @abort "exit")
         (#match? @status "^[01]$")
+        (#not-eq? @host @other))
+- id: shell-env-secret-grep-curl-body
+  desc: Secret-named env values become curl body
+  crit: component
+  conf: 0.9
+  if:
+    type: tree-sitter
+    # grep output of env, wrapped into the body variable that curl posts to a
+    # remote URL.
+    query: |
+      ((program
+        (variable_assignment name: (variable_name) @selected
+          value: (command_substitution (pipeline
+            . (command . name: (command_name) @env .)
+            . (command . name: (command_name) @grep
+              . argument: (word) @grep_flags . argument: (raw_string) @terms .))))
+        . (variable_assignment name: (variable_name) @body
+          value: (string (simple_expansion (variable_name) @embedded)) @body_value)
+        . [(command . name: (command_name) @curl . argument: (word)* . argument: (word) @data_flag
+             . argument: (string . (simple_expansion (variable_name) @sent) .)
+             . argument: [(word) (raw_string) (string)] @url .)
+           (redirected_statement body: (command . name: (command_name) @curl . argument: (word)* . argument: (word) @data_flag
+             . argument: (string . (simple_expansion (variable_name) @sent) .)
+             . argument: [(word) (raw_string) (string)] @url .))])
         (#eq? @env "env")
         (#eq? @grep "grep")
         (#match? @grep_flags "^-(iE|Ei|E)$")
@@ -59,21 +59,23 @@ traits:
         (#match? @url "^[\"']?https?://.+")
         (#not-match? @url "(?i)^[\"']?https?://(localhost[.]?([:/\"']|$)|127([.][0-9]{1,3}){1,3}([:/\"']|$)|\\[::1\\]([:/\"']|$)|\\[0:0:0:0:0:0:0:1\\]([:/\"']|$)|0[.]0[.]0[.]0([:/\"']|$))")
         (#not-match? @body_value "^.@")
-        (#not-eq? @host @other)
         (#match? @data_flag "^(-d|--data|--data-raw)$"))
+composite_rules:
+- id: shell-vm-name-gated-env-http-body
+  desc: VM-name gate with credential-env HTTP body
+  crit: suspicious
+  conf: 0.9
+  attack: T1497.001
   unless:
-  - type: symbol
-    kind: function
-    exact: hostname
+  - id: metadata/lang/source/naming/function/command::shell-hostname-function-name-symbol
   - id: metadata/lang/source/naming/function/command::shell-env-function-name-symbol
   - id: metadata/lang/source/naming/function/command::shell-grep-function-name-symbol
   - id: metadata/lang/source/naming/function/command::shell-curl-function-definition
-  - type: tree-sitter
-    kind: call
-    regex: ^["']?alias["']?[ \t]+["']?(hostname|env|grep|curl)=
-  - type: tree-sitter
-    query: '[(ERROR) @error (MISSING) @missing]'
-  - type: tree-sitter
-    query: "((program (variable_assignment name: (variable_name) @host\n value: (command_substitution (command . name: (command_name) @hostname .)))\n . (case_statement value: (string . (simple_expansion (variable_name) @host_use) .)\n . (case_item value: (_) @pattern\n (command . name: (command_name) @abort . argument: (number) @status .))))\n (#eq? @hostname \"hostname\")\n (#eq? @host @host_use)\n (#eq? @pattern \"*\")\n (#eq? @abort \"exit\")\n (#match? @status \"^[01]$\")\n)"
-  - type: tree-sitter
-    query: "((program (variable_assignment name: (variable_name) @host\n value: (command_substitution (command . name: (command_name) @hostname .))) . (variable_assignment name: (variable_name) @other)\n . (case_statement value: (string . (simple_expansion (variable_name) @host_use) .)\n . (case_item value: (_) @pattern\n (command . name: (command_name) @abort . argument: (number) @status .))))\n (#eq? @hostname \"hostname\")\n (#eq? @host @host_use)\n (#eq? @pattern \"*\")\n (#eq? @abort \"exit\")\n (#match? @status \"^[01]$\")\n (#not-eq? @host @other)\n)"
+  - id: metadata/lang/source/naming/function/command::shell-alias-redefines-inventory-command
+  - id: metadata/lang/source/syntax/statement::shell-parse-error-nodes
+  - id: metadata/lang/source/syntax/conditional::shell-hostname-case-exits-on-any-name
+  - id: metadata/lang/source/syntax/conditional::shell-hostname-assigned-case-exits-any-name
+  all:
+    - id: shell-hostname-vm-name-case-exit
+    - id: shell-env-secret-grep-curl-body
+  near_lines: 8

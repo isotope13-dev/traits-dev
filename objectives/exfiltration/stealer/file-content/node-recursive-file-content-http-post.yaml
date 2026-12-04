@@ -8,20 +8,32 @@ traits:
     desc: Recursively uploads local file contents
     crit: hostile
     conf: 0.98
+    # Every leg must sit within 2 KB of one POST request. Real collectors keep
+    # the walk, read and upload in one function (fixtures span <1 KB); a
+    # carved 50 KB slice of a bundled extension holds a directory cleanup, a
+    # lock-file read and an unrelated LLM chat POST several KB apart.
     if:
       type: yara
       source: |
         rule node_recursive_file_content_http_post {
           strings:
-            $walk = /\b(?:readdir|readdirSync)\s*\(/i
-            $read = /\b(?:readFile|readFileSync)\s*\(/i
-            $loop = /\bfor\s*\([^)]{0,200}\b(?:of|in)\b/i
+            $walk = /\b(readdir|readdirSync)\s*\(/i
+            $read = /\b(readFile|readFileSync)\s*\(/i
+            $loop = /\bfor\s*\([^)]{0,200}\b(of|in)\b/i
             $post = /\bmethod\s*:\s*["']POST["']/i
             $http = /\b[A-Za-z_$][\w$]*\.request\s*\(/i
-            $body = /\.(?:write|end)\s*\(/i
+            $body = /\.(write|end)\s*\(/i
             $json = /JSON\.stringify\s*\(/i
           condition:
-            all of them and filesize < 50000
+            filesize < 50000 and
+            for any i in (1..#post) : (
+              $walk in (@post[i] - 2048..@post[i] + 2048) and
+              $read in (@post[i] - 2048..@post[i] + 2048) and
+              $loop in (@post[i] - 2048..@post[i] + 2048) and
+              $http in (@post[i] - 2048..@post[i] + 2048) and
+              $body in (@post[i] - 2048..@post[i] + 2048) and
+              $json in (@post[i] - 2048..@post[i] + 2048)
+            )
         }
 
 composite_rules:

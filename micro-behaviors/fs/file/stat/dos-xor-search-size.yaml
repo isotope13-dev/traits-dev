@@ -1,0 +1,148 @@
+# DOS search-result size and date tampering, plain or XOR-hidden; hidden
+# forms are decoded with the real decoder key.
+defaults:
+  for: [dos_com]
+  platforms: [windows, unix]
+  size_max: 65536
+
+traits:
+  - id: dos-xor-dta-date-size-borrow-code
+    desc: XOR-hidden DTA date test and size borrow
+    crit: notable
+    conf: 0.98
+    if:
+      type: yara
+      source: |
+        rule dos_xor_dta_date_size_borrow_code {
+          strings:
+            $dec = { BB ?? ?? EB 08 EA 2E 80 37 ?? F9 43 FC E2 F7 }
+            $dta = "\xb4\x2f\xcd\x21\x26\x8b\x47\x18\x25\x00\xfe\xb1\x09\xd3\xe8" xor(0-255)
+            $borrow = "\x26\x83\x5f\x1c\x00\x26\x81\x6f\x18" xor(0-255)
+          condition:
+            for any d in (1..#dec) : (
+              with p = @dec[d], k = uint8(@dec[d] + 9), j = (3 + uint16(1)) % 65536 : (
+                j <= p and p <= j + 32 and
+                uint16(p + 1) == (p + 271) % 65536 and
+                (uint8(p - 3) == 0xb9 or uint16(p - 6) == 0xb966) and
+                @dta >= p + 15 and (uint8(@dta) ^ 0xb4) == k and
+                @borrow > @dta and @borrow - @dta < 48 and
+                (uint8(@borrow) ^ 0x26) == k and
+                (uint32(@borrow - 6) ^ (k * 0x1010101)) == 0x1a6f8126
+              )
+            )
+        }
+
+  - id: dos-xor-fcb-marker-size-borrow-code
+    desc: XOR-hidden FCB search marker and size borrow
+    crit: notable
+    conf: 0.99
+    if:
+      type: yara
+      source: |
+        rule dos_xor_fcb_marker_size_borrow_code {
+          strings:
+            $dec = { E8 00 00 (32|30) E4 8B FC CD 1A 36 8B 2D 83 ED ?? 83 C4 02 1E 06 0E 0E 1F 07 8D B6 ?? ?? B9 ?? ?? 80 34 ?? 46 E2 FA }
+            $fcb = "\x26\x8b\x47\x17\x25\x1f\x00\x3d\x1f\x00" xor(1-255)
+            $fcbsize = "\x26\x81\x6f\x1d" xor(1-255)
+            $filters = "\x80\xfc\x11\x74" xor(1-255)
+          condition:
+            for any d in (1..#dec) : (
+              with s = @dec[d] + 3 - uint8(@dec[d] + 14) + uint16(@dec[d] + 26),
+                   k = uint8(@dec[d] + 33), e = s + uint16(@dec[d] + 29) : (
+                @fcb >= s and (uint8(@fcb) ^ 0x26) == k and
+                @fcbsize > @fcb and @fcbsize - @fcb < 32 and @fcbsize + 10 <= e and
+                (uint8(@fcbsize) ^ 0x26) == k and
+                (uint32(@fcbsize + 6) ^ (k * 0x1010101)) == 0x1f5f8326 and
+                @filters >= s and @filters + 4 <= e and (uint8(@filters) ^ 0x80) == k
+              )
+            )
+        }
+
+  - id: dos-xor-dta-marker-size-borrow-code
+    desc: XOR-hidden DTA search marker and size borrow
+    crit: notable
+    conf: 0.99
+    if:
+      type: yara
+      source: |
+        rule dos_xor_dta_marker_size_borrow_code {
+          strings:
+            $dec = { E8 00 00 (32|30) E4 8B FC CD 1A 36 8B 2D 83 ED ?? 83 C4 02 1E 06 0E 0E 1F 07 8D B6 ?? ?? B9 ?? ?? 80 34 ?? 46 E2 FA }
+            $dta = "\x26\x8b\x47\x16\x25\x1f\x00\x3d\x1f\x00" xor(1-255)
+            $dtasize = "\x26\x81\x6f\x1a" xor(1-255)
+            $fcbsize = "\x26\x81\x6f\x1d" xor(1-255)
+          condition:
+            for any d in (1..#dec) : (
+              with s = @dec[d] + 3 - uint8(@dec[d] + 14) + uint16(@dec[d] + 26),
+                   k = uint8(@dec[d] + 33), e = s + uint16(@dec[d] + 29) : (
+                @dta >= s and (uint8(@dta) ^ 0x26) == k and
+                @dtasize > @dta and @dtasize - @dta < 32 and @dtasize + 10 <= e and
+                (uint8(@dtasize) ^ 0x26) == k and
+                (uint8(@dtasize + 9) ^ k) == 0x1c and
+                @fcbsize >= s and (uint8(@fcbsize) ^ 0x26) == k and
+                uint16(@fcbsize + 4) == uint16(@dtasize + 4)
+              )
+            )
+        }
+
+  - id: dos-fcb-dta-size-subtract-code
+    desc: Subtracts fixed length from FCB/DTA size
+    for: [dos_com, data]
+    crit: notable
+    conf: 0.97
+    if:
+      type: hex
+      pattern: '8D 5F 1D B8 D4 02 99 39 57 02 75 ?? 8B 17 2B D0'
+
+  - id: dos-reordered-sp-xor-fcb-dta-size-code
+    desc: Reordered SP-XOR body trims FCB/DTA sizes
+    for: [dos_com, data]
+    crit: notable
+    conf: 0.99
+    if:
+      type: yara
+      source: |
+        rule dos_reordered_sp_xor_fcb_dta_size_code {
+          meta:
+            filetypes = "dos_com,data"
+          strings:
+            $variant = { FD BD ?? ?? 87 EC BE ?? ?? AD 94 33 E0 94 50 81 FC ?? ?? 74 E8 EB F2 }
+          condition:
+            for any i in (1..#variant) : (
+              @variant[i] >= 0x2A6 and
+              with s = @variant[i], k = uint16(@variant[i] + 2) : (
+                k == uint16(s + 7) + 2 and
+                (uint16(s - 0x1F8) ^ ((k - 0x1F6) & 0xFFFF)) == 0x1FB4 and
+                (uint16(s - 0x05A) ^ ((k - 0x058) & 0xFFFF)) == 0x5F8D and
+                (uint16(s - 0x058) ^ ((k - 0x056) & 0xFFFF)) == 0xB81D and
+                (uint16(s - 0x056) ^ ((k - 0x054) & 0xFFFF)) == 0x02DE and
+                (uint16(s - 0x054) ^ ((k - 0x052) & 0xFFFF)) == 0x3999 and
+                (uint16(s - 0x04C) ^ ((k - 0x04A) & 0xFFFF)) == 0xD02B
+              )
+            )
+        }
+
+  - id: dos-backward-sp-xor-fcb-dta-size-code
+    desc: Backward SP-XOR body trims FCB/DTA sizes
+    for: [dos_com, data]
+    crit: notable
+    conf: 0.99
+    if:
+      type: yara
+      source: |
+        rule dos_backward_sp_xor_fcb_dta_size_code {
+          meta:
+            filetypes = "dos_com,data"
+          strings:
+            $stub = { BE ?? ?? BD ?? ?? 87 EC FD AD 33 C4 50 81 FC ?? ?? 74 EA EB F4 }
+          condition:
+            for any i in (1..#stub) : (
+              @stub[i] >= 0x2A0 and
+              with s = @stub[i], k = uint16(@stub[i] + 4) : (
+                (uint16(s - 0x1EE) ^ ((k - 0x1EC) & 0xFFFF)) == 0x221F and
+                (uint16(s - 0x058) ^ ((k - 0x056) & 0xFFFF)) == 0xB81D and
+                (uint16(s - 0x056) ^ ((k - 0x054) & 0xFFFF)) == 0x02D4 and
+                (uint16(s - 0x04C) ^ ((k - 0x04A) & 0xFFFF)) == 0xD02B
+              )
+            )
+        }

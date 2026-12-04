@@ -1,0 +1,92 @@
+defaults:
+  platforms: [windows]
+  for: [c, cpp, rust, csharp, python]
+  crit: notable
+  conf: 0.97
+
+traits:
+  # Native call facts have no arguments. A hex pattern plus an API import
+  # cannot establish which API receives the flags. Resolve the RIP-relative
+  # call through the section mapping and import table instead. The constant
+  # is a required Windows ABI bit, not a campaign constant. Both the optimized
+  # `call [rip+imp]` and unoptimized `mov rax,[rip+imp]; call rax` forms count.
+  - id: x64-createprocess-suspended-direct
+    desc: x64 direct CreateProcess call, suspended bit
+    crit: component
+    for: [pe, dll]
+    arch: [x86-64]
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule x64_createprocess_suspended_direct {
+          strings:
+            $launch = { C7 44 24 28 ?? ?? ?? ?? [0-96] FF 15 ?? ?? ?? ?? }
+            $overwrite = { (C7|89) ?? 24 28 }
+          condition:
+            for any i in (1..#launch) : (
+              uint32(@launch[i] + 4) & 4 != 0 and
+              not for any j in (1..#overwrite) : (
+                @overwrite[j] >= @launch[i] + 8 and
+                @overwrite[j] < @launch[i] + !launch[i] - 6
+              ) and
+              for any s in pe.sections : (
+                s.characteristics & 0x20000000 != 0 and
+                @launch[i] >= s.raw_data_offset and
+                @launch[i] + !launch[i] <= s.raw_data_offset + s.raw_data_size and
+                with target = s.virtual_address + @launch[i] + !launch[i] - s.raw_data_offset +
+                     int32(@launch[i] + !launch[i] - 4) : (
+                  target == pe.import_rva("kernel32.dll", "CreateProcessA") or
+                  target == pe.import_rva("kernel32.dll", "CreateProcessW")
+                )
+              )
+            )
+        }
+  - id: x64-createprocess-suspended-via-rax
+    desc: x64 CreateProcess via RAX, suspended bit
+    crit: component
+    for: [pe, dll]
+    arch: [x86-64]
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule x64_createprocess_suspended_via_rax {
+          strings:
+            $launch = { C7 44 24 28 ?? ?? ?? ?? [0-96] 48 8B 05 ?? ?? ?? ?? FF D0 }
+            $overwrite = { (C7|89) ?? 24 28 }
+          condition:
+            for any i in (1..#launch) : (
+              uint32(@launch[i] + 4) & 4 != 0 and
+              not for any j in (1..#overwrite) : (
+                @overwrite[j] >= @launch[i] + 8 and
+                @overwrite[j] < @launch[i] + !launch[i] - 9
+              ) and
+              for any s in pe.sections : (
+                s.characteristics & 0x20000000 != 0 and
+                @launch[i] >= s.raw_data_offset and
+                @launch[i] + !launch[i] <= s.raw_data_offset + s.raw_data_size and
+                with target = s.virtual_address + @launch[i] + !launch[i] - 2 - s.raw_data_offset +
+                     int32(@launch[i] + !launch[i] - 6) : (
+                  target == pe.import_rva("kernel32.dll", "CreateProcessA") or
+                  target == pe.import_rva("kernel32.dll", "CreateProcessW")
+                )
+              )
+            )
+        }
+composite_rules:
+  - id: x64-createprocess-suspended-call-form
+    desc: x64 CreateProcess call with suspended bit
+    crit: component
+    for: [pe, dll]
+    arch: [x86-64]
+    any:
+      - id: x64-createprocess-suspended-direct
+      - id: x64-createprocess-suspended-via-rax
+  - id: createprocess-ansi-or-wide-symbol
+    desc: CreateProcessA or CreateProcessW symbol
+    crit: component
+    for: [pe, dll]
+    any:
+      - id: micro-behaviors/process/create/native-symbol::create-process-w
+      - id: micro-behaviors/process/create/subprocess/reference::create-process-a-api-reference
