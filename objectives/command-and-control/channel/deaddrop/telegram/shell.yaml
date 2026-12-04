@@ -1,0 +1,69 @@
+defaults:
+  platforms: [unix]
+  for: [shell]
+  attack: T1102.001,T1059.004,T1105
+
+traits:
+  - id: shell-profile-resolved-stage
+    desc: Telegram profile URL feeds shell stage
+    crit: hostile
+    conf: 0.98
+    unless:
+      - id: metadata/lang/source/naming/function/command::shell-curl-function-definition
+      - {type: symbol, kind: function, exact: grep}
+      - {type: symbol, kind: function, exact: sh}
+      - id: metadata/lang/source/naming/function/command::shell-bash-function-definition
+    if:
+      type: tree-sitter
+      language: shell
+      # Keep the assignment adjacent to its use, allowing only comments in
+      # between. Bind the extracted URL to the next downloader's argument;
+      # unrelated downloads and reassigned variables do not prove a dead drop.
+      query: |
+        ((_
+          (variable_assignment name: (variable_name) @resolved
+            value: (command_substitution .
+              (pipeline .
+                (command name: (command_name) @fetch
+                  argument: [(word) (string) (raw_string)] @profile .) @download
+                . "|" . (command name: (command_name) @extract
+                  . argument: (word) @option
+                  . argument: [(raw_string) (string)] @filter .) .) .))
+          . (comment)* .
+          [
+            (pipeline .
+              (command name: (command_name) @next_fetch
+                argument: [
+                  (string . [(simple_expansion (variable_name) @used)
+                             (expansion (variable_name) @used)] (string_content)? .)
+                  (simple_expansion (variable_name) @used)
+                  (expansion (variable_name) @used)
+                  (concatenation . [(simple_expansion (variable_name) @used)
+                                    (expansion (variable_name) @used)] (word)? .)
+                ] .) @stage
+              . "|" . (command name: (command_name) @interpreter) @shell .) @evidence
+            (list . (test_command) .
+              (pipeline .
+                (command name: (command_name) @next_fetch
+                  argument: [
+                    (string . [(simple_expansion (variable_name) @used)
+                               (expansion (variable_name) @used)] (string_content)? .)
+                    (simple_expansion (variable_name) @used)
+                    (expansion (variable_name) @used)
+                    (concatenation . [(simple_expansion (variable_name) @used)
+                                      (expansion (variable_name) @used)] (word)? .)
+                  ] .) @stage
+                . "|" . (command name: (command_name) @interpreter) @shell .) @evidence .)
+          ])
+          (#match? @fetch "^(/usr/bin/)?curl$")
+          (#match? @download "^(/usr/bin/)?curl(\\s+-[fsSL]+)*\\s+['\"]?https?://")
+          (#match? @profile "^['\"]?https?://(t|telegram)\\.me/")
+          (#not-match? @profile "/(proxy|share|addstickers|joinchat)([/?#'\"]|$)")
+          (#eq? @extract "grep")
+          (#match? @option "^-[Ei]*o[Ei]*$")
+          (#match? @filter "^['\"]https")
+          (#eq? @resolved @used)
+          (#match? @next_fetch "^(/usr/bin/)?curl$")
+          (#match? @stage "^(/usr/bin/)?curl(\\s+-[fsSL]+)*\\s+\"?\\$")
+          (#match? @interpreter "^(/(usr/)?bin/)?(ba)?sh$")
+          (#match? @shell "^(/(usr/)?bin/)?(ba)?sh(\\s+-s)?$"))
