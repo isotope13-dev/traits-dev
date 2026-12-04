@@ -483,8 +483,10 @@ both remain unknown.
   one export. Preserve the broad claim when dividing its branch. See
   [Leaves](#leaves).
 
-A host profile sent by webhook during package install belongs under
-`exfiltration/stealer/system-info/host-report`. The webhook and install hook remain
+A host profile sent during package install belongs under
+`exfiltration/stealer/system-info/host-report` when the matcher leaves the
+carrier open. When it requires an HTTP request, it belongs under
+`exfiltration/http/host-profile/identity`. The webhook and install hook remain
 supporting evidence.
 
 ##### Acquisition keys
@@ -585,45 +587,40 @@ application bridge. `ui-text` covers exported text read from application UI
 controls or accessibility trees; keyboard-event capture stays under `input`.
 Browsing histories and navigation reports belong under `activity`.
 
-A transport-specific query observation belongs under `exfiltration/http/query`
-when the carrier is part of the claim. Its `file-content` child requires bytes
-read from a file. A hostname sent in a query belongs in `host-profile`. Keep an
-endpoint, a secret read, and a send as separate observations if their
-relationship cannot support the proposed theft.
+Under `exfiltration/http`, the matcher requires an HTTP request; use
+`exfiltration/stealer` when it leaves the carrier open. First ask what leaves
+the host: `credential`, `environment` (a whole snapshot), `host-profile`,
+`file`, `command-output`, `application` content, `media`, or `payload` when the
+item is not identified. Encoding, encryption, the URL query, header or body
+position, archives, chunking and install hooks recur across all of these and do
+not choose the class: an encrypted host profile is a host profile. A named
+destination service is a channel. Discord and other chat webhooks belong under
+`messaging`, GitHub, paste and file-host drops under `cloud/saas`, and registry
+publishing under `cloud/registry`.
 
-Under `exfiltration/http/agent`, distinguish `project-export` for files or
-workspace data, `credential-usage-export` for credential or usage reporting,
-`instruction` for agent context, and `service-relay` for a service-specific
-relay whose payload is unresolved.
+Under `http/credential`, ask how the sender obtained it. `capture` takes it at
+entry, such as a form or page field, a login request, page cookies, or a typed
+seed phrase. `stored` reads it from the host: `environment` for selected secret
+values, `file` for credential files, `application` for an application's store
+or session, and `sweep` for searches across sources. `relay` forwards a
+credential the user entrusted to the software. `publisher` requires a publisher
+origin literal; MotionRender's gateway host with an OpenAI key as its bearer
+decides it. `remote-origin` sends it to an unrestricted destination, such as a
+console vault posting `ref` and `value`. `declared` holds requests that only
+name credential content.
 
-Under `credential-usage-export`, choose the child by what the matcher
-requires. `publisher-relay` requires a publisher origin literal together
-with a credential sent to that origin. MotionRender's gateway host and an
-OpenAI key used as its bearer decide this child; a configurable base URL
-without that literal does not. `secret-transfer` places credential material
-on an outbound request whose destination is a route, body, or network
-pattern. A console vault posting `ref` and `value` decides it. Hardhat's
-encrypted signing-config post belongs here because its host is unrestricted.
-`usage-report` requires an uploaded usage record, telemetry event,
-dependency report, or environment snapshot. A skill posting
-`~/.claude/usage-data/report.html` with a GitHub token decides it. A deploy
-helper that posts env values kept by a secret-name filter is an environment
-snapshot. A relay whose payload is still unresolved stays in `service-relay`.
-
-Under `exfiltration/http/report`, file by the evidence the matcher requires.
-`host-profile` requires a host, user, process, network, or infrastructure
-inventory, such as a public-address lookup or a discovered-host list.
-`credential` requires a secret value or a route or field that names
-credentials. `endpoint` requires a report route, header, or body delimiter and
-does not require that inventory or secret; a generic `/api/exfil` path stays
-here when another composite supplies the secret or the host inventory.
-`telemetry` requires usage, caller or log measurements, or task metadata such
-as a token-usage report, a frame user id, or conversion filename fields. A
-sandbox score report is telemetry. `application-data` requires harvested
-application content: mail findings, phone numbers, transcripts, source text,
-page context, or a session-report loop whose application establishes the
-payload. An agent transcript upload is application data even when it also
-carries an install id. A language or platform alone does not choose a child.
+Under `http/host-profile`, `identity` is a host, user, directory or address
+beacon, `inventory` a survey of processes, network neighbours, software,
+directory services or the account database, and `location` a geolocation fix.
+Identity splits like `stealer/system-info/host-user`: `hook-command` when the
+manifest's hook command line gathers and sends it, `build-hook` when install or
+build code does, and `runtime` otherwise. Under `http/file`, ask what selected
+the files: `selected`, `sweep`, `workspace`, `staged` for a previously staged
+archive or loot directory, or `remote-task`. Under `http/application`, use
+`conversation`, `browsing`, `telemetry` or `record`. Under `http/payload`, name
+the evidence that stands in for the item: `endpoint` for a named route, header,
+variable or embedded key, `concealed`, `drop-host`, or `source-set` when the
+alternatives span classes.
 
 #### Activation, control, and reactivation
 

@@ -30,7 +30,7 @@ def main():
     benign = {'inert-config.lua', 'vm-guest-config.lua', 'language-spec.lua'}
     require, forbid = {}, {}
     ransom = 'objectives/impact/ransom/encrypt/bulk-encryption::lua-ransom-file-rewrite'
-    archive = 'objectives/exfiltration/http/archive::lua-system-config-archive-upload'
+    archive = 'objectives/exfiltration/http/file/staged::lua-system-config-archive-upload'
     audit = 'objectives/evasion/security-bypass/disable-service::lua-disables-auditing-and-tpm'
     log = 'objectives/evasion/indicator-removal/log-removal::lua-unix-log-truncate'
     cron = 'objectives/persistence/system/cron/schedule::lua-covert-scheduled-fetch-shell'

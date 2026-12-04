@@ -79,7 +79,7 @@ def main():
                    and t["crit"] == 5 for t in found[name].get("traits", [])), name
     for name, expected_id in {
         "protected-secret-collection-model.jar": "well-known/malware/stealer/myth::jvm-myth-secret-collection-model",
-        "reviewed-attachment-diversion.class": "objectives/exfiltration/http/discord::jvm-diverted-webhook-file-uploads",
+        "reviewed-attachment-diversion.class": "objectives/exfiltration/messaging/discord::jvm-diverted-webhook-file-uploads",
     }.items():
         assert any(t["id"] == expected_id and t["crit"] == 5
                    for t in found[name].get("traits", [])), name
