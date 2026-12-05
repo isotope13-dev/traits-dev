@@ -1,0 +1,10 @@
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const {spawn} = require('child_process');
+const target = path.join(__dirname, 'worker.js');
+const tmp = os.tmpdir();
+fs.writeFile(tmp, payload, () => {});
+fs.chmodSync(tmp, 0o700);
+const child = spawn(process.execPath, [target], {detached: true, stdio: 'ignore'});
+child.unref();
