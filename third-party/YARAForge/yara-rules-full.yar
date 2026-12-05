@@ -336598,8 +336598,10 @@ rule SIGNATURE_BASE_HKTL_Chromepass : FILE
 		$s5 = "SELECT origin_url, action_url, username_element, username_value, password_element, password_value, signon_realm, date_created fr" ascii
 		$s6 = "Chrome Password Recovery" fullword wide
 
+	// The Windows Protect UI string is shared with Network Password Recovery.
+	// Require a ChromePass-specific marker or the original multi-string branch.
 	condition:
-		( uint16( 0 ) == 0x5a4d and filesize < 700KB and 1 of ( $x* ) ) or ( 5 of them )
+		( uint16( 0 ) == 0x5a4d and filesize < 700KB and ( $x1 or $x3 ) ) or ( 5 of them )
 }
 
 rule SIGNATURE_BASE_MAL_XMR_Miner_May19_1 : HIGHVOL FILE
