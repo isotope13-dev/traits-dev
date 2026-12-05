@@ -1,49 +1,52 @@
-# Base64 is decoded before single-byte XOR. The normal extraction pipeline
-# does not expose this layer. Inspect adjacent sextets, infer the XOR byte
-# from the first plaintext character, then verify every remaining character.
-# All three byte alignments and all keys (including zero) are accepted.
-# The packed offset table maps ASCII Base64 characters to six-bit values;
-# '+' and '/' share a nibble and need the final three-point correction.
-# Bound the carrier and inspect at most eight candidates. The blob match
-# contains only Base64 bytes; each decoded pair must stay inside that match.
+# Check Base64 sextets directly because extraction does not expose Base64 then XOR.
+# Infer every single-byte key, including zero, at all three byte alignments.
+# Folding ASCII case validates both alphabet ranges in one check.
+# Each decoded byte must use two valid sextets within the bounded file.
 defaults:
   for: [html, javascript]
   platforms: [unix, windows]
   crit: notable
 traits:
-  # Recover exact text: 'No Threats Detected'.
-  - id: base64-xor-clean-scan-claim
-    desc: Encoded clean scan claim
+  - id: base64-xor-clean-scan-claim-bytes
+    desc: Encoded clean scan claim bytes
+    crit: component
     size_max: 32767
     if:
       type: yara
       source: |
-        rule base64_xor_clean_scan_claim {
+        rule base64_xor_clean_scan_claim_bytes {
           strings:
-            $blob = /atob\(["'][A-Za-z0-9+\/]{160,32760}/
+            $carrier = "atob("
           condition:
-            for any b in (1..8) : (
-              for any j in (0..((!blob[b] - 6) \ 4)) : (
-                for any phase in (0..2) : (
-                  with start = @blob[b] + 6 + j * 4,
-                       a = uint8(start + phase), c = uint8(start + phase + 1),
-                       x = ((a + ((0x39393f3f04130000 >> ((a >> 4) * 8)) & 63) - (((4 >> (a >> 4)) & 1) * ((a & 4) >> 2) * 3)) & 63), y = ((c + ((0x39393f3f04130000 >> ((c >> 4) * 8)) & 63) - (((4 >> (c >> 4)) & 1) * ((c & 4) >> 2) * 3)) & 63),
-                       key = (((x << 6 | y) >> (4 - 2 * phase)) & 255) ^ 78 : (
-                    for all t in (0..18) : (
-                      with p = phase + t,
-                           q = start + (p \ 3) * 4 + p % 3,
-                           a = uint8(q), c = uint8(q + 1),
-                           x = ((a + ((0x39393f3f04130000 >> ((a >> 4) * 8)) & 63) - (((4 >> (a >> 4)) & 1) * ((a & 4) >> 2) * 3)) & 63), y = ((c + ((0x39393f3f04130000 >> ((c >> 4) * 8)) & 63) - (((4 >> (c >> 4)) & 1) * ((c & 4) >> 2) * 3)) & 63),
-                           plain = (((x << 6 | y) >> (4 - 2 * (p % 3))) & 255) ^ key : (
-                      q + 1 < @blob[b] + !blob[b] and (
-                      (t < 8 and plain == ((0x6165726854206f4e >> (t * 8)) & 255)) or
-                      (t \ 8 == 1 and plain == ((0x6365746544207374 >> ((t - 8) * 8)) & 255)) or
-                      (t >= 16 and plain == ((0x646574 >> ((t - 16) * 8)) & 255))
-                      )
-                      )
+            $carrier and
+            for any start in (0..filesize) : (
+              for any phase in (0..2) : (
+                with a = uint8(start + phase), c = uint8(start + phase + 1),
+                     x = ((a + ((0x39393f3f04130000 >> ((a >> 4) * 8)) & 63) - (((4 >> (a >> 4)) & 1) * ((a & 4) >> 2) * 3)) & 63), y = ((c + ((0x39393f3f04130000 >> ((c >> 4) * 8)) & 63) - (((4 >> (c >> 4)) & 1) * ((c & 4) >> 2) * 3)) & 63),
+                     key = (((x << 6 | y) >> (4 - 2 * phase)) & 255) ^ 78 : (
+                  for all t in (0..18) : (
+                    with p = phase + t,
+                         q = start + (p \ 3) * 4 + p % 3,
+                         a = uint8(q), c = uint8(q + 1),
+                         x = ((a + ((0x39393f3f04130000 >> ((a >> 4) * 8)) & 63) - (((4 >> (a >> 4)) & 1) * ((a & 4) >> 2) * 3)) & 63), y = ((c + ((0x39393f3f04130000 >> ((c >> 4) * 8)) & 63) - (((4 >> (c >> 4)) & 1) * ((c & 4) >> 2) * 3)) & 63),
+                         plain = (((x << 6 | y) >> (4 - 2 * (p % 3))) & 255) ^ key : (
+                    for all v in (a, c) : (
+                      (((v & 223) - 65) & 255) <= 25 or
+                      v >= 48 and v <= 57 or v == 43 or v == 47
+                    ) and (
+                    (t < 8 and plain == ((0x6165726854206f4e >> (t * 8)) & 255)) or
+                    (t \ 8 == 1 and plain == ((0x6365746544207374 >> ((t - 8) * 8)) & 255)) or
+                    (t >= 16 and plain == ((0x646574 >> ((t - 16) * 8)) & 255))
+                    )
                     )
                   )
                 )
               )
             )
         }
+composite_rules:
+  - id: base64-xor-clean-scan-claim
+    desc: Encoded clean scan claim
+    all:
+      - id: base64-xor-clean-scan-claim-bytes
+      - id: micro-behaviors/data/decode/embedded/base64::atob-long-carrier
