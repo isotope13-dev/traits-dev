@@ -5,9 +5,48 @@ defaults:
 
 traits:
   - id: shell-network-sleep-loop
-    desc: Shell network loop sleeps between requests
+    desc: Shell contains a network loop with sleep
     crit: notable
     conf: 0.82
     if:
-      type: text
-      regex: 'while true; do[\s\S]{0,240}((curl|wget|nc)|/dev/tcp)[\s\S]{0,240}\bsleep\b'
+      # The loop body must own both operations. Text windows also matched
+      # "sync" in strings and a sleep after `done`. Facts expose the calls
+      # but not their enclosing loop, so this relationship needs the AST.
+      type: tree-sitter
+      language: shell
+      query: |
+        ((while_statement
+          condition: (command name: (command_name (word) @condition))
+          body: (do_group
+            [
+              (command name: (command_name (word) @network))
+              (redirected_statement body: (command name: (command_name (word) @network)))
+              (pipeline (command name: (command_name (word) @network)))
+              (redirected_statement body: (pipeline
+                (command name: (command_name (word) @network))))
+              (variable_assignment value: (command_substitution
+                (command name: (command_name (word) @network))))
+            ]
+            (command name: (command_name (word) @sleep)))) @loop
+        (#eq? @condition "true")
+        (#any-of? @network "curl" "wget" "nc" "ncat" "netcat"
+          "/bin/curl" "/usr/bin/curl" "/bin/wget" "/usr/bin/wget"
+          "/bin/nc" "/usr/bin/nc" "/bin/ncat" "/usr/bin/ncat"
+          "/bin/netcat" "/usr/bin/netcat")
+        (#match? @sleep "^(/(usr/)?bin/)?sleep$"))
+
+        ((while_statement
+          condition: (command name: (command_name (word) @condition))
+          body: (do_group
+            (redirected_statement
+              (file_redirect destination: (word) @endpoint))
+            (command name: (command_name (word) @sleep)))) @loop
+        (#eq? @condition "true")
+        (#match? @endpoint "^/dev/tcp/")
+        (#match? @sleep "^(/(usr/)?bin/)?sleep$"))
+
+        ; A generated shell helper is opaque to the outer shell parser.
+        ; Keep the complete client/sleep loop in a single heredoc body;
+        ; a sleep after `done` or a quoted command name cannot supply it.
+        ((heredoc_body) @loop
+        (#match? @loop "(?m)^while\\s+true;\\s*do\\s+(curl|wget|ncat?)\\b[^;\\n]{1,240};\\s*sleep\\s+\\d+;\\s*done"))
