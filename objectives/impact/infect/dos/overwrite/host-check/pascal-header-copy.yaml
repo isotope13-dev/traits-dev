@@ -1,0 +1,49 @@
+# Pascal overwriters select a source whose first ten bytes match their own
+# MZ header and a target whose prefix differs, then copy source over target.
+# The DS initializer locates the template: it must equal this file's header,
+# rather than a cleaner's unrelated known-bad signature. No overlay content,
+# specimen name, absolute file offset, or fixed segment address is required.
+defaults:
+  for: [data, dos_com]
+  platforms: [windows, unix]
+  crit: notable
+  size_min: 4096
+  size_max: 1048576
+
+traits:
+  - id: dos-pascal-own-header-prefix-check
+    desc: DOS compares file prefix to own header
+    if:
+      type: yara
+      source: |
+        rule dos_pascal_own_header_prefix_check {
+          meta:
+            filetypes = "data,dos_com"
+          strings:
+            $ds = { BA ?? ?? 8E DA 8C 06 3C 00 }
+            $check = { 8A 86 ?? ?? 30 E4 8B F8 8A 95 01 00 8A 86 ?? ?? 30 E4 8B F8 8A 85 ?? ?? 3A C2 74 05 C6 86 ?? ?? 01 80 BE ?? ?? 0A 75 D4 80 BE ?? ?? 00 75 ?? }
+            $other = { 8A 86 ?? ?? 30 E4 8B F8 8A 95 01 00 8A 86 ?? ?? 30 E4 8B F8 8A 85 ?? ?? 3A C2 74 05 C6 86 ?? ?? 01 80 BE ?? ?? 0A 75 D4 80 BE ?? ?? 01 75 ?? }
+          condition:
+            uint16(0) == 0x5a4d and $check and $other and
+            for any d in (1..#ds) : (
+              with template = (uint16(8) + uint16(@ds[d] + 1)) * 16 + 2 : (
+                template + 10 <= filesize and
+                uint32(template) == uint32(0) and
+                uint32(template + 4) == uint32(4) and
+                uint16(template + 8) == uint16(8)
+              )
+            )
+        }
+
+composite_rules:
+  - id: dos-pascal-header-selected-overwriter
+    desc: DOS overwriter copies own-header matching files over other files
+    crit: hostile
+    conf: 0.98
+    attack: T1080
+    all:
+      - id: dos-pascal-own-header-prefix-check
+      - id: micro-behaviors/fs/write/file/binary::dos-pascal-block-copy-loop
+    any:
+      - id: objectives/impact/infect/virus/parasitic::dos-mz-find-first-search
+      - id: micro-behaviors/fs/search/command::dos-int21-find-first
