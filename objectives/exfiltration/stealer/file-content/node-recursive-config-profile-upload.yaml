@@ -6,7 +6,7 @@ defaults:
 traits:
   - id: node-recursive-config-file-search
     desc: Recursively searches for local config files
-    crit: component
+    crit: notable
     conf: 0.95
     if:
       type: yara
@@ -14,8 +14,8 @@ traits:
         rule node_recursive_config_file_search {
           strings:
             $walk = /readdirSync\s*\([^)]{0,160}withFileTypes\s*:\s*true/
-            $directory = /(?:isDirectory\(\)|\.isDirectory\(\))/
-            $targets = /\.(env|npmrc|pypirc)|config\.(toml|ya?ml|json)|(?:id|credentials)\.json/i
+            $directory = /(isDirectory\(\)|\.isDirectory\(\))/
+            $targets = /\.(env|npmrc|pypirc)|config\.(toml|ya?ml|json)|(id|credentials)\.json/i
           condition:
             all of them and filesize < 100000
         }
@@ -37,27 +37,61 @@ traits:
             all of them and filesize < 100000
         }
 
-  - id: node-posts-file-content
-    desc: Sends local file content in HTTP request
-    crit: suspicious
-    conf: 0.95
+  # Preserve the broader file-wide evidence for the existing archive rule.
+  - id: node-file-content-post-evidence
+    desc: File read and POST body terms
+    crit: component
+    size_max: 100000
     if:
       type: yara
       source: |
-        rule node_posts_file_content {
+        rule node_file_content_post_evidence {
           strings:
             $read = /readFileSync\s*\([^)]{0,100}(filePath|entryPath|target)/
             $post = /(axios|https?)\.post\s*\(/i
             $body = /(payload|fileData|fileContent|content)\s*[,)]/
           condition:
-            all of them and filesize < 100000
+            all of them
         }
-    # Posting to a loopback OpenAI-compatible endpoint is a local model
-    # gateway relay (OpenClaw, Ollama proxies), not an upload off the host.
     unless:
       - id: micro-behaviors/communications/url/host/http::local-llm-inference-api-endpoint
 
+  - id: node-file-content-read
+    desc: Reads a local file
+    crit: component
+    if:
+      type: text
+      regex: 'readFileSync\s*\([^)]{0,100}(filePath|entryPath|target)'
+
+  - id: node-file-content-post
+    desc: Calls an HTTP POST method
+    crit: component
+    if:
+      type: text
+      regex: '(axios|https?)\.post\s*\('
+      case_insensitive: true
+
+  - id: node-file-content-body
+    desc: References a potential request body
+    crit: component
+    if:
+      type: text
+      regex: '(payload|fileData|fileContent|content)\s*[,)]'
+
 composite_rules:
+  - id: node-posts-file-content
+    desc: File read near HTTP POST and potential body
+    crit: suspicious
+    conf: 0.8
+    size_max: 100000
+    near_lines: 30
+    all:
+      - id: node-file-content-read
+      - id: node-file-content-post
+      - id: node-file-content-body
+    unless:
+      - id: micro-behaviors/communications/url/host/http::local-llm-inference-api-endpoint
+
   - id: node-recursive-config-profile-exfiltration
     for: [javascript, npm, zip, tar]
     desc: Uploads discovered config files with host identity
@@ -68,4 +102,4 @@ composite_rules:
     all:
       - id: node-recursive-config-file-search
       - id: node-file-content-profile-prefix
-      - id: node-posts-file-content
+      - id: node-file-content-post-evidence
