@@ -1,0 +1,48 @@
+# Base64 is decoded before single-byte XOR. The normal extraction pipeline
+# does not expose this layer. Inspect adjacent sextets, infer the XOR byte
+# from the first plaintext character, then verify every remaining character.
+# All three byte alignments and all keys (including zero) are accepted.
+# The packed offset table maps ASCII Base64 characters to six-bit values;
+# '+' and '/' share a nibble and need the final three-point correction.
+# Bound the carrier and inspect at most eight candidates. The blob match
+# contains only Base64 bytes; each decoded pair must stay inside that match.
+defaults:
+  for: [html, javascript]
+  platforms: [unix, windows]
+  crit: notable
+traits:
+  # Recover exact text: '>CLEAN</span>'.
+  - id: base64-xor-clean-result-markup
+    desc: Encoded CLEAN result markup
+    size_max: 32767
+    if:
+      type: yara
+      source: |
+        rule base64_xor_clean_result_markup {
+          strings:
+            $blob = /atob\(["'][A-Za-z0-9+\/]{160,32760}/
+          condition:
+            for any b in (1..8) : (
+              for any j in (0..((!blob[b] - 6) \ 4)) : (
+                for any phase in (0..2) : (
+                  with start = @blob[b] + 6 + j * 4,
+                       a = uint8(start + phase), c = uint8(start + phase + 1),
+                       x = ((a + ((0x39393f3f04130000 >> ((a >> 4) * 8)) & 63) - (((4 >> (a >> 4)) & 1) * ((a & 4) >> 2) * 3)) & 63), y = ((c + ((0x39393f3f04130000 >> ((c >> 4) * 8)) & 63) - (((4 >> (c >> 4)) & 1) * ((c & 4) >> 2) * 3)) & 63),
+                       key = (((x << 6 | y) >> (4 - 2 * phase)) & 255) ^ 62 : (
+                    for all t in (0..12) : (
+                      with p = phase + t,
+                           q = start + (p \ 3) * 4 + p % 3,
+                           a = uint8(q), c = uint8(q + 1),
+                           x = ((a + ((0x39393f3f04130000 >> ((a >> 4) * 8)) & 63) - (((4 >> (a >> 4)) & 1) * ((a & 4) >> 2) * 3)) & 63), y = ((c + ((0x39393f3f04130000 >> ((c >> 4) * 8)) & 63) - (((4 >> (c >> 4)) & 1) * ((c & 4) >> 2) * 3)) & 63),
+                           plain = (((x << 6 | y) >> (4 - 2 * (p % 3))) & 255) ^ key : (
+                      q + 1 < @blob[b] + !blob[b] and (
+                      (t < 8 and plain == ((0x2f3c4e41454c433e >> (t * 8)) & 255)) or
+                      (t >= 8 and plain == ((0x3e6e617073 >> ((t - 8) * 8)) & 255))
+                      )
+                      )
+                    )
+                  )
+                )
+              )
+            )
+        }
