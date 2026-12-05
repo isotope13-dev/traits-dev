@@ -1,0 +1,86 @@
+defaults:
+  for: [pe]
+  platforms: [windows]
+  conf: 0.98
+
+traits:
+  # The engine does not expose nested sfnt glyph instructions as values.
+  # Parse the directory relative to the font, never a specimen file offset.
+  # Bound every referenced table and instruction buffer to .rsrc.
+  # Local bindings keep the single indirect-layout relationship readable.
+  # Glyph instruction bounds also imply the glyf table size minimum.
+  - id: few-glyph-font-large-instructions
+    desc: Few-glyph font has oversized instructions
+    crit: suspicious
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule few_glyph_font_large_instructions {
+          strings:
+            $sfnt = { 00 01 00 00 00 ?? 00 ?? 00 ?? 00 ?? }
+          condition:
+            for any s in (0..pe.number_of_sections - 1) : (
+              pe.sections[s].name == ".rsrc" and
+              with start = pe.sections[s].raw_data_offset,
+                   end = pe.sections[s].raw_data_offset+pe.sections[s].raw_data_size : (
+                for any f in (1..#sfnt) : (
+                  with base = @sfnt[f], count = uint16be(@sfnt[f]+4) : (
+                    base >= start and base+12+16*count <= end and
+                    count >= 2 and count <= 16 and
+                    for any m in (0..count - 1) : (
+                      with row = base+12+16*m : (
+                        uint32be(row) == 0x6d617870 and uint32be(row+12) >= 6 and
+                        with data = base+uint32be(row+8) : (
+                          data+6 <= end and
+                          uint16be(data+4) >= 1 and uint16be(data+4) <= 4
+                        )
+                      )
+                    ) and
+                    for any g in (0..count - 1) : (
+                      with row = base+12+16*g : (
+                        uint32be(row) == 0x676c7966 and
+                        with data = base+uint32be(row+8), length = uint32be(row+12) : (
+                          data+length <= end and
+                          with contours = uint16be(data), code = data+10+2*uint16be(data) : (
+                            contours >= 1 and contours <= 8 and uint16be(code) >= 16384 and
+                            code+2+uint16be(code) <= data+length
+                          )
+                        )
+                      )
+                    )
+                  )
+                )
+              )
+            )
+        }
+
+  - id: oversized-font-name-table
+    desc: Embedded font name table exceeds 64KiB
+    crit: notable
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule oversized_font_name_table {
+          strings:
+            $sfnt = { 00 01 00 00 00 ?? 00 ?? 00 ?? 00 ?? }
+          condition:
+            pe.is_pe and
+            for any s in (0..pe.number_of_sections - 1) : (
+              pe.sections[s].name == ".rsrc" and
+              for any f in (1..#sfnt) : (
+                @sfnt[f] >= pe.sections[s].raw_data_offset and
+                @sfnt[f] + 12 + 16 * uint16be(@sfnt[f] + 4) <=
+                  pe.sections[s].raw_data_offset + pe.sections[s].raw_data_size and
+                uint16be(@sfnt[f] + 4) >= 2 and uint16be(@sfnt[f] + 4) <= 16 and
+                for any n in (0..uint16be(@sfnt[f] + 4) - 1) : (
+                  uint32be(@sfnt[f] + 12 + 16*n) == 0x6e616d65 and
+                  uint32be(@sfnt[f] + 24 + 16*n) > 65535 and
+                  @sfnt[f] + uint32be(@sfnt[f] + 20 + 16*n) +
+                    uint32be(@sfnt[f] + 24 + 16*n) <=
+                    pe.sections[s].raw_data_offset + pe.sections[s].raw_data_size
+                )
+              )
+            )
+        }
