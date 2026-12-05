@@ -24,23 +24,28 @@ traits:
             all of them and filesize < 30000
         }
 
+  # Co-occurrence never established a flow from readdir into the URL.
+  # Trace that origin, modeling encoding, serialization and join operations.
   - id: node-directory-listing-fetch-query-exfil
-    desc: Sends directory contents in a fetch query
-    crit: hostile
-    conf: 0.97
+    desc: Fetch URL includes directory listing
+    crit: notable
+    conf: 0.98
     attack: T1083,T1041
     if:
-      type: yara
-      source: |
-        rule node_directory_listing_fetch_query_exfil {
-          strings:
-            $read = /\breaddir(?:Sync)?\s*\(/i
-            $fetch = /\bfetch\s*\(|\bhttps?\s*\.\s*get\s*\(/i
-            $query = /[?&][A-Za-z][A-Za-z0-9_.-]{0,40}=[^\r\n]{0,100}\+\s*[A-Za-z_$][\w$]*/i
-            $encode = /\bencodeURI(?:Component)?\s*\(/i
-          condition:
-            all of them and filesize < 30000
-        }
+      type: symbol
+      kind: call
+      regex: '^(fetch|https?\.get)$'
+      arg:
+        index: 0
+        from:
+          call: '^(fs\.)?readdirSync$'
+          through:
+            - call: '^encodeURI(Component)?$'
+              arguments: [0]
+            - call: '\.join$'
+              receiver: true
+            - call: '^JSON\.stringify$'
+              arguments: [0]
 
   - id: node-shell-output-curl-post-base64
     desc: Base64-encodes shell output for curl POST
@@ -101,3 +106,15 @@ traits:
           condition:
             all of them and filesize < 30000
         }
+
+composite_rules:
+  - id: node-fetch-output-oob-exfil
+    desc: Directory or shell output fetch clues beside an OOB collector
+    crit: hostile
+    conf: 0.97
+    near_lines: 40
+    all:
+      - id: micro-behaviors/communications/url/host/oob/endpoint::oob-endpoint-any
+    any:
+      - id: node-directory-listing-fetch-query-exfil
+      - id: node-posts-shell-output-with-fetch
