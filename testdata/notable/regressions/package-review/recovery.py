@@ -1,0 +1,1 @@
+phrase = input("Recovery Phrase: ")
