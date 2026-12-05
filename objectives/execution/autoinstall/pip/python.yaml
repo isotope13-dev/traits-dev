@@ -53,7 +53,89 @@ traits:
     if:
       type: text
       regex: 'subprocess\.(run|Popen|call)\(\s*\[[^\]]{0,240}["'']requests["'']'
+
+  - id: module-remote-pip-argv
+    desc: Module scope invokes pip with URL argv
+    crit: notable
+    if:
+      type: tree-sitter
+      language: python
+      query: |
+        ((module
+          (expression_statement
+            (call function: (_) @runner
+              arguments: (argument_list
+                (list (string) @command . (string) @verb . (string) @url)))))
+          (#match? @runner "^subprocess\\.(run|call|check_call|Popen)$")
+          (#match? @command "^['\"]pip['\"]$")
+          (#match? @verb "^['\"]install['\"]$")
+          (#match? @url "^['\"]https?://"))
+
+        ((module
+          (expression_statement
+            (assignment left: (identifier) @var right: (string) @url))
+          (expression_statement
+            (call function: (_) @runner
+              arguments: (argument_list
+                (list (string) @command . (string) @verb . (identifier) @target)))))
+          (#match? @runner "^subprocess\\.(run|call|check_call|Popen)$")
+          (#match? @command "^['\"]pip['\"]$")
+          (#match? @verb "^['\"]install['\"]$")
+          (#eq? @var @target)
+          (#match? @url "^['\"]https?://"))
+
+  - id: remote-pip-shell-runner
+    desc: Calls shell command runner
+    crit: component
+    if:
+      type: symbol
+      kind: call
+      regex: '^(os\.system|subprocess\.(run|call|check_call))$'
+
+  - id: remote-pip-os-system-call
+    desc: os.system executes remote pip install
+    crit: notable
+    if:
+      type: symbol
+      kind: call
+      exact: os.system
+      arg:
+        index: 0
+        regex: '^pip3? install https?://'
+
+  - id: remote-pip-subprocess-call
+    desc: Subprocess executes remote pip install
+    crit: notable
+    if:
+      type: symbol
+      kind: call
+      regex: '^subprocess\.(run|call|check_call)$'
+      arg:
+        index: 0
+        regex: '^pip3? install https?://'
+
+  - id: module-remote-pip-shell-call
+    desc: Module scope executes remote pip command
+    crit: notable
+    if:
+      type: symbol
+      kind: call
+      module_level: true
+      regex: '^(os\.system|subprocess\.(run|call|check_call))$'
+      arg:
+        index: 0
+        regex: '^pip3? install https?://'
+
 composite_rules:
+  - id: remote-pip-shell-call
+    desc: Executes a remote pip install command
+    crit: notable
+    all:
+      - id: remote-pip-shell-runner
+    any:
+      - id: remote-pip-os-system-call
+      - id: remote-pip-subprocess-call
+
   - id: pip-fallback-install-content
     desc: Try-import with pip.main() auto-install
     conf: 0.9
@@ -71,16 +153,11 @@ composite_rules:
     conf: 0.95
     attack: T1195.002,T1059.006
     all:
-      - id: micro-behaviors/os/package-manager/dependency-setup::python-runtime-pip-install
-      - id: micro-behaviors/data/control-flow/module-exec::module-level-side-effect-call
+      - id: runtime-remote-url-pip-install
     any:
-      - id: micro-behaviors/os/package-manager/dependency-setup::pip-install-remote-url-argv
-      - id: micro-behaviors/os/package-manager/reference-install::pip-install-remote-url
-  # A package that pip-installs from a hardcoded remote URL at run time
-  # fetches and executes whatever the host serves: no version pin, no hash,
-  # and no registry review. Distinguished from import-time-remote-pip-install
-  # by the trigger: an entry point or plain runtime call, not a module-level
-  # side effect.
+      - id: module-remote-pip-argv
+      - id: module-remote-pip-shell-call
+
   - id: runtime-remote-url-pip-install
     desc: Runtime pip install fetches code from a remote URL
     crit: hostile
@@ -90,4 +167,4 @@ composite_rules:
       - id: micro-behaviors/os/package-manager/dependency-setup::pip-installation
     any:
       - id: micro-behaviors/os/package-manager/dependency-setup::pip-install-remote-url-argv
-      - id: micro-behaviors/os/package-manager/reference-install::pip-install-remote-url
+      - id: remote-pip-shell-call
