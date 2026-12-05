@@ -1,0 +1,46 @@
+defaults:
+  for: [elf]
+  platforms: [linux]
+  arch: [x86-64]
+traits:
+  # Native call facts in cleave 3.3 resolve this target, but the atomscan 3.0
+  # engine does not expose them. Bind the exact call through ELF relocations
+  # and the PLT instead. A nearby import or unrelated zero-argument call is
+  # insufficient. RSI=0 selects SSL_VERIFY_NONE; RDX=0 supplies no callback.
+  - id: openssl-sysv-x64-verify-none-call
+    desc: OpenSSL call disables peer verification
+    crit: notable
+    conf: 0.99
+    if:
+      type: yara
+      source: |
+        import "elf"
+        rule openssl_sysv_x64_verify_none_call {
+          strings:
+            $api = "SSL_CTX_set_verify\x00"
+            $setup = { (31 D2 31 F6 | 31 F6 31 D2) E8 ?? ?? ?? ?? }
+          condition:
+            $api and for any t in elf.sections : (
+              t.name == ".text" and for any i in (1..#setup) : (
+                @setup[i] >= t.offset and @setup[i] + !setup[i] <= t.offset + t.size and
+                with target = t.address - t.offset + @setup[i] + 9 + int32(@setup[i]+5) : (
+                  for any p in elf.sections : (
+                    (p.name == ".plt" or p.name == ".plt.sec" or p.name == ".plt.got") and
+                    target >= p.address and target < p.address + p.size and
+                    for any e in (0, 4, 5) : (
+                      with o = p.offset + target - p.address + e : (
+                        o + 6 <= p.offset + p.size and uint16(o) == 0x25ff and
+                        for any r in elf.sections : (
+                          r.type == 4 and r.size >= 24 and
+                          for any k in (0..r.size \ 24 - 1) : (
+                            elf.dynsym[uint32(r.offset + 24*k + 12)].name == "SSL_CTX_set_verify" and
+                            target + e + 6 + int32(o+2) == uint64(r.offset + 24*k)
+                          )
+                        )
+                      )
+                    )
+                  )
+                )
+              )
+            )
+        }
