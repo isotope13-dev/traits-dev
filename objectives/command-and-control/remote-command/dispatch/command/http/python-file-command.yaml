@@ -1,0 +1,76 @@
+defaults:
+  for: [python]
+  platforms: [unix, windows]
+# Separate function-local relationships so declaration order does not matter.
+# The consumer also requires HTTP file selection, upload, and loop sleep.
+traits:
+  - id: python-polled-text-helper-call
+    desc: Polling branch passes received text to helper
+    crit: component
+    if:
+      type: tree-sitter
+      language: python
+      query: |
+        ((function_definition
+          body: (block
+            (while_statement condition: (true)
+              body: (block
+                (try_statement body: (block
+                  (expression_statement (assignment
+                    left: (identifier) @received
+                    right: (call function: (attribute
+                      attribute: (identifier) @get))))
+                  . (expression_statement (assignment
+                    left: (identifier) @body
+                    right: (attribute
+                      object: (identifier) @response
+                      attribute: (identifier) @text)))
+                  . (if_statement
+                    alternative: (else_clause body: (block
+                      . (expression_statement (assignment
+                        right: (call
+                          function: (identifier) @called
+                          arguments: (argument_list . (identifier) @submitted)))))))))))))
+        (#eq? @get "get")
+        (#eq? @text "text")
+        (#eq? @received @response)
+        (#eq? @body @submitted))
+  - id: python-parameter-subprocess-helper
+    desc: Helper executes its parameter with subprocess
+    crit: component
+    if:
+      type: tree-sitter
+      language: python
+      query: |
+        ((function_definition
+          name: (identifier) @helper
+          parameters: (parameters . (identifier) @parameter .)
+          body: (block
+            . (expression_statement (assignment
+              right: (call
+                function: (attribute
+                  object: (identifier) @process
+                  attribute: (identifier) @run)
+                arguments: (argument_list . (identifier) @executed))))))
+        (#eq? @process "subprocess")
+        (#match? @run "^(run|Popen|call)$")
+        (#eq? @parameter @executed))
+composite_rules:
+  - id: python-polled-text-subprocess-helper
+    desc: Polling text dispatch with parameter execution
+    crit: suspicious
+    all:
+      - id: python-polled-text-helper-call
+      - id: python-parameter-subprocess-helper
+    unless:
+      - id: metadata/file/parent
+  - id: python-file-command-poller
+    desc: HTTP task client reads selected files and launches variable commands
+    crit: hostile
+    conf: 0.97
+    attack: T1071.001,T1059.006,T1005
+    all:
+      - id: micro-behaviors/fs/file/open/target::python-http-selected-file-open
+      - id: micro-behaviors/communications/http/upload/file::file-http-body-flow
+      - id: python-polled-text-subprocess-helper
+      - id: micro-behaviors/time/sleep/interval::python-loop-sleep-call
