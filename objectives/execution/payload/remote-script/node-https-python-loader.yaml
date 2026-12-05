@@ -4,11 +4,8 @@ defaults:
   attack: T1059.006,T1105
 
 traits:
-  # File-global conjunction of loose fragments. Multi-megabyte compiled
-  # bundles (instar's PostUpdateMigrator.js embeds shell hook templates with
-  # `python3 -c`, unrelated `http.get(` and `spawn(` calls) satisfy every
-  # string far apart, so cap the file size where the join still means one
-  # loader.
+  # Require the download and launch evidence to be close together: large
+  # application files can contain unrelated HTTP and Python launch code.
   - id: node-downloads-and-runs-remote-python
     desc: Downloads and runs remote Python code
     crit: suspicious
@@ -20,13 +17,26 @@ traits:
           strings:
             $https = /https?\.get\s*\(/ nocase
             $spawn = /\bspawn\s*\(/ nocase
-            $python = /python(?:3|\.exe)?/ nocase
+            $python = /python(3|\.exe)?/ nocase
             $script_file = /\.py\b|latest_script/i
             $stdin_script = /\[\s*["']-["']\s*,|process\.stdin\.write/
             $base64 = /base64/
             $download = /res\.pipe\s*\(\s*file\s*\)|res\.on\s*\(\s*["']data["']/ nocase
           condition:
-            filesize < 500000 and $https and $spawn and $python and $download and ($script_file or ($stdin_script and $base64))
+            filesize < 500000 and ($script_file or ($stdin_script and $base64)) and
+            for any i in (1..#https) : (
+              for any j in (1..#download) : (
+                @download[j] > @https[i] and @download[j] - @https[i] < 2048 and
+                for any k in (1..#spawn) : (
+                  ((@spawn[k] > @download[j] and @spawn[k] - @download[j] < 4096) or
+                   (@download[j] > @spawn[k] and @download[j] - @spawn[k] < 4096)) and
+                  for any n in (1..#python) : (
+                    ((@python[n] > @spawn[k] and @python[n] - @spawn[k] < 256) or
+                     (@spawn[k] > @python[n] and @spawn[k] - @python[n] < 256))
+                  )
+                )
+              )
+            )
         }
 
 composite_rules:
