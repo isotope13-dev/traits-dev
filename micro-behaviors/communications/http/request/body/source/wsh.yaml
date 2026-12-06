@@ -1,0 +1,70 @@
+# VBS has no source-flow facts. Byte comparisons bind accumulator names and
+# loop entries. Keep the nearest-loop guard so scope names alone do not qualify.
+defaults:
+  for: [vbs]
+  platforms: [windows]
+  crit: component
+
+traits:
+  - id: wsh-sends-self-appended-buffer
+    desc: Sends a self-appended buffer
+    if:
+      type: yara
+      source: |
+        rule vb_accumulator_send {
+          strings:
+            $append = /[a-z_][a-z0-9_]{0,63} = [a-z_][a-z0-9_]{0,63} & [^\r\n]{1,160}/ nocase
+            $send = /\.Send [a-z_][a-z0-9_]{0,63}/ nocase
+          condition:
+            all of them and
+            for any s in (1..#send): (
+              for any a in (1..#append): (
+                @append[a] < @send[s] and @send[s]-@append[a] < 1200 and
+                uint16(@append[a]+!send[s]-6) == 0x3d20 and
+                uint16(@append[a]+2*(!send[s]-6)+3) == 0x2620 and
+                for all c in (0..!send[s]-7): (
+                  (uint8(@append[a]+c)|32) == (uint8(@send[s]+6+c)|32) and
+                  (uint8(@append[a]+!send[s]-3+c)|32) == (uint8(@send[s]+6+c)|32)
+                )
+              )
+            )
+        }
+
+  - id: wsh-appends-nearest-loop-entry
+    desc: Appends the nearest loop entry
+    if:
+      type: yara
+      source: |
+        rule vb_loop_entry_append {
+          strings:
+            $loop = /For Each [a-z_][a-z0-9_]{0,63} In / nocase
+            $append = /[a-z_][a-z0-9_]{0,63} = [a-z_][a-z0-9_]{0,63} & [^\r\n]{1,160}/ nocase
+          condition:
+            all of them and
+            for any a in (1..#append): (
+              for any l in (1..#loop): (
+                @loop[l] < @append[a] and @append[a]-@loop[l] < 180 and
+                for all k in (1..#loop): (
+                  @loop[k] <= @loop[l] or @loop[k] >= @append[a]
+                ) and
+                for any b in (1..!append[a]-(!loop[l]-13)): (
+                  uint16(@append[a]+b-2) == 0x2026 and
+                  (b+!loop[l]-13 == !append[a] or
+                   uint8(@append[a]+b+!loop[l]-13) == 32) and
+                  for all c in (0..!loop[l]-14): (
+                    (uint8(@append[a]+b+c)|32) == (uint8(@loop[l]+9+c)|32)
+                  )
+                )
+              )
+            )
+        }
+
+composite_rules:
+  - id: wsh-loop-accumulator-send
+    desc: Sends a buffer accumulated from loop entries
+    crit: notable
+    # Both YARA legs must cite the same append site.
+    near_bytes: 1
+    all:
+      - id: wsh-sends-self-appended-buffer
+      - id: wsh-appends-nearest-loop-entry
