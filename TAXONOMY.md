@@ -506,6 +506,9 @@ supporting evidence.
 - Use `collection/file-targeting` for selecting files and
   `collection/file-copy/sensitive` for copies selected by sensitive roots or
   names. Generic file copying stays under `micro-behaviors/fs/file/copy`.
+- Use `credential-access/files/web-served` for credential acquisition beside
+  web-served data paths. These clues suggest local staging; an exfiltration
+  claim additionally requires transfer evidence.
 - `collection/file-targeting/font-api` requires a font-reading API targeting a
   non-font file. A system file requested through a font API meets the boundary.
   Ordinary font reads belong with the font API capability. Transfer and
