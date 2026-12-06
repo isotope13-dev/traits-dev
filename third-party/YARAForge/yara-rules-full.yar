@@ -70330,7 +70330,8 @@ rule ESET_Kobalos_Ssh_Credential_Stealer
 		version = "1"
 
 	strings:
-		$ = "user: %.128s host: %.128s port %05d user: %.128s password: %.128s"
+		// Require a terminated format literal; quoted YARA catalogs are data.
+		$ = "user: %.128s host: %.128s port %05d user: %.128s password: %.128s\x00"
 
 	condition:
 		any of them
@@ -314202,7 +314203,8 @@ rule SIGNATURE_BASE_APT_MAL_LNX_Kobalos_SSH_Credential_Stealer : FILE
 		version = "1"
 
 	strings:
-		$ = "user: %.128s host: %.128s port %05d user: %.128s password: %.128s"
+		// Require a terminated format literal; quoted YARA catalogs are data.
+		$ = "user: %.128s host: %.128s port %05d user: %.128s password: %.128s\x00"
 
 	condition:
 		uint16( 0 ) == 0x457f and any of them
