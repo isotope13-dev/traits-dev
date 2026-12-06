@@ -1,0 +1,66 @@
+# An implant that scatters dotfile copies of itself across top-level system
+# directories, then plants `test -f /bin/X || find /boot /lib ... -name '.*'
+# -type f | head -1 | xargs -I {} cp {} /bin/X` in cron and root's shell
+# profiles. Deleting the binary is undone at the next login or cron run.
+# Package scripts restore from a named backup path, never from whatever
+# hidden file a multi-root search turns up first.
+defaults:
+  platforms: [linux]
+  for: [elf, shell]
+  attack: T1546.004,T1564.001
+
+traits:
+  - id: missing-file-hidden-copy-search
+    desc: Missing-file fallback searches for hidden copies
+    crit: suspicious
+    conf: 0.92
+    if:
+      type: text
+      regex: '\|\| *find (/[\w./-]+ +){2,}-name +[''"]?\.\*[''"]? +-type +f'
+
+  - id: hidden-periodic-cron-script-path
+    desc: Hidden dotfile in a periodic cron directory
+    crit: suspicious
+    conf: 0.9
+    attack: T1053.003,T1564.001
+    if:
+      type: text
+      regex: '/etc/cron\.(daily|hourly|weekly|monthly)/\.\w'
+
+  - id: hidden-periodic-cron-script-chmod
+    desc: Marks a hidden periodic cron script executable
+    crit: suspicious
+    conf: 0.93
+    attack: T1053.003,T1564.001
+    if:
+      type: text
+      regex: 'chmod +(\+x|[0-7]*[1357][0-7]{2}) +/etc/cron\.\w+/\.\w'
+
+composite_rules:
+  - id: hidden-backup-restore-service
+    desc: Restores a deleted service binary from hidden backup copies
+    crit: hostile
+    conf: 0.95
+    attack: T1543.002,T1546.004,T1564.001
+    all:
+      - id: missing-file-hidden-copy-search
+      - id: micro-behaviors/os/service/control::systemctl-word
+    any:
+      - id: micro-behaviors/fs/attributes/chattr::chattr-set-immutable
+      - id: micro-behaviors/fs/path/config/scheduled::cron-periodic-directory-path
+      - id: micro-behaviors/fs/path/config/shell::native-bashrc-path
+      - id: micro-behaviors/fs/write/file/redirect::shell-root-rc-redirect-write
+
+  # run-parts skips dotfiles on most distributions, so the script mostly
+  # serves as a hidden copy; marking it executable shows it was meant to run.
+  - id: executable-hidden-periodic-cron-script
+    desc: Hidden periodic cron script made executable alongside other persistence
+    crit: hostile
+    conf: 0.93
+    attack: T1053.003,T1564.001
+    all:
+      - id: hidden-periodic-cron-script-chmod
+    any:
+      - id: micro-behaviors/fs/attributes/chattr::chattr-set-immutable
+      - id: micro-behaviors/os/service/control::systemctl-enable-command
+      - id: missing-file-hidden-copy-search
