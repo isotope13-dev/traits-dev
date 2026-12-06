@@ -1,0 +1,1 @@
+x.fillText('test',0,0);c.toDataURL();gl.getParameter(gl.UNMASKED_VENDOR_WEBGL);gl.getParameter(gl.UNMASKED_RENDERER_WEBGL);let p=navigator.userAgent+screen.width+Intl.DateTimeFormat().resolvedOptions().timeZone;send({fingerprint:collectFingerprint()});
