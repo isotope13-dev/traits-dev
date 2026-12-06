@@ -826,7 +826,12 @@ alternatives span classes.
   reuse goes in `exploit`, `brute-force`, or `pass-the-hash` before a generic
   protocol branch. `privilege-escalation/token-manipulation` and
   `elevation-control` under the same objective distinguish two ways of crossing
-  an authority boundary.
+  an authority boundary. Under `token-manipulation`, `access-token` covers
+  OS access-token theft, adjustment, impersonation, and process launch;
+  `delegation` covers Kerberos S4U and directory delegation configuration;
+  `service-token` covers application authentication token exchange or forgery;
+  `ticket-forgery` covers Kerberos ticket construction and signing with forged
+  or compromised authority, including Golden Tickets and RODC-key commands.
 - Under `supply-chain/trojanized`, `build-pipeline` requires a compromised build
   and `ci-pipeline` the CI trust boundary. Under `trojanized/app`,
   `config-injection` covers application settings surfaces, while
