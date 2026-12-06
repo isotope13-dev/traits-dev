@@ -1,9 +1,5 @@
-# Python bootloader-directory deletion. After zeroing the MBR boot code,
-# the implant removes the bootloader second-stage directories (/boot/grub2,
-# /boot/grub, /boot/efi) so the machine cannot boot even from residual boot
-# entries. Referencing those paths is ordinary for installers and config
-# tools; pairing the reference with a recursive directory-tree delete in the
-# same file is the destructive signal.
+# Require the deleted operand to name a bootloader directory. OS image
+# builders mention GRUB paths while deleting an unrelated temporary tree.
 defaults:
   platforms: [linux]
   for: [python]
@@ -12,6 +8,39 @@ defaults:
   crit: hostile
   conf: 0.97
 
+traits:
+  - id: python-bootloader-delete-argument
+    desc: Deletes an absolute bootloader path
+    crit: notable
+    if:
+      type: symbol
+      kind: call
+      regex: '^(shutil\.)?rmtree$'
+      arg:
+        index: 0
+        from:
+          whole_value: '^/boot/(grub2?|efi)(/|$)'
+
+  # Loop induction variables have no value-flow origin yet. Bind the deletion
+  # operand to the loop variable, rather than pairing unrelated paths nearby.
+  - id: python-bootloader-delete-loop
+    desc: Deletes bootloader paths from a loop
+    crit: notable
+    if:
+      type: tree-sitter
+      language: python
+      query: |
+        ((for_statement
+          left: (identifier) @path
+          right: [(list (string (string_content) @boot))
+                  (tuple (string (string_content) @boot))]
+          body: (block (expression_statement (call
+            function: [(attribute) (identifier)] @delete
+            arguments: (argument_list . (identifier) @operand)))))
+          (#match? @boot "^/boot/(grub2?|efi)(/|$)")
+          (#match? @delete "^(shutil\\.)?rmtree$")
+          (#eq? @path @operand))
+
 composite_rules:
   - id: python-bootloader-dir-wipe
     desc: Python deletes bootloader directories
@@ -19,4 +48,7 @@ composite_rules:
     near_bytes: 1400
     all:
       - id: micro-behaviors/fs/delete/directory::shutil-rmtree
-      - id: micro-behaviors/fs/path/config/boot::linux-bootloader-directory-path-text
+    any:
+      - id: python-bootloader-delete-argument
+      - id: python-bootloader-delete-loop
+    needs: 1
