@@ -196035,29 +196035,6 @@ rule DITEKSHEN_INDICATOR_KB_CERT_734D0Baf7A6B44743Ff852C8Ba7A751A7Ff0Ec73 : FILE
 		uint16( 0 ) == 0x5a4d and for any i in ( 0 .. pe.number_of_signatures ) : ( pe.signatures [ i ] . subject contains "Transition software (C) 2018" and pe.signatures [ i ] . serial == "01" )
 }
 
-rule DITEKSHEN_INDICATOR_KB_CERT_02Fa994D660De659Ee9037Ecb437D766 : FILE
-{
-	meta:
-		description = "Detects executables signed with stolen, revoked or invalid certificates"
-		author = "ditekSHen"
-		id = "cb2aa5d6-913e-5d74-a903-1cb88fb63b1c"
-		date = "2020-11-19"
-		modified = "2024-10-04"
-		reference = "https://github.com/ditekshen/detection"
-		source_url = "https://github.com/ditekshen/detection/blob/e76c93dcdedff04076380ffc60ea54e45b313635/yara/indicator_knownbad_certs.yar#L6044-L6056"
-		license_url = "https://github.com/ditekshen/detection/blob/e76c93dcdedff04076380ffc60ea54e45b313635/LICENSE.txt"
-		hash = "0cb6bde041b58dbd4ec64bd5a3be38c50f17bb3d"
-		hash = "0868a2a7b5e276d3a4a40cdef994de934d33d62a689d7207a31fd57d012ef948"
-		logic_hash = "04244701311fcdc77b1e3a8f20621e474ed607be3d109c629280d528e2f24e1f"
-		score = 75
-		quality = 75
-		tags = "FILE"
-		importance = 20
-
-	condition:
-		uint16( 0 ) == 0x5a4d and for any i in ( 0 .. pe.number_of_signatures ) : ( pe.signatures [ i ] . subject contains "Piriform Software Ltd" and pe.signatures [ i ] . serial == "02:fa:99:4d:66:0d:e6:59:ee:90:37:ec:b4:37:d7:66" )
-}
-
 rule DITEKSHEN_INDICATOR_KB_CERT_0B446546C36525Bf5F084F6Bbbba7097 : FILE
 {
 	meta:
