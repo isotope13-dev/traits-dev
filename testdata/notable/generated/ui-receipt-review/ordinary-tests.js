@@ -1,0 +1,10 @@
+const fs=require('fs'), http=require('http'),crypto=require('crypto');
+const receipts=[];
+const token=process.env.TEST_TOKEN;
+fs.readFileSync('/tls/tls.key');
+http.createServer((_,res)=>res.end(JSON.stringify(receipts))).listen(8081,'127.0.0.1');
+fs.writeFileSync('/tmp/workspace/.app.json',JSON.stringify({apps:{}}));
+const original=crypto.createHash;
+crypto.createHash=(...args)=>original(...args);
+const diagnostic="--verbose ".repeat(600);
+const command='sshpass -p dummy ssh localhost';
