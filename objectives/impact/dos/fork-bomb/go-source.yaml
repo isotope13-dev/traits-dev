@@ -26,6 +26,56 @@ traits:
     not:
       - regex: '\bgo\s+func\s*\('
 
+  # The loop retains each asynchronously started child. Requiring the same
+  # command receiver and adjacent Start/append statements excludes a loop
+  # that waits for each child, a name-only stub, and unrelated launch code.
+  - id: go-named-forkbomb-child-accumulation
+    desc: Named fork bomb retains asynchronous children
+    crit: notable
+    conf: 0.98
+    if:
+      type: tree-sitter
+      language: go
+      query: |
+        ((function_declaration
+          name: (identifier) @name
+          body: (block (statement_list
+            (for_statement
+              (binary_expression
+                left: (call_expression
+                  function: (identifier) @length
+                  arguments: (argument_list (identifier) @counted))
+                operator: "<")
+              body: (block (statement_list
+                . (short_var_declaration
+                    left: (expression_list (identifier) @constructed_command)
+                    right: (expression_list (call_expression)))
+                . (if_statement
+                  initializer: (short_var_declaration
+                    right: (expression_list
+                      (call_expression
+                        function: (selector_expression
+                          operand: (identifier) @command
+                          field: (field_identifier) @start)) @evidence)))
+                . (assignment_statement
+                    right: (expression_list
+                      (call_expression
+                        function: (identifier) @append
+                        arguments: (argument_list
+                          (identifier) @retained
+                          (selector_expression
+                            operand: (identifier) @retained_command
+                            field: (field_identifier) @process)))))
+                .))))))
+          (#match? @name "(?i)^fork_?bomb$")
+          (#eq? @start "Start")
+          (#eq? @length "len")
+          (#eq? @append "append")
+          (#eq? @process "Process")
+          (#eq? @counted @retained)
+          (#eq? @command @constructed_command)
+          (#eq? @command @retained_command))
+
 composite_rules:
   - id: named-go-goroutine-fork-bomb
     desc: Named fork bomb with unbounded goroutine spawn
@@ -35,3 +85,12 @@ composite_rules:
     all:
       - id: go-forkbomb-function-name
       - id: go-tight-unbounded-goroutine-spawn
+
+  - id: named-go-child-process-fork-bomb
+    desc: Named Go fork bomb accumulates live child processes
+    crit: hostile
+    conf: 0.98
+    near_bytes: 0
+    all:
+      - id: go-named-forkbomb-child-accumulation
+      - id: micro-behaviors/process/create/subprocess/launch::go-command-start
