@@ -1,0 +1,1 @@
+$t=[Microsoft.Win32.UnsafeNativeMethods];$gm=$t.GetMethod('GetProcAddress');$p=[Runtime.InteropServices.Marshal]::GetDelegateForFunctionPointer($address,$delegateType);$child=Start-Process 'notepad.exe' -PassThru;$handle=$child.Handle
