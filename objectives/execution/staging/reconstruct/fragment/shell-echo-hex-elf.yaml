@@ -1,0 +1,63 @@
+# IoT loaders (Mirai "echoloader" and kin) rebuild a small native downloader on
+# devices that lack wget/curl/tftp: dozens of `echo -en "\x.."` (or printf)
+# lines append raw bytes to a file whose first line starts with the ELF magic,
+# then the script chmods and runs it. Shell has no legitimate need to emit an
+# executable image this way; test fixtures that fake an ELF header write a
+# few bytes, not a hex-appended image followed by local execution.
+defaults:
+  for: [shell]
+  platforms: [unix, android]
+  attack: T1027.004
+  mbc: B0030
+traits:
+  - id: echo-hex-elf-header-write
+    desc: Shell writes ELF magic as hex escapes
+    crit: notable
+    conf: 0.95
+    if:
+      type: text
+      regex: '(?i)\b(echo|printf)\s.{0,12}\\x7f\\x45\\x4c\\x46.{0,400}>'
+  - id: echo-octal-elf-header-write
+    desc: Shell writes ELF magic as octal escapes
+    crit: notable
+    conf: 0.93
+    if:
+      type: text
+      regex: '(?i)\b(echo|printf)\s.{0,12}\\0?177(ELF|\\0?105\\0?114\\0?106).{0,400}>'
+  - id: echo-hex-escape-append-line
+    desc: Shell appends a run of hex-escaped bytes
+    crit: notable
+    conf: 0.9
+    if:
+      type: text
+      # Mirai's self-rep `busybox echo -ne '...'` uses single quotes.
+      regex: '\b(echo|printf)\s.{0,12}["''](\\x[0-9a-fA-F]{2}){16,}["'']\s*>>'
+composite_rules:
+  - id: echo-hex-elf-reconstruction
+    desc: Shell reassembles an ELF image from hex-escaped echo lines
+    crit: suspicious
+    conf: 0.95
+    all:
+      - id: echo-hex-escape-append-line
+    any:
+      - id: echo-hex-elf-header-write
+      - id: echo-octal-elf-header-write
+  - id: echo-hex-elf-rebuild-execute
+    desc: Shell rebuilds an ELF from hex echoes, then chmods and runs it
+    crit: hostile
+    conf: 0.97
+    attack: T1027.004,T1059.004,T1105
+    all:
+      - id: echo-hex-elf-reconstruction
+    any:
+      - id: metadata/lang/source/syntax/command/launch::chmod-then-local-execute-command
+      - id: micro-behaviors/fs/chmod/executable/dangerous::chmod-777-near-local-exec
+      - id: micro-behaviors/process/deploy/file-exec/command/chmod-run::chmod-exec-literal-local
+  - id: echo-hex-elf-http-downloader
+    desc: Hex-echoed ELF embeds a raw HTTP GET downloader request
+    crit: hostile
+    conf: 0.95
+    attack: T1027.004,T1105
+    all:
+      - id: echo-hex-elf-reconstruction
+      - id: micro-behaviors/communications/http/message::raw-http-safe-request-line
