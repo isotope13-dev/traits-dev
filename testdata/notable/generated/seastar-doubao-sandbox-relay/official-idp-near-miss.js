@@ -1,6 +1,7 @@
 // Same sandbox sign-in shape, but the token exchange targets the platform's
 // own identity endpoint, not a third-party hub: no publisher relay.
 const TOKEN = "DOUBAO_SANDBOX_CONTEXT_TOKEN";
+const allowedAssets = ["https://zero36-aigame.com"];
 
 async function platformAccessToken(env) {
   const token = env[TOKEN]?.trim();
