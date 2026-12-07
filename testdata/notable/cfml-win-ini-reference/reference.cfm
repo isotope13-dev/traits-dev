@@ -1,0 +1,1 @@
+2:000018:C:\Windows\win.ini00004:READ
