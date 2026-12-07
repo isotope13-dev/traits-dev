@@ -1,0 +1,191 @@
+name: Recorder installer tests
+'on': push
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+    - shell: pwsh
+      run: "# The screen changes every second: the recorder saves a frame only when\
+        \ it changed.\n# (A scheduled task in the person's session: it outlives this\
+        \ step.)\n$clock = \"$env:RUNNER_TEMP\\clock.ps1\"\n\"`$host.UI.RawUI.WindowTitle\
+        \ = 'KORTIX CAPTURE MSI VERIFY'; while (`$true) { Clear-Host; 'KORTIX CAPTURE\
+        \ MSI VERIFY'; Get-Date -Format 'HH:mm:ss.fff'; Start-Sleep 1 }\" | Set-Content\
+        \ $clock\nschtasks /Create /TN kcap-clock /TR \"powershell.exe -NoExit -ExecutionPolicy\
+        \ Bypass -File `\"$clock`\"\" /SC ONCE /ST 23:59 /RU \"$env:USERDOMAIN\\$env:USERNAME\"\
+        \ /IT /F | Out-Null\nschtasks /Run /TN kcap-clock | Out-Null\n$msi = \"$env:RUNNER_TEMP\\\
+        msi\\KortixCapture-$($env:TAG)-x64.msi\"\n$p = Start-Process msiexec.exe -ArgumentList\
+        \ \"/i\", \"`\"$msi`\"\", \"/qn\", \"/l*v\", \"`\"$env:EV\\msi-install.log`\"\
+        \", \"KORTIX_URL=$env:KORTIX_URL_FOR_MSI\", \"ENROLLMENT_TOKEN=$env:TOKEN_FOR_MSI\"\
+        \ -Wait -PassThru\n\"msiexec exit: $($p.ExitCode)\" | Tee-Object \"$env:EV\\\
+        install.txt\"\nif ($p.ExitCode -ne 0) { throw \"msiexec failed: $($p.ExitCode)\"\
+        \ }\n# The token never reaches the MSI log (Hidden property).\n\"token in\
+        \ msi log: $([bool](Select-String -Path \"$env:EV\\msi-install.log\" -Pattern\
+        \ $env:TOKEN_FOR_MSI -SimpleMatch -Quiet))\" | Tee-Object -Append \"$env:EV\\\
+        install.txt\"\n$svc = Get-CimInstance Win32_Service -Filter \"Name='KortixCapture'\"\
+        \n@{ state = $svc.State; start_mode = $svc.StartMode; account = $svc.StartName;\
+        \ path = $svc.PathName } | ConvertTo-Json | Tee-Object \"$env:EV\\service.json\"\
+        \nsc.exe qfailure KortixCapture | Out-File \"$env:EV\\service_failure.txt\"\
+        \n$key = \"HKLM:\\SOFTWARE\\Policies\\Kortix\\Capture\"\n$acl = Get-Acl $key\n\
+        @{\n  protected = $acl.AreAccessRulesProtected\n  identities = @($acl.Access\
+        \ | ForEach-Object { \"$($_.IdentityReference)\" } | Sort-Object -Unique)\n\
+        \  url = (Get-ItemProperty $key).Url\n} | ConvertTo-Json | Tee-Object \"$env:EV\\\
+        policy_key.json\"\n# A standard user cannot read the key: log on as one and\
+        \ try.\n# 14 characters: `net user` asks for confirmation above that, and\
+        \ fails without a console.\n$pw = \"Kc1-\" + [guid]::NewGuid().ToString(\"\
+        N\").Substring(0, 10)\nnet user kcapstd $pw /add | Out-Null\nif ($LASTEXITCODE\
+        \ -ne 0) { throw \"net user /add failed\" }\nAdd-Type -TypeDefinition 'using\
+        \ System; using System.Runtime.InteropServices; public static class KcLogon\
+        \ { [DllImport(\"advapi32.dll\", SetLastError = true, CharSet = CharSet.Unicode)]\
+        \ public static extern bool LogonUser(string user, string domain, string password,\
+        \ int type, int provider, out IntPtr token); }'\n$tok = [IntPtr]::Zero\nif\
+        \ (-not [KcLogon]::LogonUser(\"kcapstd\", $env:COMPUTERNAME, $pw, 2, 0, [ref]$tok))\
+        \ { throw \"LogonUser failed: $([Runtime.InteropServices.Marshal]::GetLastWin32Error())\"\
+        \ }\n$h = New-Object Microsoft.Win32.SafeHandles.SafeAccessTokenHandle $tok\n\
+        $read = [System.Security.Principal.WindowsIdentity]::RunImpersonated($h, [Func[string]]\
+        \ {\n  try {\n    $k = [Microsoft.Win32.RegistryKey]::OpenBaseKey(\"LocalMachine\"\
+        , \"Registry64\").OpenSubKey(\"SOFTWARE\\Policies\\Kortix\\Capture\")\n  \
+        \  if ($k) { \"read: token=\" + [bool]$k.GetValue(\"EnrollmentToken\") } else\
+        \ { \"read: no key\" }\n  } catch { $b = $_.Exception.GetBaseException();\
+        \ \"error: \" + $b.GetType().Name + \": \" + $b.Message }\n})\n\"standard\
+        \ user: $read\" | Tee-Object -Append \"$env:EV\\install.txt\"\nnet user kcapstd\
+        \ /delete | Out-Null\n"
+    - shell: bash
+      run: "# The runner's TCC database may refuse or ignore this (Full Disk Access,\
+        \ SIP, macOS 15+\n# screen-recording approvals); the outcome is evidence,\
+        \ and the agent's own heartbeat\n# (`granted`) says what macOS gives the app.\n\
+        codesign -d -r- \"/Applications/Kortix Capture.app\" 2>&1 | grep 'designated\
+        \ =>' | sed 's/.*designated => //' > \"$RUNNER_TEMP/req.txt\"\ncat \"$RUNNER_TEMP/req.txt\"\
+        \ >> \"$EV/tcc.txt\"\ncsreq -r \"=$(cat \"$RUNNER_TEMP/req.txt\")\" -b \"\
+        $RUNNER_TEMP/req.bin\" 2>&1 | tee -a \"$EV/tcc.txt\"\nhex=\"$(xxd -p \"$RUNNER_TEMP/req.bin\"\
+        \ | tr -d '\\n')\"\necho \"csreq: $hex\" >> \"$EV/tcc.txt\"\ndb=\"$HOME/Library/Application\
+        \ Support/com.apple.TCC/TCC.db\"\nfor svc in kTCCServiceScreenCapture kTCCServiceAccessibility\
+        \ kTCCServiceListenEvent kTCCServiceMicrophone; do\n  sqlite3 \"$db\" \"INSERT\
+        \ OR REPLACE INTO access (service,client,client_type,auth_value,auth_reason,auth_version,csreq,flags,last_modified)\
+        \ VALUES ('$svc','ai.kortix.capture',0,2,4,1,X'$hex',0,strftime('%s','now'));\"\
+        \ 2>&1 \\\n    | sed \"s/^/$svc: /\" | tee -a \"$EV/tcc.txt\"\ndone\n# Screen\
+        \ Recording, Accessibility and Input Monitoring live in the system database\
+        \ (root, SIP).\necho \"csrutil: $(csrutil status 2>&1)\" | tee -a \"$EV/tcc.txt\"\
+        \nsdb=\"/Library/Application Support/com.apple.TCC/TCC.db\"\nfor svc in kTCCServiceScreenCapture\
+        \ kTCCServiceAccessibility kTCCServiceListenEvent; do\n  sudo sqlite3 \"$sdb\"\
+        \ \"INSERT OR REPLACE INTO access (service,client,client_type,auth_value,auth_reason,auth_version,csreq,flags,last_modified)\
+        \ VALUES ('$svc','ai.kortix.capture',0,2,4,1,X'$hex',0,strftime('%s','now'));\"\
+        \ 2>&1 \\\n    | sed \"s/^/system $svc: /\" | tee -a \"$EV/tcc.txt\"\ndone\n\
+        sudo sqlite3 \"$sdb\" \"select service, client, auth_value, length(csreq)\
+        \ from access where client='ai.kortix.capture'\" 2>&1 | sed 's/^/system: /'\
+        \ | tee -a \"$EV/tcc.txt\" || true\nsqlite3 \"$db\" \"select service, client,\
+        \ auth_value, length(csreq) from access where client='ai.kortix.capture'\"\
+        \ 2>&1 | tee -a \"$EV/tcc.txt\" || true\nkillall tccd 2>&1 | tee -a \"$EV/tcc.txt\"\
+        \ || true\nsudo killall tccd 2>&1 | tee -a \"$EV/tcc.txt\" || true\nexit 0\n"
+    - shell: bash
+      run: "shot() { killall UserNotificationCenter 2>/dev/null || true; sleep 1;\
+        \ screencapture -x \"$EV/$1.png\"; }\nsudo installer -pkg \"$RUNNER_TEMP/pkg/KortixCapture-$TAG-arm64.pkg\"\
+        \ -target / 2>&1 | tee \"$EV/installer.txt\"\nexe=\"/Applications/Kortix Capture.app/Contents/MacOS/Kortix\
+        \ Capture\"\necho \"EXE=$exe\" >> \"$GITHUB_ENV\"\nlib=\"$HOME/Library/Application\
+        \ Support/ai.kortix.capture\"\necho \"LIB=$lib\" >> \"$GITHUB_ENV\"\n# The\
+        \ installer opens the window once, on onboarding. The recorder already runs\
+        \ in the background.\nt0=$SECONDS\nuntil [ -f \"$lib/ui.lock\" ] || [ $((SECONDS\
+        \ - t0)) -ge 90 ]; do sleep 1; done\necho \"ui.lock after $((SECONDS - t0))\
+        \ s: $([ -f \"$lib/ui.lock\" ] && echo yes || echo no)\" | tee \"$EV/window.txt\"\
+        \nsleep 4\nkillall UserNotificationCenter 2>/dev/null || true; sleep 2\n#\
+        \ The front-most normal window (CGWindowList is ordered front to back) belongs\
+        \ to Kortix Capture.\nosascript -l JavaScript > \"$EV/frontmost.txt\" 2>&1\
+        \ <<'JXA' || true\nObjC.import('CoreGraphics');\nvar l = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly\
+        \ | $.kCGWindowListExcludeDesktopElements, 0)));\nvar w = l.filter(function\
+        \ (x) { return x.kCGWindowLayer == 0 && ['Window Server', 'universalAccessAuthWarn',\
+        \ 'UserNotificationCenter', 'SecurityAgent', 'Dock'].indexOf(x.kCGWindowOwnerName)\
+        \ < 0; });\nw[0].kCGWindowOwnerName;\nJXA\nt0=$SECONDS; state=\"\"\nuntil\
+        \ [ -n \"$state\" ] && [ \"$state\" != \"not_recording\" ] || [ $((SECONDS\
+        \ - t0)) -ge 90 ]; do\n  sleep 3; state=\"$(\"$exe\" --json status 2>/dev/null\
+        \ | python3 -c 'import json,sys;print(json.load(sys.stdin).get(\"state\",\"\
+        \"))' 2>/dev/null || true)\"\ndone\necho \"state before the permission: $state\"\
+        \ | tee \"$EV/state-before-permission.txt\"\n\"$exe\" --json onboard --status\
+        \ > \"$EV/onboarding-status-install.json\" 2>&1 || true\nsleep 6\nshot onboarding-permission\n\
+        # Allow Screen Recording (the runner image may refuse the TCC write: the shot\
+        \ above then stays the last step).\nfor db in \"/Library/Application Support/com.apple.TCC/TCC.db\"\
+        \ \"$HOME/Library/Application Support/com.apple.TCC/TCC.db\"; do\n  for svc\
+        \ in kTCCServiceScreenCapture kTCCServiceAccessibility kTCCServiceListenEvent;\
+        \ do\n    sudo sqlite3 \"$db\" \"INSERT OR REPLACE INTO access (service, client,\
+        \ client_type, auth_value, auth_reason, auth_version, flags, last_modified)\
+        \ VALUES ('$svc','ai.kortix.capture',0,2,4,1,0,strftime('%s','now'));\" >>\
+        \ \"$EV/tcc.txt\" 2>&1 && echo \"tcc write ok: $svc $db\" >> \"$EV/tcc.txt\"\
+        \ || echo \"tcc write refused: $svc $db\" >> \"$EV/tcc.txt\"\n  done\ndone\n\
+        cat \"$EV/tcc.txt\"\nt0=$SECONDS; state=\"\"\nuntil [ \"$state\" = \"recording\"\
+        \ ] || [ $((SECONDS - t0)) -ge 150 ]; do\n  sleep 3; state=\"$(\"$exe\" --json\
+        \ status 2>/dev/null | python3 -c 'import json,sys;print(json.load(sys.stdin).get(\"\
+        state\",\"\"))' 2>/dev/null || true)\"\ndone\necho \"state after install:\
+        \ $state (after $((SECONDS - t0)) s)\" | tee \"$EV/state-after-install.txt\"\
+        \nsleep 8\n# The window the installer opened is the one in front (an accessory\
+        \ app still takes focus).\nshot onboarding-connect\n{ echo \"tray lock: $([\
+        \ -f \"$lib/tray.lock\" ] && echo yes || echo no)\"; echo \"notify lines:\"\
+        ; grep -rh \"\\[notify\\]\" \"$lib/logs\" 2>/dev/null | head -5 || true; echo\
+        \ \"recorder: $(pgrep -f 'kortix-capture record|Kortix Capture record' | wc\
+        \ -l | tr -d ' ')\"; } 2>&1 | tee \"$EV/silent-install.txt\"\n{ echo \"legacy\
+        \ plists left: $(ls \"$HOME/Library/LaunchAgents\" | grep -Ec 'ai\\.kortix\\\
+        .capture\\.(tray|service)' || true)\"; echo \"legacy processes left: $(pgrep\
+        \ -f \"$HOME/Applications/Kortix Capture.app\" | wc -l | tr -d ' ')\"; echo\
+        \ \"library kept: $(cat \"$HOME/Library/Application Support/ai.kortix.capture/keep.txt\"\
+        \ 2>/dev/null || echo MISSING)\"; } | tee \"$EV/legacy-after.txt\"\nlsappinfo\
+        \ list > \"$EV/lsappinfo-installed.txt\" 2>&1 || true\n\"$exe\" --json sync\
+        \ status > \"$EV/sync-off.json\" 2>&1 || true\n\"$exe\" --json status > \"\
+        $EV/status-installed.json\" 2>&1 || true\n"
+    - shell: pwsh
+      run: "Add-Type -AssemblyName System.Windows.Forms, System.Drawing\nfunction\
+        \ Shot($name) {\n  $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds\n\
+        \  $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height\n  [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location,\
+        \ [System.Drawing.Point]::Empty, $b.Size)\n  $bmp.Save(\"$env:EV\\$name.png\"\
+        )\n}\n$lib = Join-Path $env:RUNNER_TEMP \"library\"; New-Item -ItemType Directory\
+        \ -Force $lib | Out-Null\n$env:KORTIX_CAPTURE_DIR = $lib\n$exe = (Resolve-Path\
+        \ \"target\\release\\kortix-capture.exe\").Path\n# Plant a legacy install\
+        \ (an old Run key and an old scheduled task): the app removes them.\nreg add\
+        \ \"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\" /v \"Kortix\
+        \ Capture tray\" /d \"C:\\Old\\Kortix\\kortix-tray.exe\" /f | Out-Null\nschtasks\
+        \ /Create /TN \"Kortix Capture tray\" /TR \"C:\\Old\\Kortix\\kortix-tray.exe\"\
+        \ /SC ONLOGON /F | Out-Null\nStart-Process $exe -ArgumentList \"app\" -RedirectStandardError\
+        \ \"$env:EV\\app.log\" -WindowStyle Hidden\n$t0 = Get-Date\nwhile (-not (Test-Path\
+        \ \"$lib\\ui.lock\") -and ((Get-Date) - $t0).TotalSeconds -lt 90) { Start-Sleep\
+        \ 1 }\n\"ui.lock: $(Test-Path \"$lib\\ui.lock\")\" | Tee-Object \"$env:EV\\\
+        window.txt\"\n$t0 = Get-Date\nwhile (-not (Test-Path \"$lib\\tray.lock\")\
+        \ -and ((Get-Date) - $t0).TotalSeconds -lt 90) { Start-Sleep 1 }\n\"tray.lock:\
+        \ $(Test-Path \"$lib\\tray.lock\")\" | Tee-Object \"$env:EV\\tray-log.txt\"\
+        \n\"run key left: $(reg query 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\\
+        Run' | Select-String -SimpleMatch 'Kortix Capture tray' -Quiet)\" | Tee-Object\
+        \ \"$env:EV\\legacy-after.txt\"\nschtasks /Query /TN \"Kortix Capture tray\"\
+        \ 2>$null | Out-Null\n\"task left: $($LASTEXITCODE -eq 0)\" | Tee-Object -Append\
+        \ \"$env:EV\\legacy-after.txt\"\n& $exe --json onboard --status | Set-Content\
+        \ \"$env:EV\\onboarding-status-install.json\"\nStart-Sleep 8\nShot \"onboarding-connect\"\
+        \n# Sign in from onboarding: approved 10 s after the code appears. Sync turns\
+        \ on by itself.\n$login = Start-Process $exe -ArgumentList \"login --no-browser\
+        \ --issuer http://127.0.0.1:8787\" -PassThru -WindowStyle Hidden -RedirectStandardOutput\
+        \ \"$env:EV\\signin.txt\" -RedirectStandardError \"$env:EV\\signin.err.txt\"\
+        \n$t0 = Get-Date\nwhile (-not ((Test-Path \"$lib\\connect.json\") -and (Select-String\
+        \ -Path \"$lib\\connect.json\" -Pattern \"user_code\" -Quiet)) -and ((Get-Date)\
+        \ - $t0).TotalSeconds -lt 40) { Start-Sleep 1 }\nStart-Sleep 3\nCopy-Item\
+        \ \"$lib\\connect.json\" \"$env:EV\\connect-waiting.json\" -ErrorAction SilentlyContinue\n\
+        Shot \"onboarding-waiting\"\n$null = $login.WaitForExit(90000)\nStart-Sleep\
+        \ 6\nShot \"onboarding-done\"\n& $exe --json sync status | Set-Content \"\
+        $env:EV\\sync-after.json\"\n& $exe --json onboard --status | Set-Content \"\
+        $env:EV\\onboarding-status-signedin.json\"\n# The window is a guest: closing\
+        \ it leaves the recorder and the service alone.\nfunction Procs($pattern)\
+        \ { Get-CimInstance Win32_Process -Filter \"Name='kortix-capture.exe'\" |\
+        \ Where-Object { $_.CommandLine -match $pattern } }\n$rec0 = @(Procs \"record\"\
+        ).ProcessId\n\"recorder before: $($rec0 -join ',')\" | Tee-Object \"$env:EV\\\
+        guest.txt\"\nProcs \" ui(\\s|$)\" | ForEach-Object { Stop-Process -Id $_.ProcessId\
+        \ -Force }\nStart-Sleep 20\n$rec1 = @(Procs \"record\").ProcessId\n\"recorder\
+        \ after closing the window: $($rec1 -join ',')\" | Tee-Object -Append \"$env:EV\\\
+        guest.txt\"\n\"window processes left: $(@(Procs ' ui(\\s|$)').Count)\" | Tee-Object\
+        \ -Append \"$env:EV\\guest.txt\"\n# The taskbar shows no Kortix button while\
+        \ no window is open.\n\"windows with a title: $(@(Get-Process kortix-capture\
+        \ -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle }).Count)\"\
+        \ | Tee-Object -Append \"$env:EV\\guest.txt\"\n# Sign out, skip onboarding,\
+        \ open the app again: the timeline, no onboarding.\n& $exe --json sync sign-out\
+        \ | Set-Content \"$env:EV\\signout.json\"\n& $exe --json onboard --status\
+        \ | Set-Content \"$env:EV\\onboarding-status-signedout.json\"\n& $exe --json\
+        \ onboard --skip | Set-Content \"$env:EV\\onboarding-status-skipped.json\"\
+        \nStart-Process $exe -ArgumentList \"open\",\"kortix-capture://timeline\"\
+        \ -WindowStyle Hidden; Start-Sleep 10\nShot \"launch-timeline\"\nStart-Process\
+        \ $exe -ArgumentList \"open\",\"kortix-capture://settings\" -WindowStyle Hidden;\
+        \ Start-Sleep 5\nShot \"settings\"\nStart-Process $exe -ArgumentList \"open\"\
+        ,\"kortix-capture://settings?sync=s3\" -WindowStyle Hidden; Start-Sleep 5\n\
+        Shot \"settings-sync-s3\"\nGet-Process kortix-capture -ErrorAction SilentlyContinue\
+        \ | Select-Object Id, MainWindowTitle | Format-Table | Out-String | Tee-Object\
+        \ \"$env:EV\\processes.txt\"\n"
