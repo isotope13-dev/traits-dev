@@ -1,0 +1,1 @@
+const drainPct = 2;
