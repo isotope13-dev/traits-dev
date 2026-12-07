@@ -609,8 +609,9 @@ or session, and `sweep` for searches across sources. `relay` forwards a
 credential the user entrusted to the software. `publisher` requires a publisher
 origin literal; MotionRender's gateway host with an OpenAI key as its bearer
 decides it. `remote-origin` sends it to an unrestricted destination, such as a
-console vault posting `ref` and `value`. `declared` holds requests that only
-name credential content.
+console vault posting `ref` and `value`. `sandbox-environment` passes it in
+the environment of a remote sandbox request. `declared` holds requests that
+only name credential content.
 
 Under `http/host-profile`, `identity` is a host, user, directory or address
 beacon, `inventory` a survey of processes, network neighbours, software,
