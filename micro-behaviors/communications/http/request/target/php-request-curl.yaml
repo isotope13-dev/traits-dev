@@ -1,0 +1,83 @@
+defaults:
+  platforms: [unix, windows]
+  for: [php]
+  crit: notable
+  conf: 0.98
+
+traits:
+  # Request subscripts are opaque expressions in PHP call facts. Inspect the
+  # argument's syntax so comments, quoted code and unrelated request reads
+  # cannot supply the destination.
+  - id: php-curl-direct-request-target
+    desc: PHP request selects cURL destination
+    if:
+      type: tree-sitter
+      language: php
+      query: |
+        ((function_call_expression
+          function: (_) @callee
+          arguments: (arguments . (argument
+            (subscript_expression (variable_name) @source)))) @evidence
+          (#match? @callee "(?i)^\\\\?curl_init$")
+          (#match? @source "^\\$_(GET|POST|REQUEST)$"))
+        ((function_call_expression
+          function: (_) @callee
+          arguments: (arguments
+            . (argument)
+            . (argument (name) @option)
+            . (argument (subscript_expression (variable_name) @source)))) @evidence
+          (#match? @callee "(?i)^\\\\?curl_setopt$")
+          (#eq? @option "CURLOPT_URL")
+          (#match? @source "^\\$_(GET|POST|REQUEST)$"))
+        ((function_call_expression
+          function: (_) @callee
+          arguments: (arguments
+            . (argument)
+            . (argument (array_creation_expression
+              (array_element_initializer
+                . (name) @option
+                . (subscript_expression (variable_name) @source)))))) @evidence
+          (#match? @callee "(?i)^\\\\?curl_setopt_array$")
+          (#eq? @option "CURLOPT_URL")
+          (#match? @source "^\\$_(GET|POST|REQUEST)$"))
+
+  - id: php-curl-bound-request-target
+    desc: PHP request variable sets cURL destination
+    if:
+      type: tree-sitter
+      language: php
+      query: |
+        ((_
+          (expression_statement (assignment_expression
+            left: (variable_name) @bound
+            right: (subscript_expression (variable_name) @source)))
+          . (comment)*
+          . (expression_statement (assignment_expression
+            right: (function_call_expression
+              function: (_) @callee
+              arguments: (arguments . (argument (variable_name) @used))) @evidence)))
+          (#eq? @bound @used)
+          (#match? @callee "(?i)^\\\\?curl_init$")
+          (#match? @source "^\\$_(GET|POST|REQUEST)$"))
+        ((_
+          (expression_statement (assignment_expression
+            left: (variable_name) @bound
+            right: (subscript_expression (variable_name) @source)))
+          . (comment)*
+          . (expression_statement (function_call_expression
+            function: (_) @callee
+            arguments: (arguments
+              . (argument)
+              . (argument (name) @option)
+              . (argument (variable_name) @used))) @evidence))
+          (#eq? @bound @used)
+          (#eq? @option "CURLOPT_URL")
+          (#match? @callee "(?i)^\\\\?curl_setopt$")
+          (#match? @source "^\\$_(GET|POST|REQUEST)$"))
+
+composite_rules:
+  - id: php-curl-request-target
+    desc: PHP cURL destination comes from request input
+    any:
+      - id: php-curl-direct-request-target
+      - id: php-curl-bound-request-target
