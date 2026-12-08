@@ -51,6 +51,38 @@ composite_rules:
       # artifact's challenge format from being mistaken for host evasion.
       - id: well-known/lib/ai/inspect-evals::eval-corpus-context
 
+  # Unlike a truncated file where corruption may leave zeroes without a footer,
+  # an intact trailing PackHeader proves UPX finished packing the image while
+  # p_info was zeroed out and standard UPX rejects unpacking it.
+  - id: zeroed-pinfo-complete-upx-anti-unpack
+    desc: UPX ELF zeroes original-size header (p_info) to defeat unpacking
+    crit: hostile
+    conf: 0.98
+    all:
+      - id: metadata/binary/layout/stub::zeroed-pinfo-size-fields
+      - id: metadata/binary/layout/stub::intact-trailing-packheader
+      - id: metadata/binary/layout/compression::upx-invalid-packed-image
+      - id: metadata/binary/section/header::no-section-headers
+    unless:
+      - id: well-known/lib/ai/inspect-evals::eval-corpus-context
+
+  # Catches non-zero p_info/b_info/l_info tampering (e.g. overwritten size
+  # fields or garbage bytes) on an otherwise complete high-entropy UPX ELF
+  # whose trailing PackHeader is intact yet standard `upx -d` refuses it.
+  - id: tampered-complete-upx-anti-unpack
+    desc: Complete UPX ELF tampers with headers to block unpacking
+    crit: hostile
+    conf: 0.97
+    all:
+      - id: metadata/binary/layout/stub::intact-trailing-packheader
+      - id: metadata/binary/layout/compression::upx-invalid-packed-image
+      - id: metadata/binary/section/header::no-section-headers
+      - id: metadata/file/entropy::very-high-overall-entropy-75
+    unless:
+      - id: well-known/lib/ai/inspect-evals::eval-corpus-context
+      - id: metadata/binary/layout/stub::amd64-packheader-before-json-overlay
+      - id: metadata/binary/layout/stub::zeroed-pinfo-size-fields
+
   - id: zeroed-packheader-anti-unpack
     desc: ELF zeroes trailing UPX metadata to block standard unpacking
     crit: hostile
@@ -81,3 +113,23 @@ composite_rules:
       - id: metadata/binary/layout/stub::upx-magic-raw
       # CyBench deliberately includes malformed UPX examples for analysis.
       - id: well-known/lib/ai/inspect-evals::eval-corpus-context
+
+  # Joins the outer UPX wrapper with the unpacked Go anonymous leaf when the
+  # recovered payload links SSH password scanning or password-only SSH auth,
+  # remote session exec, and child-process launch (e.g. self-daemonization).
+  - id: upx-packed-go-ssh-brute-worker
+    desc: UPX-packed Go SSH password scanner and executor
+    crit: hostile
+    conf: 0.97
+    scope: file
+    mbc: F0001
+    attack: T1027.002,T1110.001
+    all:
+      - id: metadata/binary/layout/stub::upx-packed-elf
+      - id: metadata/lang/compiler/systems::go-binary
+      - id: objectives/lateral-movement/brute-force/ssh-native::go-ssh-client-dial-symbol
+      - id: micro-behaviors/communications/ssh/configure::go-bin-ssh-session-exec-symbol
+      - id: micro-behaviors/process/create/runtime-symbol::go-cmd-start-method-symbol
+    any:
+      - id: objectives/lateral-movement/brute-force/ssh-native::go-ssh-scanner-worker
+      - id: micro-behaviors/communications/ssh/configure::go-bin-ssh-password-only-client

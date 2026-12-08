@@ -1,0 +1,142 @@
+# Shell stager that fetches an encrypted payload over HTTP(S), decrypts it
+# with `openssl enc -d` (with or without base64 decoding), and passes the
+# plaintext straight to `eval` or a piped shell interpreter.
+defaults:
+  platforms: [unix]
+  for: [shell]
+  attack: T1059.004,T1105,T1140
+
+traits:
+  - id: shell-openssl-enc-decrypt
+    desc: Shell invokes openssl enc decryption
+    crit: notable
+    conf: 0.94
+    if:
+      type: text
+      regex: '\bopenssl\s+enc\s+[^\r\n]{0,60}(-d|--?decrypt)\b'
+
+  - id: shell-gpg-decrypt
+    desc: Shell invokes gpg payload decryption
+    crit: notable
+    conf: 0.94
+    if:
+      type: text
+      regex: '\bgpg2?\b[^\r\n]{0,80}\s(-d|--decrypt)\b'
+
+  - id: shell-xxd-or-b64-gzip-decode
+    desc: Decodes hex or base64 into gunzip
+    crit: notable
+    conf: 0.92
+    if:
+      type: text
+      regex: '\b(xxd\s+-r|base64\s+-[dD])\b[^\r\n]{0,40}\|\s*(gunzip|zcat)\b'
+
+  - id: shell-inline-python-decrypt
+    desc: Inline python decrypts or XORs stream
+    crit: notable
+    conf: 0.92
+    if:
+      type: text
+      regex: '\bpython3?\s+-c\b[^\r\n]{1,80}(\^|zlib\.decompress|AES)'
+
+  - id: shell-nscurl-or-ftp-fetch
+    desc: Shell fetches content via nscurl or ftp
+    crit: notable
+    conf: 0.9
+    if:
+      type: text
+      regex: '\b(nscurl\b|ftp\s+[^\r\n]{0,30}-o\s+-)'
+
+  - id: shell-pipe-interpreter
+    desc: Pipes stream into a POSIX shell
+    crit: component
+    conf: 0.9
+    if:
+      type: text
+      regex: '\|\s*(/bin/|/usr/bin/)?(ba|z|k)?sh\b'
+
+  - id: shell-pipe-script-interpreter
+    desc: Pipes stream into osascript, python, or perl
+    crit: component
+    conf: 0.9
+    if:
+      type: text
+      regex: '\|\s*(osascript|python3?|perl)\b'
+
+  - id: shell-inline-c-or-herestring-exec
+    desc: Runs variable via shell -c or herestring
+    crit: component
+    conf: 0.9
+    if:
+      type: text
+      regex: '\b(ba|z|k)?sh\s+(-c\s+["'']?\$|<<<)'
+
+  - id: shell-procsub-or-stdin-source
+    desc: Sources process substitution or /dev/stdin
+    crit: component
+    conf: 0.92
+    if:
+      type: text
+      regex: '((source|\.)\s+<\(|\.\s+/dev/stdin\b)'
+
+composite_rules:
+  - id: shell-http-client-fetch
+    desc: Shell fetches content over HTTP
+    crit: component
+    conf: 0.9
+    any:
+      - id: micro-behaviors/communications/http/curl/command::curl-command-url-or-option
+      - id: micro-behaviors/communications/http/download/wget::wget-cmd
+      - id: micro-behaviors/communications/http/download/wget::wget-output-document-option
+      - id: shell-nscurl-or-ftp-fetch
+
+  - id: shell-alt-stream-decrypt
+    desc: Shell decrypts or decodes streamed payload
+    crit: component
+    conf: 0.92
+    any:
+      - id: shell-gpg-decrypt
+      - id: shell-xxd-or-b64-gzip-decode
+      - id: shell-inline-python-decrypt
+
+  - id: shell-decrypt-exec-sink
+    desc: Shell evaluates or pipes decrypted output
+    crit: component
+    conf: 0.92
+    any:
+      - id: micro-behaviors/process/interpreter/eval/direct::shell-eval
+      - id: micro-behaviors/process/interpreter/eval/decoded::shell-eval-decoded-command-substitution
+      - id: shell-pipe-interpreter
+      - id: shell-pipe-script-interpreter
+      - id: shell-inline-c-or-herestring-exec
+      - id: shell-procsub-or-stdin-source
+
+  - id: shell-network-openssl-decrypt-eval
+    desc: Fetches, decrypts via OpenSSL, and runs shell
+    crit: hostile
+    conf: 0.97
+    near_lines: 10
+    all:
+      - id: shell-http-client-fetch
+      - id: shell-openssl-enc-decrypt
+      - id: shell-decrypt-exec-sink
+    downgrade:
+      scope: archive
+      any:
+        - id: well-known/tool/detection/cleave::cleave-traits-package-identity
+
+  - id: shell-network-decrypted-stream-exec
+    desc: Fetches, decrypts or decodes, and runs stream
+    crit: hostile
+    conf: 0.96
+    near_lines: 12
+    all:
+      - id: shell-http-client-fetch
+      - id: shell-alt-stream-decrypt
+      - id: shell-decrypt-exec-sink
+    unless:
+      - id: shell-network-openssl-decrypt-eval
+    downgrade:
+      scope: archive
+      any:
+        - id: well-known/tool/detection/cleave::cleave-traits-package-identity

@@ -1,0 +1,128 @@
+# iCalendar / vCalendar files carrying executable shell dropper payloads inside
+# DESCRIPTION (or folded event text). Loaders pipe the fetched calendar straight
+# into `zsh -s` / `sh -s`, letting the shell skip invalid iCalendar header lines
+# and execute the embedded commands. Targeting `for: [ics]` keeps zero overhead
+# on ordinary plain-text files while catching any calendar-staged dropper.
+defaults:
+  platforms: [unix]
+  for: [ics, vcf]
+  attack: T1059.004,T1105
+
+traits:
+  - id: ics-shell-curl-pipe
+    desc: Calendar pipes curl to tar or shell
+    crit: component
+    conf: 0.95
+    if:
+      type: text
+      regex: '\bcurl\b[^\r\n]{1,120}\|\s*(tar|sh|bash|zsh)\b'
+
+  - id: ics-shell-wget-pipe
+    desc: Calendar pipes wget to tar or shell
+    crit: component
+    conf: 0.95
+    if:
+      type: text
+      regex: '\bwget\b[^\r\n]{1,120}\|\s*(tar|sh|bash|zsh)\b'
+
+  - id: ics-shell-tmp-download
+    desc: Calendar embeds download into /tmp
+    crit: component
+    conf: 0.92
+    if:
+      type: text
+      regex: '\b(curl|wget)\b[^\r\n]{1,120}-[oO]\s+["'']?/tmp/'
+
+  - id: ics-macos-quarantine-strip
+    desc: Calendar embeds xattr attribute strip
+    crit: component
+    conf: 0.95
+    if:
+      type: text
+      regex: '\bxattr\b\s+-[rsvx]*[cd][rsvx]*\b'
+
+  - id: ics-macos-adhoc-codesign
+    desc: Calendar embeds ad-hoc codesign command
+    crit: component
+    conf: 0.95
+    if:
+      type: text
+      regex: '\bcodesign\b[^\r\n]{0,50}(-[a-zA-Z]*s|--sign)\s+-'
+
+  - id: ics-shell-app-launch
+    desc: Calendar embeds macOS open or chmod +x
+    crit: component
+    conf: 0.92
+    if:
+      type: text
+      regex: '(\bopen\s+-[a-zA-Z]*[gn]\b|\bchmod\s+\+x\b|\bosascript\b)'
+
+  - id: ics-shell-inline-exec
+    desc: Calendar embeds inline script execution
+    crit: component
+    conf: 0.92
+    if:
+      type: text
+      regex: '\b(python3?\s+-c|perl\s+-e|eval)\s'
+
+  - id: ics-printf-var-assembly
+    desc: Calendar splits shell payload via printf -v
+    crit: component
+    conf: 0.94
+    count_min: 2
+    if:
+      type: text
+      regex: '\bprintf\s+-v\s+[A-Za-z_]\w*\s+%s'
+
+composite_rules:
+  - id: ics-shell-download-command
+    desc: Calendar embeds shell download command
+    crit: component
+    conf: 0.94
+    any:
+      - id: ics-shell-curl-pipe
+      - id: ics-shell-wget-pipe
+      - id: ics-shell-tmp-download
+
+  - id: ics-embedded-shell-download
+    desc: Calendar event embeds shell download pipeline
+    for: [ics]
+    crit: suspicious
+    conf: 0.93
+    all:
+      - id: micro-behaviors/data/format/ics::vcalendar-container
+      - id: micro-behaviors/data/format/ics::ics-event-description-field
+      - id: ics-shell-download-command
+    unless:
+      - id: ics-embedded-shell-dropper
+
+  - id: ics-embedded-shell-dropper
+    desc: Calendar event embeds staged shell dropper
+    for: [ics]
+    crit: hostile
+    conf: 0.97
+    all:
+      - id: micro-behaviors/data/format/ics::vcalendar-container
+      - id: micro-behaviors/data/format/ics::ics-event-description-field
+      - id: ics-shell-download-command
+    any:
+      - id: ics-macos-quarantine-strip
+      - id: ics-macos-adhoc-codesign
+      - id: ics-shell-app-launch
+      - id: ics-shell-inline-exec
+      - id: ics-printf-var-assembly
+
+  - id: ics-embedded-gatekeeper-bypass
+    desc: Calendar event strips quarantine and launches
+    for: [ics]
+    crit: hostile
+    conf: 0.97
+    attack: T1553.001,T1059.004
+    all:
+      - id: micro-behaviors/data/format/ics::vcalendar-container
+      - id: micro-behaviors/data/format/ics::ics-event-description-field
+      - id: ics-macos-quarantine-strip
+    any:
+      - id: ics-macos-adhoc-codesign
+      - id: ics-shell-app-launch
+      - id: ics-shell-inline-exec

@@ -1,0 +1,2 @@
+#!/bin/zsh
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$HOME/.zshenv"

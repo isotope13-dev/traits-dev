@@ -20,6 +20,143 @@ composite_rules:
       - id: micro-behaviors/os/security/keychain::generic-password-partition-list-command
       - id: micro-behaviors/os/security/keychain::partition-list-teamid-grant
       - id: micro-behaviors/fs/path/credential/password-store::chromium-safe-storage-service-name
+
+  # Compiled macOS stealers spawn `/usr/bin/security` with
+  # `set-generic-password-partition-list` as separate argv strings while
+  # XOR-encrypting target service/teamid strings. Pairing the unique
+  # partition-list subcommand with login.keychain-db and process/security APIs
+  # catches this behavior even when target strings are encrypted.
+  - id: macho-keychain-partition-list-tamper
+    desc: Mach-O modifies login.keychain-db partition ACL
+    crit: hostile
+    conf: 0.95
+    attack: T1555.001,T1555.003
+    platforms: [macos]
+    for: [macho]
+    all:
+      - id: micro-behaviors/os/security/keychain::set-generic-password-partition-list-subcommand
+      - id: micro-behaviors/fs/path/credential/password-store::macos-keychain-db-reference
+    any:
+      - id: micro-behaviors/os/security/keychain::usr-bin-security-path
+      - id: micro-behaviors/process/create/native-symbol::posix-spawn-import
+      - id: micro-behaviors/os/security/keychain::secitem-copy-matching-api
+      - id: micro-behaviors/os/security/keychain::seckeychain-find-generic-password-api
+    needs: 1
+    downgrade:
+      any:
+        - id: metadata/signature/verified/platform::apple
+
+  # Modern macOS stealers (PamStealer, MacSync) verify phished credentials via
+  # PAM (`pam_start` + `pam_authenticate`) instead of `dscl`, then unlock or
+  # harvest `login.keychain-db`. Ordinary PAM clients do not target the user's
+  # login keychain database alongside keychain ACL/prompt/unlock actions.
+  - id: macos-pam-validated-keychain-theft
+    desc: Mach-O validates login via PAM to access keychain
+    crit: hostile
+    conf: 0.95
+    attack: T1555.001,T1056.002
+    platforms: [macos]
+    for: [macho]
+    all:
+      - id: micro-behaviors/os/pam/auth::pam-start-symbol
+      - id: micro-behaviors/os/pam/auth::pam-authenticate
+      - id: micro-behaviors/fs/path/credential/password-store::macos-keychain-db-reference
+    any:
+      - id: micro-behaviors/os/security/keychain::set-generic-password-partition-list-subcommand
+      - id: micro-behaviors/ui/dialog/prompt/credential::password-prompt-pattern
+      - id: micro-behaviors/os/security/keychain::macos-keychain-unlock-command
+      - id: micro-behaviors/os/security/keychain::seckeychain-unlock-api
+      - id: micro-behaviors/os/security/keychain::secitem-copy-matching-api
+      - id: micro-behaviors/os/security/keychain::seckeychain-find-generic-password-api
+    needs: 1
+    downgrade:
+      any:
+        - id: metadata/signature/verified/platform::apple
+
+  # Copycats validate phished credentials through OpenDirectory, CoreServices
+  # CSIdentity, or `sudo -S -v` instead of PAM/dscl, then unlock or read
+  # `login.keychain-db`.
+  - id: macos-od-validated-keychain-theft
+    desc: Mach-O validates login via OpenDirectory for keychain
+    crit: hostile
+    conf: 0.95
+    attack: T1555.001,T1056.002
+    platforms: [macos]
+    for: [macho]
+    all:
+      - id: micro-behaviors/fs/path/credential/password-store::macos-keychain-db-reference
+      - id: macos-alt-login-validation-api
+      - id: macos-keychain-unlock-or-read-action
+    unless:
+      - id: macos-pam-validated-keychain-theft
+    downgrade:
+      any:
+        - id: metadata/signature/verified/platform::apple
+
+  - id: macos-alt-login-validation-api
+    desc: Mach-O checks local password via OpenDirectory or sudo
+    crit: component
+    conf: 0.92
+    platforms: [macos]
+    for: [macho]
+    any:
+      - id: micro-behaviors/os/security/auth/verify::od-node-verify-credentials
+      - id: micro-behaviors/os/security/auth/verify::opendirectory-verify-password
+      - id: micro-behaviors/os/security/auth/verify::csidentity-auth
+      - id: micro-behaviors/os/security/auth/verify::sudo-stdin-validate
+
+  - id: macos-keychain-unlock-or-read-action
+    desc: Mach-O unlocks, reads, or tampers with keychain
+    crit: component
+    conf: 0.92
+    platforms: [macos]
+    for: [macho]
+    any:
+      - id: micro-behaviors/os/security/keychain::set-generic-password-partition-list-subcommand
+      - id: micro-behaviors/os/security/keychain::macos-keychain-unlock-command
+      - id: micro-behaviors/os/security/keychain::seckeychain-unlock-api
+      - id: micro-behaviors/os/security/keychain::secitem-copy-matching-api
+      - id: micro-behaviors/os/security/keychain::seckeychain-find-generic-password-api
+
+  # Direct Security.framework extraction: opens login.keychain-db, unlocks it
+  # with a phished password, and queries generic passwords in-process.
+  - id: macho-direct-keychain-unlock-and-dump
+    desc: Mach-O opens, unlocks, and reads login.keychain-db
+    crit: hostile
+    conf: 0.95
+    platforms: [macos]
+    for: [macho]
+    all:
+      - id: micro-behaviors/os/security/keychain::seckeychain-open-api
+      - id: micro-behaviors/os/security/keychain::seckeychain-unlock-api
+      - id: micro-behaviors/fs/path/credential/password-store::macos-keychain-db-reference
+    any:
+      - id: micro-behaviors/os/security/keychain::seckeychain-find-generic-password-api
+      - id: micro-behaviors/os/security/keychain::secitem-copy-matching-api
+    downgrade:
+      any:
+        - id: metadata/signature/verified/platform::apple
+
+  # Compiled stealer spawns `/usr/bin/security` with split argv strings
+  # (`find-generic-password` + browser Safe Storage service name).
+  - id: macho-split-argv-safe-storage-harvest
+    desc: Mach-O spawns security CLI for browser Safe Storage
+    crit: hostile
+    conf: 0.94
+    attack: T1555.001,T1555.003
+    platforms: [macos]
+    for: [macho]
+    all:
+      - id: micro-behaviors/os/security/keychain::usr-bin-security-path
+      - id: micro-behaviors/os/security/keychain::find-generic-password-subcommand
+      - id: micro-behaviors/fs/path/credential/password-store::chromium-safe-storage-service-name
+    any:
+      - id: micro-behaviors/process/create/native-symbol::posix-spawn-import
+      - id: micro-behaviors/process/create/native-symbol::c-popen
+      - id: micro-behaviors/process/create/runtime-symbol::nstask-class-reference
+    downgrade:
+      any:
+        - id: metadata/signature/verified/platform::apple
   - id: source-browser-keychain-exfil
     desc: Source uploads browser keychain material
     crit: hostile

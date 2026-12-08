@@ -1,0 +1,133 @@
+# macOS Mach-O loader that inspects/strips `com.apple.quarantine` (via xattr or
+# removexattr), fetches a remote stage over macOS networking frameworks, and
+# pipes the response into an interactive stdin shell (`zsh -s`, `bash -s`, or
+# `sh -s`). Catches Stage 1 binary loaders even when the target URL is
+# XOR/AES-encrypted in an overlay or fetched from a benign cloud service.
+defaults:
+  platforms: [macos]
+  for: [macho]
+  attack: T1553.001,T1059.004,T1105
+
+traits:
+  - id: macho-quarantine-xattr-name
+    desc: References com.apple.quarantine attribute
+    crit: notable
+    conf: 0.95
+    if:
+      type: text
+      substr: com.apple.quarantine
+
+  - id: macho-xattr-binary-path
+    desc: References /usr/bin/xattr utility path
+    crit: component
+    conf: 0.92
+    if:
+      type: text
+      substr: /usr/bin/xattr
+
+  - id: macho-xattr-delete-flag
+    desc: References xattr -d command string
+    crit: component
+    conf: 0.92
+    if:
+      type: text
+      regex: '\bxattr\b[^\r\n]{0,30}-[rsvx]*d[rsvx]*\b'
+
+  - id: macho-shell-binary-path
+    desc: References POSIX shell interpreter path
+    crit: component
+    conf: 0.85
+    if:
+      type: text
+      regex: '/bin/(z|ba)?sh\b'
+
+  - id: macho-pipe-symbol
+    desc: Imports POSIX pipe syscall
+    crit: component
+    conf: 0.85
+    if:
+      type: symbol
+      exact: pipe
+
+  - id: macho-cfnetwork-framework
+    desc: Links macOS CFNetwork framework
+    crit: notable
+    conf: 0.9
+    if:
+      type: text
+      substr: CFNetwork.framework
+
+  - id: macho-go-os-exec-start
+    desc: Go binary starts subprocess via os/exec
+    crit: notable
+    conf: 0.9
+    if:
+      type: text
+      substr: os/exec.(*Cmd).Start
+
+composite_rules:
+  - id: macho-quarantine-strip-action
+    desc: Mach-O strips macOS quarantine attributes
+    crit: component
+    conf: 0.92
+    any:
+      - id: micro-behaviors/fs/attributes/xattr::xattr-clear
+      - id: macho-xattr-binary-path
+      - id: macho-xattr-delete-flag
+      - id: micro-behaviors/fs/attributes/xattr::xattr-remove-removexattr
+
+  - id: macho-network-client-capability
+    desc: Mach-O uses macOS HTTP client framework
+    crit: component
+    conf: 0.9
+    any:
+      - id: macho-cfnetwork-framework
+      - id: micro-behaviors/communications/http/lib/nsurlsession::nsurlsession-class
+      - id: micro-behaviors/communications/http/lib/nsurlsession::swift-urlrequest-url-init
+      - id: micro-behaviors/communications/http/client/library::macos-curl-easy-perform
+
+  - id: macos-macho-quarantine-strip-stdin-shell
+    desc: Mach-O clears quarantine and pipes fetch to shell
+    crit: hostile
+    conf: 0.94
+    all:
+      - id: macho-quarantine-xattr-name
+      - id: macho-quarantine-strip-action
+      - id: macho-shell-binary-path
+      - id: macho-pipe-symbol
+      - id: macho-network-client-capability
+    downgrade:
+      any:
+        - id: metadata/signature/verified/platform::apple
+
+  - id: macos-macho-quarantine-strip-nstask-exec
+    desc: Mach-O clears quarantine and launches fetched stage
+    crit: hostile
+    conf: 0.94
+    all:
+      - id: macho-quarantine-xattr-name
+      - id: macho-quarantine-strip-action
+      - id: macho-network-client-capability
+    any:
+      - id: micro-behaviors/process/create/runtime-symbol::nstask-class-reference
+      - id: micro-behaviors/process/interpreter/scripting::nsapplescript-class-reference
+    unless:
+      - id: macos-macho-quarantine-strip-stdin-shell
+    downgrade:
+      any:
+        - id: metadata/signature/verified/platform::apple
+
+  - id: macos-go-quarantine-strip-loader
+    desc: Go Mach-O clears quarantine, fetches, and executes
+    crit: hostile
+    conf: 0.94
+    all:
+      - id: macho-quarantine-xattr-name
+      - id: macho-quarantine-strip-action
+      - id: micro-behaviors/communications/http/client/library::go-http-client-do-string
+      - id: macho-go-os-exec-start
+    unless:
+      - id: macos-macho-quarantine-strip-stdin-shell
+    downgrade:
+      any:
+        - id: metadata/signature/verified/platform::apple

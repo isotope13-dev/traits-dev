@@ -1,0 +1,97 @@
+# Compiled Go SSH brute-force workers retain main-package routine names in
+# .gopclntab even after stripping (-s -w) and UPX packing. Combining linked
+# x/crypto/ssh dial, password auth, and session exec with scanner/dialer
+# routines and remote `uname -s -m` fingerprinting separates credential
+# spreaders from ordinary Go SSH clients.
+defaults:
+  platforms: [linux, macos]
+  for: [elf, macho]
+  attack: T1110.001
+  mbc: F0007.002
+
+traits:
+  - id: go-main-ssh-probe-func
+    desc: Go main SSH probe or scan routine
+    crit: component
+    conf: 0.9
+    if:
+      type: symbol
+      kind: function
+      regex: '^main\.(Check|Scan|Crack|Attack|Spray|Run_?)(SSH|Ssh)(\.func\d+)?$'
+
+  - id: go-main-ssh-dial-func
+    desc: Go main SSH login dial routine
+    crit: component
+    conf: 0.9
+    if:
+      type: symbol
+      kind: function
+      regex: '^main\.(Dial|Try|Login|Brute)(SSH|Ssh)(\.func\d+)?$'
+
+  - id: go-main-arch-check-func
+    desc: Go main architecture check routine
+    crit: component
+    conf: 0.85
+    if:
+      type: symbol
+      kind: function
+      regex: '^main\.(Check|Get|Detect)Arch(\.func\d+)?$'
+
+  - id: rodata-uname-arch-command
+    desc: ELF .rodata embeds uname arch probe
+    crit: component
+    conf: 0.92
+    for: [elf]
+    platforms: [linux]
+    if:
+      type: raw
+      section: .rodata
+      regex: 'uname -(a|m|s -m|sm|mrs|p|i)'
+
+composite_rules:
+  - id: go-ssh-scanner-worker
+    desc: Go binary scans and dials SSH password logins
+    crit: suspicious
+    conf: 0.94
+    all:
+      - id: go-ssh-client-dial-symbol
+      - id: micro-behaviors/communications/ssh/configure::go-bin-ssh-password-symbol
+      - id: go-main-ssh-probe-func
+      - id: go-main-ssh-dial-func
+
+  - id: go-ssh-brute-force-arch-fingerprinter
+    desc: Go SSH brute-forcer runs remote uname probe
+    crit: hostile
+    conf: 0.97
+    for: [elf]
+    platforms: [linux]
+    attack: T1110.001,T1082
+    all:
+      - id: go-ssh-client-dial-symbol
+      - id: micro-behaviors/communications/ssh/configure::go-bin-ssh-password-symbol
+      - id: micro-behaviors/communications/ssh/configure::go-bin-ssh-session-exec-symbol
+      - id: go-main-ssh-probe-func
+      - id: go-main-ssh-dial-func
+      - id: rodata-uname-arch-command
+    any:
+      - id: go-main-arch-check-func
+      - id: micro-behaviors/communications/socket/dial::go-net-dialtimeout-text
+
+  # Symbol-name-independent twin: survives renamed main.* functions or garble
+  # by pairing password-only SSH (no pubkeys or host-key verification linked)
+  # with ssh.Dial, a remote uname probe, and UPX packing or self-daemonizing.
+  - id: go-password-only-ssh-uname-scanner
+    desc: Password-only Go SSH client runs remote uname probe
+    crit: hostile
+    conf: 0.96
+    scope: file
+    for: [elf]
+    platforms: [linux]
+    attack: T1110.001,T1082
+    all:
+      - id: micro-behaviors/communications/ssh/configure::go-bin-ssh-password-only-client
+      - id: go-ssh-client-dial-symbol
+      - id: rodata-uname-arch-command
+    any:
+      - id: micro-behaviors/process/lifecycle/respawn::go-bin-exec-daemonize
+      - id: metadata/binary/layout/stub::upx-packed-elf

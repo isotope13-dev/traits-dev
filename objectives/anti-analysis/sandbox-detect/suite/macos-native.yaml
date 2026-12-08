@@ -7,7 +7,65 @@
 defaults:
   platforms: [macos]
   for: [c, cpp, objectivec]
+
+traits:
+  - id: macho-ptrace-name-string
+    desc: References ptrace function name in __cstring
+    for: [macho]
+    crit: component
+    conf: 0.9
+    if:
+      type: text
+      exact: ptrace
+      section: __cstring
+
+  - id: macho-csops-import
+    desc: Imports macOS csops code-signing syscall
+    for: [macho]
+    crit: notable
+    conf: 0.9
+    if:
+      type: symbol
+      exact: csops
+
+  - id: macho-ioregistry-vm-marker
+    desc: References macOS VM hypervisor hardware marker
+    for: [macho]
+    crit: notable
+    conf: 0.88
+    if:
+      type: text
+      regex: '\b(AppleVirtualMachine|Parallels Virtual|VMware Virtual)\b'
+
 composite_rules:
+  - id: macho-dlsym-ptrace-resolution
+    desc: Mach-O resolves ptrace dynamically via dlsym
+    for: [macho]
+    crit: notable
+    conf: 0.94
+    all:
+      - id: micro-behaviors/dylib/lookup::dlsym-symbol
+      - id: macho-ptrace-name-string
+
+  - id: macho-indirect-debugger-check
+    desc: Mach-O checks debugger via dlsym or csops
+    for: [macho]
+    crit: component
+    conf: 0.92
+    any:
+      - id: macho-dlsym-ptrace-resolution
+      - id: macho-csops-import
+      - id: micro-behaviors/os/syscall/invoke::ptrace-import
+
+  - id: macho-vm-detection-clue
+    desc: Mach-O probes VM hypervisor indicators
+    for: [macho]
+    crit: component
+    conf: 0.92
+    any:
+      - id: micro-behaviors/os/virtualization/detect::macos-hv-vmm-present-sysctl
+      - id: macho-ioregistry-vm-marker
+
   - id: macos-native-armored-dropper
     desc: Native macOS binary evades VM and debugger before decrypting a payload
     crit: hostile
@@ -20,6 +78,80 @@ composite_rules:
       - id: micro-behaviors/data/bitwise/mixed::source-xor-operation
       - id: micro-behaviors/process/create/subprocess/reference::system-command-api-clues
     needs: 1
+    downgrade:
+      any:
+        - id: metadata/signature/verified/platform::apple
+
+  # Compiled Mach-O equivalent: pairs hypervisor-presence sysctl + ptrace
+  # import + CPU brand-string VM check with child process execution.
+  - id: macos-macho-armored-dropper
+    desc: Mach-O checks VM and debugger before launch
+    for: [macho]
+    crit: hostile
+    conf: 0.94
+    attack: T1497.001,T1622,T1059.004
+    all:
+      - id: micro-behaviors/os/virtualization/detect::macos-hv-vmm-present-sysctl
+      - id: micro-behaviors/os/syscall/invoke::ptrace-import
+      - id: micro-behaviors/os/sysinfo/cpu::sysctl-cpu-brand-string
+    any:
+      - id: micro-behaviors/process/create/subprocess/reference::system-command-api-clues
+      - id: micro-behaviors/process/create/native-symbol::c-popen
+      - id: micro-behaviors/process/create/native-symbol::posix-spawn-import
+      - id: micro-behaviors/process/create/native-symbol::posix-spawnp-import
+      - id: micro-behaviors/process/replace::execve-import
+    needs: 1
+    downgrade:
+      any:
+        - id: metadata/signature/verified/platform::apple
+
+  # Minimal-import Mach-O dropper combining hypervisor sysctl + ptrace with
+  # child launch even without machdep.cpu.brand_string.
+  - id: macos-macho-armored-minimal-dropper
+    desc: Small Mach-O checks VM/debugger before exec
+    for: [macho]
+    crit: hostile
+    conf: 0.92
+    attack: T1497.001,T1622,T1059.004
+    all:
+      - id: micro-behaviors/os/virtualization/detect::macos-hv-vmm-present-sysctl
+      - id: micro-behaviors/os/syscall/invoke::ptrace-import
+      - id: metadata/binary/symbols/count::imports-at-most-50-macho
+    any:
+      - id: micro-behaviors/process/create/subprocess/reference::system-command-api-clues
+      - id: micro-behaviors/process/create/native-symbol::c-popen
+      - id: micro-behaviors/process/create/native-symbol::posix-spawn-import
+      - id: micro-behaviors/process/create/native-symbol::posix-spawnp-import
+      - id: micro-behaviors/process/replace::execve-import
+    needs: 1
+    unless:
+      - id: macos-macho-armored-dropper
+    downgrade:
+      any:
+        - id: metadata/signature/verified/platform::apple
+
+  # Copycat armored Mach-O dropper using dynamic dlsym("ptrace") / csops or
+  # IORegistry VM hypervisor checks paired with child execution.
+  - id: macos-macho-armored-indirect-dropper
+    desc: Mach-O checks VM and indirect debugger before exec
+    for: [macho]
+    crit: hostile
+    conf: 0.93
+    attack: T1497.001,T1622,T1059.004
+    all:
+      - id: macho-vm-detection-clue
+      - id: macho-indirect-debugger-check
+    any:
+      - id: micro-behaviors/process/create/subprocess/reference::system-command-api-clues
+      - id: micro-behaviors/process/create/native-symbol::c-popen
+      - id: micro-behaviors/process/create/native-symbol::posix-spawn-import
+      - id: micro-behaviors/process/create/native-symbol::posix-spawnp-import
+      - id: micro-behaviors/process/replace::execve-import
+      - id: micro-behaviors/process/create/runtime-symbol::nstask-class-reference
+    needs: 1
+    unless:
+      - id: macos-macho-armored-dropper
+      - id: macos-macho-armored-minimal-dropper
     downgrade:
       any:
         - id: metadata/signature/verified/platform::apple
