@@ -1,6 +1,6 @@
 """Defensive scanner finding models with prefixed class names.
 
-Regression control for well-known/tool/detection/wpsecscan::finding-model:
+Regression control for well-known/tool/detection/web/wpsecscan::finding-model:
 a bare WPSecScan Finding constructor call belongs to WPSecScan, but
 prefixed ``AdapterFinding`` / ``ScanFinding`` constructor calls are other
 scanners' own finding models and must not attribute to WPSecScan.
