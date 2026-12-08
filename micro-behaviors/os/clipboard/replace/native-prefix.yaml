@@ -1,0 +1,91 @@
+# Keep the instruction sequence in a native hex matcher. YARA is reserved for
+# the indirect wallet pointer, stack-slot identity, and imported call targets.
+defaults:
+  for: [pe]
+  platforms: [windows]
+  arch: [x86]
+  size_max: 2097152
+
+traits:
+  - id: x86-prefix-selected-clipboard-write-sequence
+    desc: Prefix branch and clipboard write sequence
+    crit: component
+    if:
+      type: hex
+      section: .text
+      pattern: >-
+        0F BE 00 83 F8 31 74 0B 8B 45 ?? 0F BE 00 83 F8 33 75 07 C7 45 ?? ?? ?? ??
+        ?? [0-997] FF 75 ?? FF 15 ?? ?? ?? ?? 89 45 ?? 8B 45 ?? 40 50 FF 75 ?? FF
+        75 ?? E8 ?? ?? ?? ?? 83 C4 0C FF 75 ?? FF 15 ?? ?? ?? ?? 6A 00 FF 15 ?? ??
+        ?? ?? 85 C0 74 ?? FF 15 ?? ?? ?? ?? FF 75 ?? 6A 01 FF 15 ?? ?? ?? ??
+  - id: x86-selected-bitcoin-clipboard-flow
+    desc: Selected Bitcoin literal feeds write buffer
+    crit: component
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule x86_selected_bitcoin_clipboard_flow {
+          strings:
+            $wallet = /[13][a-km-zA-HJ-NP-Z1-9]{25,34}\x00/
+            $select = { 0F BE 00 83 F8 31 74 0B 8B 45 ??
+                        0F BE 00 83 F8 33 75 07 C7 45 ?? ?? ?? ?? ?? }
+            $write = { FF 75 ?? FF 15 [4] 89 45 ?? 8B 45 ?? 40 50
+                       FF 75 ?? FF 75 ?? E8 [4] 83 C4 0C }
+          condition:
+            for any s in pe.sections : (
+              s.name == ".text" and
+              for any a in (1..#select) : (
+                @select[a] >= s.raw_data_offset and
+                @select[a]+!select[a] <= s.raw_data_offset+s.raw_data_size and
+                $wallet at pe.rva_to_offset(uint32(@select[a]+22)-pe.image_base) and
+                for any w in (1..#write) : (
+                  @write[w] > @select[a] and @write[w]-@select[a] < 1024 and
+                  uint8(@select[a]+21) == uint8(@write[w]+19) and
+                  uint8(@write[w]+2) == uint8(@write[w]+33) and
+                  uint8(@write[w]+2) == uint8(@write[w]+60) and
+                  uint8(@write[w]+11) == uint8(@write[w]+22)
+                )
+              )
+            )
+        }
+  - id: x86-clipboard-buffer-call-targets
+    desc: Buffer copy targets clipboard APIs
+    crit: component
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule x86_clipboard_buffer_call_targets {
+          strings:
+            $write = { FF 75 ?? FF 15 [4] 89 45 ?? 8B 45 ?? 40 50
+                       FF 75 ?? FF 75 ?? E8 [4] 83 C4 0C }
+          condition:
+            for any s in pe.sections : (
+              s.name == ".text" and
+              for any w in (1..#write) : (
+                @write[w] >= s.raw_data_offset and
+                @write[w]+69 <= s.raw_data_offset+s.raw_data_size and
+                @write[w]+28+int32(@write[w]+24) >= s.raw_data_offset and
+                @write[w]+28+int32(@write[w]+24)+6 <= s.raw_data_offset+s.raw_data_size and
+                uint32(@write[w]+5) == pe.image_base+pe.import_rva("KERNEL32.dll", "GlobalLock") and
+                uint32(@write[w]+36) == pe.image_base+pe.import_rva("KERNEL32.dll", "GlobalUnlock") and
+                uint32(@write[w]+44) == pe.image_base+pe.import_rva("USER32.dll", "OpenClipboard") and
+                uint32(@write[w]+54) == pe.image_base+pe.import_rva("USER32.dll", "EmptyClipboard") and
+                uint32(@write[w]+65) == pe.image_base+pe.import_rva("USER32.dll", "SetClipboardData") and
+                uint16(@write[w]+28+int32(@write[w]+24)) == 0x25ff and
+                uint32(@write[w]+30+int32(@write[w]+24)) ==
+                  pe.image_base+pe.import_rva("MSVCRT.dll", "memcpy")
+              )
+            )
+        }
+composite_rules:
+  - id: x86-prefix-selected-bitcoin-overwrite
+    desc: Selects Bitcoin clipboard replacement
+    crit: suspicious
+    conf: 0.98
+    near_bytes: 1024
+    all:
+      - id: x86-prefix-selected-clipboard-write-sequence
+      - id: x86-selected-bitcoin-clipboard-flow
+      - id: x86-clipboard-buffer-call-targets
