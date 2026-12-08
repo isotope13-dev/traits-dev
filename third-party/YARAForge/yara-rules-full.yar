@@ -181231,7 +181231,7 @@ rule ELCEEF_BAT_Obfuscated_Setenv
 rule ELCEEF_BAT_Chunked_Payload_Setenv
 {
 	meta:
-		description = "Detects batch script storing chunks of payload in random environment variables"
+		description = "Batch assigns many short variable values"
 		author = "marcin@ulikowski.pl"
 		id = "18f3ddac-bc19-5b54-891e-93271d59490a"
 		date = "2023-05-05"
