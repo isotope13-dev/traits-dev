@@ -310795,11 +310795,11 @@ rule SIGNATURE_BASE_WEBSHELL_CSHARP_Generic : FILE
 rule SIGNATURE_BASE_WEBSHELL_ASP_Runtime_Compile : FILE
 {
 	meta:
-		description = "ASP webshell compiling payload in memory at runtime, e.g. sharpyshell"
+		description = "ASP.NET input with runtime code activation"
 		author = "Arnim Rupp (https://github.com/ruppde)"
 		id = "5da9318d-f542-5603-a111-5b240f566d47"
 		date = "2021-01-11"
-		modified = "2023-04-05"
+		modified = "2026-12-08"
 		reference = "https://github.com/antonioCoco/SharPyShell"
 		source_url = "https://github.com/Neo23x0/signature-base/blob/eb8c53cb08ed103d031fe9c98d1d23e94904839d/yara/gen_webshells.yar#L5088-L5186"
 		license_url = "https://github.com/Neo23x0/signature-base/blob/eb8c53cb08ed103d031fe9c98d1d23e94904839d/LICENSE"
@@ -310812,7 +310812,6 @@ rule SIGNATURE_BASE_WEBSHELL_ASP_Runtime_Compile : FILE
 		hash = "dfd30139e66cba45b2ad679c357a1e2f565e6b3140a17e36e29a1e5839e87c5e"
 		hash = "89eac7423dbf86eb0b443d8dd14252b4208e7462ac2971c99f257876388fccf2"
 		hash = "8ce4eaf111c66c2e6c08a271d849204832713f8b66aceb5dadc293b818ccca9e"
-		logic_hash = "6699a44e396eedebb3bafa0e89c3b6d080586a158ed056ec7220bdf2ad764444"
 		score = 75
 		quality = -6
 		tags = "FILE"
@@ -310838,7 +310837,6 @@ rule SIGNATURE_BASE_WEBSHELL_ASP_Runtime_Compile : FILE
 		$rc_fp1 = "Request.MapPath"
 		$rc_fp2 = "<body><mono:MonoSamplesHeader runat=\"server\"/>" wide ascii
 		$asp_input1 = "request" fullword nocase wide ascii
-		$asp_input2 = "Page_Load" fullword nocase wide ascii
 		$asp_input3 = "UmVxdWVzdC5Gb3JtK" fullword wide ascii
 		$asp_input4 = "\\u0065\\u0071\\u0075" wide ascii
 		$asp_input5 = "\\u0065\\u0073\\u0074" wide ascii
@@ -310855,8 +310853,9 @@ rule SIGNATURE_BASE_WEBSHELL_ASP_Runtime_Compile : FILE
 		$sus_refl1 = " ^= " wide ascii
 		$sus_refl2 = "SharPy" wide ascii
 
+	// Local: Page_Load is a lifecycle callback, not incoming request evidence.
 	condition:
-		(( filesize < 50KB and any of ( $sus_refl* ) ) or filesize < 10KB ) and ( any of ( $asp_input* ) or ( $asp_xml_http and any of ( $asp_xml_method* ) ) or ( any of ( $asp_form* ) and any of ( $asp_text* ) and $asp_asp ) ) and not any of ( $rc_fp* ) and ( ( all of ( $payload_reflection* ) and any of ( $payload_load_reflection* ) ) or ( all of ( $payload_compile* ) and any of ( $payload_invoke* ) ) or all of ( $payload_xamlreader* ) or all of ( $payload_powershell* ) )
+		(( filesize < 50KB and any of ( $sus_refl* ) ) or filesize < 10KB ) and ( ( $asp_input1 or $asp_input3 or $asp_input4 or $asp_input5 ) or ( $asp_xml_http and any of ( $asp_xml_method* ) ) or ( any of ( $asp_form* ) and any of ( $asp_text* ) and $asp_asp ) ) and not any of ( $rc_fp* ) and ( ( all of ( $payload_reflection* ) and any of ( $payload_load_reflection* ) ) or ( all of ( $payload_compile* ) and any of ( $payload_invoke* ) ) or all of ( $payload_xamlreader* ) or all of ( $payload_powershell* ) )
 }
 rule SIGNATURE_BASE_WEBSHELL_ASP_SQL : FILE
 {
