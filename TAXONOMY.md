@@ -801,6 +801,10 @@ alternatives span classes.
   When required legs carry a result, such as a written instruction file or a
   concrete download-and-run command, file the composite under that result and
   cite the override.
+- `evasion/indicator-removal/account-list` covers concealing account rows or
+  aggregate account counts from management views. Deleting login and accounting
+  records belongs under `indicator-removal/accounting`; suppressing alerts belongs
+  under `indicator-removal/notification`.
 - `evasion/hijack-execution-flow` needs diversion. A greater-authority result
   can support `privilege-escalation/hijack-execution-flow`.
 - In `impact`, distinguish `wipe` for secure erasure, `destroy` for destructive
