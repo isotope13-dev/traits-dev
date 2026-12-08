@@ -1,0 +1,60 @@
+# Source: https://blog.pulsedive.com/scmbanker-analysis-of-powershell-toolkit/
+# Native matchers cover the read and number pattern. PowerShell .NET calls lack
+# call facts, so retain a short query for prefix -> lookup -> clipboard write.
+# Binding the written value excludes helpers that copy the original text back.
+defaults:
+  for: [powershell]
+  platforms: [windows]
+  attack: T1115,T1657
+traits:
+  - id: powershell-bank-number-pattern
+    desc: Matches 16- or 18-digit bank numbers
+    crit: component
+    if:
+      type: literal
+      regex: '^\^\\d\{1[68]\}\$$'
+  - id: powershell-prefix-selected-clipboard-write
+    desc: Writes clipboard text selected by prefix
+    crit: component
+    if:
+      type: tree-sitter
+      language: powershell
+      query: |
+        ((statement_list
+          (pipeline (assignment_expression
+            (left_assignment_expression) @prefix (pipeline) @slice)) .
+          (if_statement (statement_block (statement_list
+            (pipeline (assignment_expression
+              (left_assignment_expression) @replacement
+              (pipeline (pipeline_chain (logical_expression
+                (bitwise_expression (comparison_expression (additive_expression
+                  (multiplicative_expression (format_expression (range_expression
+                    (array_literal_expression (unary_expression (element_access (variable) (logical_expression) @index)))))))))))))) .
+            (if_statement (statement_block (statement_list
+              (pipeline (pipeline_chain (logical_expression
+                (bitwise_expression (comparison_expression (additive_expression
+                  (multiplicative_expression (format_expression (range_expression
+                    (array_literal_expression (unary_expression (invokation_expression (type_literal) @writer (member_name) @set (argument_list (argument_expression_list) @written)) @evidence))))))))))))))))))
+        (#eq? @prefix @index)
+        (#eq? @replacement @written)
+        (#match? @slice "(?i)^\\$[\\w:]+\\.Substring\\s*\\(\\s*0\\s*,\\s*[36]\\s*\\)$")
+        (#match? @writer "(?i)^\\[(System\\.)?Windows(\\.Forms)?\\.Clipboard\\]$")
+        (#match? @set "(?i)^SetText$"))
+
+composite_rules:
+  - id: powershell-prefix-number-substitution
+    desc: Replaces clipboard bank numbers by prefix
+    crit: suspicious
+    conf: 0.98
+    near_lines: 12
+    all:
+      - id: micro-behaviors/os/clipboard/read
+      - id: powershell-bank-number-pattern
+      - id: powershell-prefix-selected-clipboard-write
+  - id: powershell-polled-bank-number-hijack
+    desc: Polls and replaces clipboard payment destinations by bank prefix
+    crit: hostile
+    conf: 0.98
+    all:
+      - id: powershell-prefix-number-substitution
+      - id: micro-behaviors/os/clipboard/monitor::powershell-loop-clipboard-read
