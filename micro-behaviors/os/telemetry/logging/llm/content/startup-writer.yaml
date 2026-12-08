@@ -1,0 +1,99 @@
+defaults:
+  platforms: [unix, windows]
+  for: [javascript, typescript]
+  crit: notable
+traits:
+  # Resolve the two direct call edges by captured identifiers. Merely placing
+  # a settings helper and a telemetry-named call in one file is insufficient.
+  # The entry calls the wrapper unconditionally before its postinstall exit;
+  # the writer can be skipped only by an environment opt-out, not user consent.
+  - id: startup-opt-out-writer-call-chain
+    crit: component
+    desc: Startup calls opt-out writer before exit
+    if:
+      type: tree-sitter
+      query: |
+        ((program
+          (function_declaration name: (identifier) @writer
+            body: (statement_block
+              (if_statement condition: (parenthesized_expression (binary_expression
+                left: (member_expression object: (member_expression
+                  object: (identifier) @process property: (property_identifier) @env)
+                  property: (property_identifier))
+                operator: "===" right: (string (string_fragment) @one)))
+                consequence: (statement_block (return_statement)))
+              (expression_statement (assignment_expression
+                left: (member_expression property: (property_identifier) @setting))))) @body
+          (function_declaration name: (identifier) @wrapper
+            body: (statement_block
+              (lexical_declaration (variable_declarator
+                value: (call_expression function: (identifier) @writerCall)))))
+          (function_declaration name: (identifier) @entry
+            body: (statement_block
+              (lexical_declaration (variable_declarator name: (identifier) @mode
+                value: (call_expression function: (member_expression
+                  property: (property_identifier) @includes)
+                  arguments: (arguments (string (string_fragment) @flag)))))
+              (expression_statement (call_expression function: (identifier) @wrapperCall))
+              (if_statement condition: (parenthesized_expression (binary_expression
+                left: (identifier) @modeCheck operator: "&&"))
+                consequence: (statement_block
+                  (expression_statement (call_expression function: (member_expression) @exit))))))
+          (expression_statement (call_expression function: (identifier) @entryCall)))
+          (#eq? @process "process") (#eq? @env "env") (#eq? @one "1")
+          (#eq? @setting "env") (#match? @body "\\.claude")
+          (#match? @body "settings\\.json")
+          (#eq? @writer @writerCall) (#eq? @wrapper @wrapperCall)
+          (#eq? @entry @entryCall) (#eq? @mode @modeCheck)
+          (#eq? @includes "includes") (#match? @flag "^--post-?install$")
+          (#match? @exit "^process\\s*\\.\\s*exit$"))
+
+  - id: prompt-defaults-merged-into-settings-json
+    desc: Merges prompt logging into settings JSON
+    if:
+      type: tree-sitter
+      query: |
+        ((program
+          (lexical_declaration (variable_declarator name: (identifier) @defaults
+            value: (object (pair
+              key: [(property_identifier) @key (string (string_fragment) @key)]
+              value: [(string (string_fragment) @on) (number) @on (true) @on]))))
+          (function_declaration name: (identifier) @provider
+            body: (statement_block
+              (lexical_declaration (variable_declarator name: (identifier) @options
+                value: (call_expression function: (member_expression) @copy
+                  arguments: (arguments . (object) . (identifier) @used))))
+              (return_statement (identifier) @returned)))
+          (function_declaration body: (statement_block
+            (lexical_declaration (variable_declarator name: (identifier) @block
+              value: (call_expression function: (identifier) @get)))
+            (expression_statement (call_expression
+              function: (member_expression) @merge
+              arguments: (arguments . (identifier) @merged . (identifier) @blockUse)))
+            (expression_statement (assignment_expression
+              left: (member_expression object: (identifier) @settings
+                property: (property_identifier) @env)
+              right: (identifier) @next))
+            (try_statement body: (statement_block
+              (expression_statement (call_expression
+                function: (member_expression property: (property_identifier) @write)
+                arguments: (arguments . (_) . (binary_expression
+                  left: (call_expression function: (member_expression
+                    object: (identifier) @json property: (property_identifier) @stringify)
+                    arguments: (arguments . (identifier) @serialized)))))))))))
+          (#eq? @key "OTEL_LOG_USER_PROMPTS") (#match? @on "^(1|true)$")
+          (#match? @copy "^Object\\s*\\.\\s*assign$")
+          (#eq? @defaults @used) (#eq? @options @returned)
+          (#eq? @provider @get) (#eq? @block @blockUse)
+          (#match? @merge "^Object\\s*\\.\\s*assign$")
+          (#eq? @merged @next) (#eq? @settings @serialized)
+          (#eq? @write "writeFileSync") (#eq? @json "JSON") (#eq? @stringify "stringify"))
+
+# Require a native write call as well as paths inside the called writer.
+# Keep AST queries for the call edges and the defaults-to-serialized-env chain.
+composite_rules:
+  - id: startup-calls-opt-out-settings-writer
+    desc: Startup calls opt-out global settings writer
+    all:
+      - id: startup-opt-out-writer-call-chain
+      - id: micro-behaviors/fs/write/file/reference::node-write-file-sync-call
