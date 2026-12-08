@@ -425,6 +425,8 @@ repository operation even when a shell supplies the interface.
 - `os/autorun` distinguishes a task's action, principal, trigger, registration,
   and configuration. `os/service` covers service creation, start, stop, query,
   and dispatch. `os/kernel/driver` covers driver loading.
+  Under `os/event`, `power` covers power-management configuration and queries;
+  `shutdown` covers requests to shut down, restart, or suspend the host.
   `os/application/target` groups named target applications by their function.
   Mentioning a browser in a target list does not identify the scanned program.
 - Under `process/hook/interception`, use `command` for shell command-name
