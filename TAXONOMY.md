@@ -1005,7 +1005,9 @@ command lines, and build marks can survive in thousands of clients.
   follows the shipped product's primary function. Under `tool/offensive`,
   `ai` groups AI-driven offensive agents and LLM/MCP red-teaming frameworks,
   `command-and-control` identifies operator software, `reconnaissance` names a
-  discovery tool, and `web-assessment` names a web assessment tool. `shellcode`
+  discovery tool, and `web-assessment` names a web assessment tool.
+  `potato` groups the related token impersonation exploit tools GodPotato
+  and SweetPotato. `shellcode`
   groups shellcode generators and runners that load or inject code, such as
   `donut` and `go-shellcode`.
 - `app/development` holds an IDE, `tool/development` a compiler CLI.
