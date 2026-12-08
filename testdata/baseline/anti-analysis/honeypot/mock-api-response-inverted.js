@@ -1,0 +1,1 @@
+function collect(reply) { if (!/Default mock answer from mocked API/.test(reply)) return; save(reply); }
