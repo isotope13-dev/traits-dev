@@ -1,4 +1,4 @@
-// Node worm stub that skips honeypot-fingerprinted hosts.
+// Canary filtering and a recruitment label do not prove a hostile worm.
 const state = { hits: [] };
 state.newRecruits = [];
 const HONEYPOT_RE = /canary-\d+|mock-answer/;
