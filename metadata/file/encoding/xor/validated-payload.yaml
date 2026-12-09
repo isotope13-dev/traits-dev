@@ -19,6 +19,99 @@ traits:
       type: text
       regex: '(?m)^[^\s#]{1,60}\s+(export-ignore|production-(include|exclude))\s*$'
 
+  # A dotenv example is repetitive KEY=value lines; a heuristic XOR
+  # pass can read that repetition as an encoded script.
+  - id: readable-dotenv-example-content
+    desc: Dotenv example KEY=value lines
+    crit: component
+    conf: 0.99
+    for: [text, data]
+    count_min: 5
+    if:
+      type: text
+      regex: '(?m)^[A-Z][A-Z0-9_]{2,}=[^\n]{0,120}$'
+
+  # An OpenBSD PLIST manifest lists package members with @ directives;
+  # a heuristic XOR pass can misread those short rows as a script.
+  # Each directive is an atom so a manifest must show at least two
+  # directive kinds to count as manifest lines.
+  - id: readable-openbsd-plist-bin-line
+    desc: OpenBSD PLIST bin member line
+    crit: component
+    conf: 0.99
+    for: [text, data]
+    if:
+      type: text
+      regex: '(?m)^@bin '
+  - id: readable-openbsd-plist-conflict-line
+    desc: OpenBSD PLIST conflict member line
+    crit: component
+    conf: 0.99
+    for: [text, data]
+    if:
+      type: text
+      regex: '(?m)^@conflict '
+  - id: readable-openbsd-plist-comment-line
+    desc: OpenBSD PLIST comment member line
+    crit: component
+    conf: 0.99
+    for: [text, data]
+    if:
+      type: text
+      regex: '(?m)^@comment '
+
+  # A packing list names installed paths under bin, lib, or share; a
+  # heuristic XOR pass can misread those short rows as a script.
+  # Each root is an atom so a list must show at least two roots to
+  # count as packing list paths.
+  - id: readable-packing-list-bin-path
+    desc: Packing list bin path
+    crit: component
+    conf: 0.99
+    for: [text, data]
+    if:
+      type: text
+      regex: '(?m)^bin/'
+  - id: readable-packing-list-lib-path
+    desc: Packing list lib path
+    crit: component
+    conf: 0.99
+    for: [text, data]
+    if:
+      type: text
+      regex: '(?m)^lib/'
+  - id: readable-packing-list-share-path
+    desc: Packing list share path
+    crit: component
+    conf: 0.99
+    for: [text, data]
+    if:
+      type: text
+      regex: '(?m)^share/'
+
+  # A variable-prefixed packing list (${P5ARCH}, ${MODPY_VERSION}) names
+  # staged paths; a heuristic XOR pass can misread them as a script.
+  - id: readable-variable-packing-list
+    desc: Variable-prefixed packing list paths
+    crit: component
+    conf: 0.99
+    for: [text, data]
+    count_min: 2
+    if:
+      type: text
+      regex: '(?m)^\$\{[A-Z0-9_]+\}/'
+
+  # An OpenBSD port message template references the package stem; it is
+  # documentation for the installer, not an opaque staged payload.
+  - id: readable-openbsd-pkg-message
+    desc: OpenBSD package message template
+    crit: component
+    conf: 0.99
+    for: [text, data]
+    if:
+      type: text
+      substr: PKGSTEM
+
   - id: validated-repeating-xor-payload
     desc: Validated XOR or shift encoded payload
     conf: 0.99
@@ -29,6 +122,7 @@ traits:
       min: 1
     unless:
       - id: readable-gitattributes-text
+      - id: readable-content-not-xor-payload
       - id: metadata/file/format/serialization::numeric-csv-table
 
   - id: validated-byte-shift-transform
@@ -41,6 +135,7 @@ traits:
       exact: add
     unless:
       - id: readable-gitattributes-text
+      - id: readable-content-not-xor-payload
 
   - id: validated-repeating-xor-executable
     desc: Native executable encoded with XOR or shift
@@ -52,6 +147,7 @@ traits:
       regex: '^(pe|elf|macho)$'
     unless:
       - id: readable-gitattributes-text
+      - id: readable-content-not-xor-payload
 
   - id: validated-repeating-xor-script
     desc: Script encoded with XOR or shift
@@ -63,6 +159,7 @@ traits:
       regex: '^(shell|python|powershell|javascript|typescript|php|perl|ruby|batch|vbs|lua)$'
     unless:
       - id: readable-gitattributes-text
+      - id: readable-content-not-xor-payload
       - id: metadata/file/format/log::bracketed-iso-level-records
       # Numeric CSV can produce script-shaped bytes under heuristic XOR.
       - id: metadata/file/format/serialization::numeric-csv-table
@@ -93,3 +190,43 @@ traits:
       type: value
       path: file.encoding
       regex: '(^|\+)overlay\+(xor|add)($|\+)'
+
+composite_rules:
+  - id: readable-openbsd-plist-manifest
+    desc: OpenBSD PLIST package manifest lines
+    crit: component
+    conf: 0.99
+    for: [text, data]
+    any:
+      - id: readable-openbsd-plist-bin-line
+      - id: readable-openbsd-plist-conflict-line
+      - id: readable-openbsd-plist-comment-line
+    needs: 2
+
+  - id: readable-packing-list-paths
+    desc: Packing list bin lib share paths
+    crit: component
+    conf: 0.99
+    for: [text, data]
+    any:
+      - id: readable-packing-list-bin-path
+      - id: readable-packing-list-lib-path
+      - id: readable-packing-list-share-path
+    needs: 2
+
+  # Readable text a heuristic XOR pass misreads is not an encoded
+  # payload. Consumers cite this set instead of listing each guard.
+  - id: readable-content-not-xor-payload
+    desc: Readable text or patch is not an XOR payload
+    crit: component
+    for: [data]
+    any:
+      - id: readable-dotenv-example-content
+      - id: readable-openbsd-plist-manifest
+      - id: readable-packing-list-paths
+      - id: readable-variable-packing-list
+      - id: readable-openbsd-pkg-message
+      - id: metadata/package/files/bsd::bsd-patch-index-header
+      - id: metadata/package/files/bsd::bsd-patch-orig-header
+      - id: metadata/file/format/source-map::sourcemap
+      - id: metadata/file/format/markup::unified-diff
