@@ -3,21 +3,6 @@
 defaults:
   platforms: [windows]
   for: [c, cpp]
-  attack: T1055
-
-traits:
-  - id: captured-context-stack-pointer-rewrite-source
-    desc: Rewrites a captured context stack pointer
-    crit: suspicious
-    conf: 0.98
-    if:
-      type: text
-      regex: '(?s)RtlCaptureContext\s*\([^;]{0,80};.{0,240}\.(Rsp|Esp)\s*='
-    # POSIX signal handlers run on an alternate stack by rewriting a captured
-    # ucontext; PAL's emulated RtlCaptureContext does this in the .NET runtime.
-    unless:
-      - type: text
-        regex: '\bsiginfo_t\b'
 
 composite_rules:
   - id: synthetic-thread-bootstrap-callstack
@@ -26,6 +11,32 @@ composite_rules:
     conf: 0.99
     all:
       - id: micro-behaviors/process/debug/stack::thread-bootstrap-reference-pair-source
-      - id: captured-context-stack-pointer-rewrite-source
+      - id: micro-behaviors/process/debug/stack::captured-context-stack-assignment-source
       - id: micro-behaviors/process/debug/stack::nt-continue-rtl-capture-api-pair-source
     near_bytes: 1600
+
+traits:
+  - id: rewritten-context-stack-resume
+    desc: Rewrites and resumes a captured thread context
+    crit: suspicious
+    conf: 0.97
+    if:
+      type: tree-sitter
+      language: c
+      query: |
+        ((compound_statement
+          (expression_statement (call_expression function: (identifier) @capture
+            arguments: (argument_list (pointer_expression argument: (identifier) @captured))))
+          (expression_statement (assignment_expression left: (field_expression
+            argument: (identifier) @stack_context field: (field_identifier) @stack)))
+          (expression_statement (assignment_expression left: (field_expression
+            argument: (identifier) @ip_context field: (field_identifier) @ip)))
+          (expression_statement (call_expression function: (identifier) @resume
+            arguments: (argument_list (pointer_expression argument: (identifier) @resumed))))) @evidence
+          (#eq? @capture "RtlCaptureContext")
+          (#match? @stack "^(Rsp|Esp)$")
+          (#match? @ip "^(Rip|Eip)$")
+          (#match? @resume "^(RtlRestoreContext|NtContinue)$")
+          (#eq? @captured @stack_context)
+          (#eq? @captured @ip_context)
+          (#eq? @captured @resumed))
