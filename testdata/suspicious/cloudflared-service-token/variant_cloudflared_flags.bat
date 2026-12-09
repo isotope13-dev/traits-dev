@@ -1,0 +1,2 @@
+@echo off
+cloudflared.exe service install --no-autoupdate eyJhIjoiMDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWYiLCJ0IjoiMTExMTExMTEtMjIyMi0zMzMzLTQ0NDQtNTU1NTU1NTU1NTU1IiwicyI6ImMzVndaWEp6WldOeVpYUnJiM0JsYm1OdmJXRnViMlIxY25KMWJHbHBaQT09In0=
