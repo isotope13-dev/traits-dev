@@ -1,0 +1,133 @@
+# Redundant and silenced shell process detachment: stacking nohup/setsid
+# silent background launches with disown, or invoking disown consecutively
+# (such as `disown -h 2>/dev/null` followed by `disown 2>/dev/null`).
+defaults:
+  platforms: [unix]
+  for: [shell]
+  attack: "T1059.004"
+
+traits:
+  - id: nohup-call
+    desc: Invokes the nohup command
+    crit: component
+    conf: 0.9
+    if:
+      type: symbol
+      kind: call
+      regex: '(^|/)nohup$'
+
+  - id: setsid-call
+    desc: Invokes the setsid command
+    crit: component
+    conf: 0.9
+    if:
+      type: symbol
+      kind: call
+      regex: '(^|/)setsid$'
+
+  - id: disown-call
+    desc: Invokes the disown shell builtin
+    crit: component
+    conf: 0.9
+    if:
+      type: symbol
+      kind: call
+      exact: disown
+
+  - id: disown-sighup-flag
+    desc: Invokes disown with SIGHUP-ignore flag
+    crit: notable
+    conf: 0.9
+    if:
+      type: symbol
+      kind: call
+      exact: disown
+      arg:
+        kind: identifier
+        name_regex: '^-[A-Za-z]*h[A-Za-z]*$'
+
+  - id: disown-silenced
+    desc: Suppresses disown error output to /dev/null
+    crit: notable
+    conf: 0.88
+    if:
+      type: text
+      exclude_comments: true
+      regex: '\bdisown\b[^\n;&|]{0,40}[0-9&]?>\s*/dev/null'
+
+  - id: setsid-devnull-same-command
+    desc: setsid hides command output
+    crit: notable
+    conf: 0.88
+    if:
+      type: text
+      exclude_comments: true
+      regex: '\bsetsid\b[^\n]{0,200}[0-9&]?>\s*/dev/null'
+
+  - id: consecutive-disown-text
+    desc: Consecutive disown commands
+    crit: component
+    conf: 0.9
+    if:
+      type: text
+      exclude_comments: true
+      regex: '\bdisown\b[^\n]{0,48}([;&|]{1,2}|\n[ \t]*\n?)[ \t]*disown\b'
+
+composite_rules:
+  - id: nohup-silent-call
+    desc: Invokes nohup with /dev/null redirect
+    crit: component
+    conf: 0.9
+    near_lines: 1
+    all:
+      - id: nohup-call
+      - id: nohup-devnull-same-command
+
+  - id: setsid-silent-call
+    desc: Invokes setsid with /dev/null redirect
+    crit: component
+    conf: 0.9
+    near_lines: 1
+    all:
+      - id: setsid-call
+      - id: setsid-devnull-same-command
+
+  - id: detached-devnull-launch
+    desc: Silent nohup or setsid launch
+    crit: component
+    conf: 0.9
+    any:
+      - id: nohup-silent-call
+      - id: setsid-silent-call
+
+  - id: stacked-disown-detach
+    desc: Stacks consecutive disown calls
+    crit: suspicious
+    conf: 0.92
+    mbc: "F0005"
+    near_lines: 4
+    all:
+      - id: disown-call
+      - id: consecutive-disown-text
+    any:
+      - id: disown-sighup-flag
+      - id: disown-silenced
+      - id: silent-background-launch
+    unless:
+      - id: metadata/file/parent/documents
+
+  - id: layered-silent-detach
+    desc: Layers silent nohup or setsid with disown
+    crit: suspicious
+    conf: 0.92
+    mbc: "F0005"
+    near_lines: 6
+    all:
+      - id: detached-devnull-launch
+      - id: disown-call
+    any:
+      - id: disown-silenced
+      - id: disown-sighup-flag
+      - id: micro-behaviors/fs/chmod/executable/mode::shell-exec-bit-command
+    unless:
+      - id: metadata/file/parent/documents
