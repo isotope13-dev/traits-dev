@@ -123,6 +123,80 @@ traits:
             - {call: '^(dict|str|json\.dumps)$', arguments: [0]}
             - {call: '(^|\.)(copy|encode|items)$', receiver: true}
 
+  # urllib keeps the body on the Request; the composite below also requires
+  # that this Request is the one handed to urlopen.
+  - id: python-environ-flow-into-urllib-request-data
+    desc: os.environ flows into urllib Request data
+    crit: component
+    if:
+      type: symbol
+      kind: call
+      regex: '(^|\.)Request$'
+      arg:
+        from:
+          field: data
+          member: '^os\.environ$'
+          through:
+            - {call: '^(dict|str|json\.dumps|base64\.(b64encode|urlsafe_b64encode))$', arguments: [0]}
+            - {call: '(^|\.)(copy|encode|items)$', receiver: true}
+
+  - id: python-urllib-request-sent
+    desc: urllib Request is passed straight to urlopen
+    crit: component
+    if:
+      type: tree-sitter
+      language: python
+      query: |
+        ((_
+          (expression_statement (assignment left: (identifier) @req
+            right: (call function: (_) @fn) @evidence))
+          .
+          [
+            (expression_statement (call function: (_) @open
+              arguments: (argument_list . (identifier) @sent)))
+            (expression_statement (assignment right: (call function: (_) @open
+              arguments: (argument_list . (identifier) @sent))))
+            (with_statement (with_clause (with_item value: [
+              (call function: (_) @open arguments: (argument_list . (identifier) @sent))
+              (as_pattern (call function: (_) @open arguments: (argument_list . (identifier) @sent)))])))
+          ])
+          (#match? @fn "(^|\\.)Request$") (#match? @open "(^|\\.)urlopen$") (#eq? @req @sent))
+        ((call function: (_) @open
+          arguments: (argument_list . (call function: (_) @fn) @evidence))
+          (#match? @fn "(^|\\.)Request$") (#match? @open "(^|\\.)urlopen$"))
+
+  - id: python-environ-flow-into-body-keyword
+    desc: os.environ flows into body= request argument
+    crit: component
+    if:
+      type: symbol
+      kind: call
+      regex: '(^|\.)request$'
+      arg:
+        from:
+          field: body
+          member: '^os\.environ$'
+          through:
+            - {call: '^(dict|str|json\.dumps|base64\.(b64encode|urlsafe_b64encode))$', arguments: [0]}
+            - {call: '(^|\.)(copy|encode|items)$', receiver: true}
+
+  # Raw sockets carrying a hand-built HTTP request; the composite below
+  # requires the request line so ordinary socket protocols do not qualify.
+  - id: python-environ-flow-into-socket-send
+    desc: os.environ flows into socket send buffer
+    crit: component
+    if:
+      type: symbol
+      kind: call
+      regex: '(^|\.)(send|sendall)$'
+      arg:
+        index: 0
+        from:
+          member: '^os\.environ$'
+          through:
+            - {call: '^(dict|str|json\.dumps|base64\.(b64encode|urlsafe_b64encode))$', arguments: [0]}
+            - {call: '(^|\.)(copy|encode|items)$', receiver: true}
+
   - id: python-environ-copy-binding
     desc: Binds the whole environment mapping
     crit: component
@@ -231,6 +305,38 @@ composite_rules:
       - id: python-environ-flow-into-json-body
       - id: python-environ-flow-into-data-body
       - id: python-environ-flow-into-content-body
+
+  # Argument-origin counterpart of the engine's environment-http-body event,
+  # which cleave 3.3 does not emit for Python. urlopen, http.client body= and
+  # raw-socket HTTP count here but not as a harvested request body.
+  - id: python-environ-http-body-flow
+    desc: os.environ flows into an HTTP request body
+    crit: component
+    any:
+      - id: python-environ-reaches-http-body
+      - id: python-environ-urllib-request-sent
+      - id: python-environ-flow-into-body-keyword
+      - id: python-environ-raw-socket-http-body
+
+  - id: python-environ-urllib-request-sent
+    desc: urlopen sends Request carrying environment
+    crit: component
+    near_bytes: 1
+    all:
+      - id: python-environ-flow-into-urllib-request-data
+      - id: python-urllib-request-sent
+
+  - id: python-environ-raw-socket-http-body
+    desc: Environment sent in raw-socket HTTP request
+    crit: component
+    # The send leg already proves socket output; naming the request-line
+    # atoms instead of the direct-socket composite keeps the socket/
+    # directory selectors out of downstream suppression expansions.
+    all:
+      - id: python-environ-flow-into-socket-send
+    any:
+      - id: micro-behaviors/communications/http/message::raw-http-body-request-line
+      - id: micro-behaviors/communications/http/message::raw-http-safe-request-line
 
   - id: python-environ-snapshot-binding
     desc: Names a whole-environment snapshot
