@@ -1,27 +1,18 @@
 defaults:
   for: [python]
   platforms: [unix, windows]
+  crit: component
 
 traits:
-  # Facts expose the individual calls, but not equality between the measured
-  # response length, the first range start, and the requested resource.
-  # A shared statement parent admits modules and function/control-flow blocks
-  # while keeping all assignments in the same lexical block.
-  - id: python-eof-first-open-ranges
-    desc: Sends HTTP/2 EOF-first open byte ranges
-    crit: notable
+  # Facts cannot compare the measured response, URL and range interpolation.
+  # Keep this relationship once, shared by assigned and context-managed clients.
+  - id: python-response-eof-open-ranges
+    desc: Starts open byte ranges at measured EOF
     if:
       type: tree-sitter
       language: python
       query: |
         ((_
-          (expression_statement (assignment
-            left: (identifier) @configured
-            right: (call
-              function: (attribute object: (identifier) @module
-                attribute: (identifier) @constructor)
-              arguments: (argument_list
-                (keyword_argument name: (identifier) @option value: (true))))))
           (expression_statement (assignment
             left: (identifier) @response
             right: (call
@@ -38,18 +29,76 @@ traits:
             right: (call
               function: (attribute object: (identifier) @client2
                 attribute: (identifier) @get2)
-              arguments: (argument_list (identifier) @url2
+              arguments: (argument_list "(" @evidence (identifier) @url2
                 (keyword_argument name: (identifier) @headers
                   value: (dictionary (pair
                     key: (string (string_content) @range)
                     value: (string (string_content) @prefix
                       (interpolation (identifier) @size2)
-                      (string_content) @suffix)))))) @evidence)))
+                      (string_content) @suffix)))))))))
           (#eq? @get "get") (#eq? @get2 "get")
-          (#eq? @module "httpx") (#eq? @constructor "Client")
-          (#eq? @option "http2") (#eq? @configured @client)
           (#eq? @client @client2) (#eq? @url @url2)
           (#eq? @len "len") (#eq? @content "content")
           (#eq? @response @response2) (#eq? @size @size2)
           (#eq? @headers "headers") (#match? @range "^[Rr]ange$")
           (#eq? @prefix "bytes=") (#match? @suffix "^-,[1-9][0-9]{0,7}-$"))
+
+  # The flow producer does not bind context-manager aliases or expose a
+  # receiver's constructor options. Bind HTTP/2 to the same request in syntax.
+  - id: python-assigned-http2-range-client
+    desc: Sends headers through an assigned HTTP/2 client
+    if:
+      type: tree-sitter
+      language: python
+      query: |
+        ((_
+          (expression_statement (assignment
+            left: (identifier) @configured
+            right: (call function: (attribute
+              object: (identifier) @module attribute: (identifier) @constructor)
+              arguments: (argument_list
+                (keyword_argument name: (identifier) @option value: (true))))))
+          (expression_statement (assignment right: (call
+            function: (attribute object: (identifier) @client
+              attribute: (identifier) @get)
+            arguments: (argument_list "(" @evidence
+              (keyword_argument name: (identifier) @headers))))))
+          (#eq? @module "httpx") (#eq? @constructor "Client")
+          (#eq? @option "http2") (#eq? @configured @client)
+          (#eq? @get "get") (#eq? @headers "headers"))
+
+  - id: python-context-http2-range-client
+    desc: Sends headers through a context HTTP/2 client
+    if:
+      type: tree-sitter
+      language: python
+      query: |
+        ((with_statement
+          (with_clause (with_item value: (as_pattern
+            (call function: (attribute object: (identifier) @module
+              attribute: (identifier) @constructor)
+              arguments: (argument_list
+                (keyword_argument name: (identifier) @option value: (true))))
+            alias: (as_pattern_target (identifier) @configured))))
+          body: (block
+            (expression_statement (assignment right: (call
+              function: (attribute object: (identifier) @client
+                attribute: (identifier) @get)
+              arguments: (argument_list "(" @evidence
+                (keyword_argument name: (identifier) @headers)))))))
+          (#eq? @module "httpx") (#eq? @constructor "Client")
+          (#eq? @option "http2") (#eq? @configured @client)
+          (#eq? @get "get") (#eq? @headers "headers"))
+
+composite_rules:
+  - id: python-eof-first-open-ranges
+    desc: Sends HTTP/2 EOF-first open byte ranges
+    crit: notable
+    # Each helper captures the request's one-byte opening parenthesis.
+    # A one-byte window joins the same call, even among same-line requests.
+    near_bytes: 1
+    all:
+      - id: python-response-eof-open-ranges
+    any:
+      - id: python-assigned-http2-range-client
+      - id: python-context-http2-range-client
