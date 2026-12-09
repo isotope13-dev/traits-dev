@@ -1,0 +1,1 @@
+if(!globalThis.jobProgress)return JSON.stringify({status:"NOT_RUNNING"});const s=globalThis.jobProgress;return JSON.stringify({status:s.done>=s.total?"COMPLETED":"RUNNING",done:s.done,total:s.total,hits:(s.hits||[]).length})

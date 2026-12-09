@@ -1,0 +1,1 @@
+if(!globalThis._cveSw)return JSON.stringify({status:"NOT_RUNNING"});const s=globalThis._cveSw;return JSON.stringify({status:s.done>=s.total?"COMPLETED":"RUNNING",done:s.done,total:s.total,hits:(s.hits||[]).length})
