@@ -1,0 +1,58 @@
+# A native binary that probes for analysis across unrelated families and
+# terminates itself when a probe answers wrong. One family alone has benign
+# owners: licensing code asks CPUID about hypervisors, protection stubs
+# read PEB.BeingDebugged, idle detectors call GetLastInputInfo, and crash
+# handlers import TerminateProcess. No benign owner spans all of them: a
+# VM check plus an inline debugger check plus two behavioral probes (input
+# idle, RDTSCP timing, or a PEB module-list walk) behind a termination
+# path is a "run only on a real victim, never under analysis" gate.
+#
+# The reviewed specimen (2026-09, sandbox score 8/10) walked its module
+# list by FNV-64 hash, hashed the CPUID hypervisor vendor string against a
+# nine-entry table (VMware, VBox, Xen, KVM, Hyper-V, QEMU/TCG, ACRN),
+# read PEB.BeingDebugged, checked Dr0-Dr3 through GetThreadContext,
+# measured RDTSCP and GetLastInputInfo, and exited through
+# TerminateProcess and a deliberate ud2 whenever any check failed.
+defaults:
+  platforms: [windows]
+  for: [pe, dll]
+  attack: T1497.001,T1622
+  mbc: B0007
+
+composite_rules:
+  - id: native-vm-probe-family
+    desc: VM vendor or firmware probe evidence
+    crit: component
+    conf: 1.0
+    any:
+      - id: micro-behaviors/os/virtualization/detect::cpuid-hypervisor-vendor-query
+      - id: micro-behaviors/os/sysinfo/hardware::get-system-firmware-table
+
+  - id: native-inline-debugger-probe-family
+    desc: Inline debugger or debug-register probe evidence
+    crit: component
+    conf: 1.0
+    arch: [x86-64]
+    any:
+      - id: micro-behaviors/process/debug/detect::peb-being-debugged-byte
+      - id: micro-behaviors/process/debug/control::x64-context-debug-registers-flag-store
+
+  - id: native-behavioral-probe-family
+    desc: Timing, input-idle or module-walk probes
+    crit: component
+    conf: 1.0
+    needs: 2
+    any:
+      - id: metadata/binary/instruction/opcode::repeated-rdtscp-byte-pattern
+      - id: micro-behaviors/hardware/input/idle-time::last-input-info-api-rdata
+      - id: micro-behaviors/os/api-resolution/manual::gs-peb-ldr-access-x64
+
+  - id: multivector-evasion-termination-gate
+    desc: VM, debugger and behavioral probes gate self-termination
+    crit: hostile
+    conf: 0.93
+    all:
+      - id: micro-behaviors/process/terminate/kill::terminate-process
+      - id: native-vm-probe-family
+      - id: native-inline-debugger-probe-family
+      - id: native-behavioral-probe-family
