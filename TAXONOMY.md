@@ -741,6 +741,17 @@ alternatives span classes.
   `string/reconstruct/indexed`; an indexed table alone does not establish a
   concatenation expression. `string/escape` covers inserted escape characters;
   numeric decoding and ROT transforms belong under `numeric` and `recovery`.
+- Under `anti-static/obfuscation/payload/encoded`, `xor` holds a payload
+  concealed by an XOR or byte-shift transform when that transform is the
+  distinguishing evidence and an execution sink is not required.
+  `repeating-xor-concealed-executable` decides it: opaque data that validates
+  as a repeating-XOR or byte-shifted executable belongs there, as do native
+  XOR decoder stubs and XOR-encoded images with the same claim. Textual and
+  custom encodings, including Base64, substitution, and hex, stay in
+  `carrier` even when one leg is XOR beside a decoder or evaluator. `exec`
+  requires a leg that runs decoded content. `hidden-exec` requires that
+  launch to be concealed. A decoder routine that is itself the capability
+  stays under `obfuscation/decoders`.
 - [evasion](objectives/evasion/) covers bypass, blinding, concealment, or
   masquerade. An attempt to bypass an agent's approval gate differs from a user
   authorizing an action. Hiding activity from a defender differs from stopping
