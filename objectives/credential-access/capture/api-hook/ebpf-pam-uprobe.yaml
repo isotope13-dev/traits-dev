@@ -1,0 +1,81 @@
+# ATT&CK T1056.004 — Credential API Hooking via eBPF uprobe.
+#
+# Intercepts Linux-PAM credential-handling functions (such as pam_get_authtok)
+# using eBPF uprobes/uretprobes to read cleartext passwords from pam_handle_t
+# in user memory, or loads an eBPF uprobe onto libpam.so from userspace.
+defaults:
+  platforms: [unix]
+  attack: T1056.004
+  mbc: F0015
+
+traits:
+  - id: pam-handle-struct-access
+    desc: Accesses PAM handle authtok or user field
+    crit: notable
+    conf: 0.88
+    for: [c, cpp]
+    if:
+      type: text
+      regex: '(pam_handle|phandle).{0,24}(authtok|user)\b'
+    unless:
+      - id: well-known/tool/sysadmin/linux-pam::linux-pam-source-tree
+
+  - id: pam-auth-token-api-name
+    desc: Names PAM authentication token function
+    crit: notable
+    conf: 0.85
+    for: [c, cpp, elf, go, rust]
+    if:
+      type: text
+      regex: '\b(pam_get_authtok|pam_authenticate|pam_chauthtok)\b'
+    unless:
+      - id: well-known/tool/sysadmin/linux-pam::linux-pam-source-tree
+      - id: micro-behaviors/os/syscall/invoke::linux-kernel-source-context
+
+composite_rules:
+  - id: ebpf-pam-memory-read
+    desc: eBPF probe reads memory from traced process
+    crit: notable
+    conf: 0.88
+    for: [c, elf]
+    any:
+      - id: micro-behaviors/os/bpf/program/tracing::bpf-probe-read
+      - id: micro-behaviors/os/bpf/program/tracing::bpf-core-read-user
+      - id: micro-behaviors/os/bpf/program/tracing::bpf-probe-read-kernel
+
+  - id: ebpf-pam-uprobe-credential-capture
+    desc: eBPF uprobe captures PAM authentication tokens
+    crit: hostile
+    conf: 0.98
+    for: [c, elf]
+    all:
+      - id: micro-behaviors/os/bpf/program/tracing::uprobe-pam-auth-sec
+      - id: ebpf-pam-memory-read
+    any:
+      - id: pam-handle-struct-access
+      - id: micro-behaviors/os/bpf/program/loader::bpf-ringbuf
+      - id: micro-behaviors/os/bpf/program/maps::bpf-map-lookup
+    unless:
+      - id: well-known/tool/detection/supply-chain/malcontent::malcontent-defensive-scanner-context
+      - id: well-known/tool/detection/container/cilium-tetragon::source-path
+      - id: well-known/tool/detection/container/ecapture::ecapture-headers-module
+      - id: well-known/tool/detection/container/tracee::tracee-go-module
+      - id: well-known/tool/detection/container/falco::falco-project-marker
+      - id: micro-behaviors/os/syscall/invoke::linux-kernel-source-context
+
+  - id: ebpf-pam-uprobe-loader
+    desc: Attaches eBPF uprobe to libpam authentication token API
+    crit: hostile
+    conf: 0.97
+    for: [c, elf]
+    all:
+      - id: micro-behaviors/os/bpf/program/tracing::uprobe-attach
+      - id: micro-behaviors/os/pam/auth::libpam-string
+      - id: pam-auth-token-api-name
+    unless:
+      - id: well-known/tool/detection/supply-chain/malcontent::malcontent-defensive-scanner-context
+      - id: well-known/tool/detection/container/cilium-tetragon::source-path
+      - id: well-known/tool/detection/container/ecapture::ecapture-headers-module
+      - id: well-known/tool/detection/container/tracee::tracee-go-module
+      - id: well-known/tool/detection/container/falco::falco-project-marker
+      - id: micro-behaviors/os/syscall/invoke::linux-kernel-source-context
