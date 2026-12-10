@@ -70,6 +70,78 @@ traits:
       type: text
       substr: PasswordEntry
 
+  # Stealer logs ship a victim sysinfo dump under a conventional name; a
+  # source that names two of the families' dump filenames is keying on the
+  # log layout, not writing its own sysinfo output.
+  - id: stealer-sysinfo-userinformation-txt
+    desc: Quoted userinformation.txt dump filename
+    crit: component
+    conf: 0.9
+    for: [go]
+    if:
+      type: text
+      substr: '"userinformation.txt"'
+
+  - id: stealer-sysinfo-pc-info-json
+    desc: Quoted pc_info.json dump filename
+    crit: component
+    conf: 0.9
+    for: [go]
+    if:
+      type: text
+      substr: '"pc_info.json"'
+
+  - id: stealer-sysinfo-system-information-txt
+    desc: Quoted System Information.txt dump filename
+    crit: component
+    conf: 0.9
+    for: [go]
+    if:
+      type: text
+      substr: '"system information.txt"'
+
+  # Netscape cookies.txt rows carry an #HttpOnly_ prefix on hidden rows.
+  - id: netscape-cookie-httponly-prefix
+    desc: Netscape cookie dump HttpOnly row prefix
+    crit: notable
+    conf: 0.9
+    for: [go]
+    if:
+      type: text
+      substr: '#HttpOnly_'
+
+  # Stealer sysinfo dumps pair the victim's HWID with its country.
+  - id: victim-hwid-country-profile
+    desc: HWID and country host profile fields
+    crit: notable
+    conf: 0.9
+    for: [go]
+    if:
+      type: text
+      regex: '(?is)hwid.{0,200}country|country.{0,200}hwid'
+
+  # Aggregate password dumps use these basenames across RedLine, Vidar,
+  # Lumma, and StealC logs. A password manager does not quote the set.
+  - id: stealer-log-aggregate-password-dump
+    desc: Stealer log aggregate password dump name
+    crit: notable
+    conf: 0.93
+    for: [go]
+    if:
+      type: literal
+      regex: '(?i)^(all passwords|_allpasswords_list|password list)$'
+
+  # Leetspeak field labels (p455w0rd, u53rn4m3, ur1) are how stealer-log
+  # parsers accept the labeled URL/login/password blocks those families write.
+  - id: stealer-log-leet-credential-alias
+    desc: Leetspeak stealer credential field alias
+    crit: notable
+    conf: 0.96
+    for: [go]
+    if:
+      type: literal
+      regex: '^(p455w0rd|u53rn4m3)$'
+
 composite_rules:
   - id: infostealer-family-layout
     desc: Named infostealer layout family
@@ -111,6 +183,17 @@ composite_rules:
       - id: credential-record-block-parser
       - id: credential-record-output
 
+  - id: stealer-log-sysinfo-dump-names
+    desc: Stealer log sysinfo dump filenames
+    crit: notable
+    conf: 0.95
+    for: [go]
+    needs: 2
+    any:
+      - id: stealer-sysinfo-userinformation-txt
+      - id: stealer-sysinfo-pc-info-json
+      - id: stealer-sysinfo-system-information-txt
+
   - id: archive-infostealer-log-extractor
     desc: Archive bundles an infostealer log extractor
     crit: hostile
@@ -121,3 +204,41 @@ composite_rules:
       - id: infostealer-family-layout
       - id: credential-record-block-parser
       - id: credential-record-output
+
+  # Stealer-log processors harvest more than password lines: they walk the
+  # victim folders stealers leave, read the sysinfo dumps those families
+  # write under fixed names, parse the Netscape cookies.txt rows they
+  # export, and attribute what they collect to the victim (HWID and
+  # country, Telegram tdata, or staged SSH keys and wallet seeds). Cookie
+  # tools carry the HttpOnly row and hardware reporters carry the sysinfo
+  # name; the two together with victim attribution is the log-harvest
+  # shape. Session cookies are replayable credentials, so the harvest
+  # itself is the attack capability, not only staging for one.
+  - id: stealer-log-victim-cookie-harvest
+    desc: Harvests victim cookies and profiles from logs
+    crit: hostile
+    conf: 0.97
+    attack: T1555.003
+    for: [go_module, zip, go]
+    scope: archive
+    all:
+      - id: stealer-log-sysinfo-dump-names
+      - id: netscape-cookie-httponly-prefix
+    any:
+      - id: victim-hwid-country-profile
+      - id: objectives/credential-access/messaging::telegram-key-datas-file
+      - id: objectives/collection/file-copy/sensitive::go-credential-basename-staging-copy
+
+  # Log parsers route on the families' aggregate dump names and accept the
+  # leetspeak URL/login/password labels those dumps use. The two together
+  # are the password-block parser, including when the router and the field
+  # map live in different files of one module.
+  - id: stealer-log-password-block-parser
+    desc: Parses stealer-log dumps into ULP lines
+    crit: hostile
+    conf: 0.96
+    for: [go_module, zip, go]
+    scope: archive
+    all:
+      - id: stealer-log-aggregate-password-dump
+      - id: stealer-log-leet-credential-alias
