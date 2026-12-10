@@ -1,0 +1,66 @@
+# "Cracked cheat" launcher droppers. The worked example is an unsigned Tauri
+# "Neverlose Launcher" build whose payloads — injector.exe, the cheat module,
+# and its own update — are fetched from a crack-market host, an S3 bucket,
+# and GitHub release mirrors. Rust bundles split URL and filename literals
+# across adjacent allocations, so a release path without a scheme prefix is
+# the fetch evidence. The launcher then swaps its own image through a hidden
+# PowerShell -EncodedCommand relaunch: copy with retry, start, delete. The
+# fetched payloads are never verified; a vendor's own launcher ships from its
+# own host and never relaunches itself through an encoded hidden PowerShell.
+defaults:
+  platforms: [windows]
+  for: [pe]
+  attack: T1105
+  mbc: E1105
+
+traits:
+  - id: pe-injector-executable-name
+    desc: Names an injector.exe executable
+    crit: notable
+    conf: 0.9
+    if:
+      type: text
+      substr: injector.exe
+
+  # Embedded self-replacement script: copy the staged file over the target
+  # with a retry loop, start the target, and let the trailing Remove-Item
+  # clean the source. Updaters ship this shape only as a whole script.
+  # The lines are separate adjacent literals, so the span needs raw bytes.
+  - id: pe-powershell-copy-retry-relaunch-script
+    desc: PowerShell copy-retry relaunch script
+    crit: notable
+    conf: 0.95
+    if:
+      type: raw
+      regex: '(?s)Copy-Item -LiteralPath.{0,140}Start-Sleep -Milliseconds.{0,40}Start-Process'
+
+composite_rules:
+  # The dropper shape without the relaunch: an unsigned launcher that pairs
+  # an injector payload with its game target and fetches executables from
+  # release mirrors. The genuine cheat launcher shares this shape, so the
+  # acquisition alone stays suspicious rather than hostile.
+  - id: game-cheat-launcher-injector-fetch
+    desc: Unsigned launcher fetches injector for a game
+    crit: suspicious
+    conf: 0.93
+    all:
+      - id: objectives/execution/file-exec/download/native::native-http-client-capability
+      - id: micro-behaviors/communications/url/resource-path/file::release-download-executable-path
+      - id: pe-injector-executable-name
+      - id: micro-behaviors/fs/path/binary::source-engine-game-executable-reference
+      - id: metadata/signature/absent::unsigned
+
+  # The launcher replaces its own image with fetched content and re-executes
+  # it through a hidden encoded PowerShell. With the fetch above, this is the
+  # full dropper chain: acquire, swap, relaunch.
+  - id: game-cheat-launcher-hidden-image-swap
+    desc: Cheat launcher swaps its image via hidden encoded PowerShell
+    crit: hostile
+    conf: 0.96
+    attack: T1105,T1059.001
+    all:
+      - id: game-cheat-launcher-injector-fetch
+      - id: metadata/lang/source/syntax/command/launch::pe-powershell-encodedcommand-launch-text
+      - id: pe-powershell-copy-retry-relaunch-script
+    unless:
+      - id: metadata/signature/verified/
