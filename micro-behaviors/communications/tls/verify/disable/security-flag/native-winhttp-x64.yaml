@@ -83,3 +83,58 @@ traits:
               )
             )
         }
+
+  - id: x64-winhttp-set-security-flags-call
+    desc: x64 call to WinHttpSetOption for security flags
+    crit: component
+    conf: 0.96
+    for: [pe, dll]
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule x64_winhttp_set_security_flags_call {
+          strings:
+            $len = { 41 B9 04 00 00 00 }
+            $call = { BA 1F 00 00 00 [0-48] FF 15 ?? ?? ?? ?? }
+          condition:
+            pe.is_64bit() and
+            for any s in (0..pe.number_of_sections-1) : (
+              pe.sections[s].characteristics & pe.SECTION_MEM_EXECUTE != 0 and
+              for any c in (1..#call) : (
+                @call[c] >= pe.sections[s].raw_data_offset and
+                @call[c]+!call[c] <= pe.sections[s].raw_data_offset+pe.sections[s].raw_data_size and
+                for any i in (0..pe.number_of_imports-1) : (
+                  for any f in (0..pe.import_details[i].number_of_functions-1) : (
+                    pe.import_details[i].functions[f].name == "WinHttpSetOption" and
+                    pe.sections[s].virtual_address+@call[c]+!call[c]-pe.sections[s].raw_data_offset+
+                      int32(@call[c]+!call[c]-4) == pe.import_details[i].functions[f].rva
+                  )
+                ) and
+                for any l in (1..#len) : (
+                  @len[l] < @call[c]+!call[c]-6 and (@call[c]+!call[c]-6) - @len[l] <= 48
+                )
+              )
+            )
+        }
+
+  - id: x64-stack-cert-ignore-flags-or
+    desc: x64 ORs cert-ignore flags into stack local
+    crit: component
+    conf: 0.92
+    for: [pe, dll]
+    if:
+      type: hex
+      section: text
+      pattern: '81 (4C 24 ?? | 8C 24 ?? ?? ?? ?? | 4D ?? | 8D ?? ?? ?? ??) ?? (?1 | ?2 | ?3 | ?5 | ?6 | ?7 | ?9 | ?A | ?B | ?D | ?E | ?F | 1? | 2? | 3? | 5? | 6? | 7? | 9? | A? | B? | D? | E? | F?) 00 00'
+
+composite_rules:
+  - id: x64-winhttp-or-security-flags-bypass
+    desc: WinHTTP ORs security flags to skip TLS
+    crit: notable
+    conf: 0.98
+    for: [pe, dll]
+    near_bytes: 80
+    all:
+      - id: x64-winhttp-set-security-flags-call
+      - id: x64-stack-cert-ignore-flags-or
