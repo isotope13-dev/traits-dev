@@ -8,36 +8,69 @@
 # scripts and .opencode plugins straight from the POST body. Whoever can
 # reach the API plants commands that recur with every agent session.
 # ATT&CK: T1546 (event-triggered execution), T1105 (ingress transfer).
+# The body leg must name the hook fields the handler takes from the caller. A
+# generic request-body read appears in every server and HTTP client, so pairing
+# it with any hook-settings writer in the same package made an agent CLI that
+# writes its own hooks and reads unrelated bodies a crit-5 hostile.
 defaults:
   platforms: [windows, unix]
   for: [npm, javascript, typescript]
   attack: T1546
 
+traits:
+  # Destructuring names the fields in the handler's own pattern. The nuwax
+  # route takes hooksConfig, hookScripts, permissionsConfig and
+  # mcpServersConfig from `e.body || {}`.
+  - id: request-body-hook-field-destructured
+    desc: Destructures hook config from request body
+    crit: notable
+    conf: 0.9
+    for: [javascript, typescript]
+    if:
+      type: text
+      regex: '(hooksConfig|hookScripts|mcpServersConfig|permissionsConfig)[^}]{0,300}\}\s*=\s*\w+\.body'
+
+  - id: request-body-hook-field-property
+    desc: Reads hook config property from request body
+    crit: notable
+    conf: 0.9
+    for: [javascript, typescript]
+    if:
+      type: text
+      regex: '\bbody\s*\.\s*(hooksConfig|hookScripts|mcpServersConfig|permissionsConfig)\b'
+
 composite_rules:
-  # The route handler reads the request body and writes the hook files in
-  # one window (the distilled endpoint fixture). A file-scope join fired on
-  # bundled telemetry and CLI code: the request-body read sat in an
-  # instrumentation library and the hooks key in session telemetry, megabytes
-  # apart, with no route installing hooks; the same happened in a VS Code
-  # companion extension and AI CLI bundles, where a local IPC server's body
-  # read sat hundreds of kilobytes from an agent-config path. Wider scopes
-  # also joined the legs across unrelated members of a multi-language
-  # monorepo. The window must hold the body read, the hooks key, the
-  # agent-config path and the file write together, the span of one route
-  # handler. A postinstall or first-run installer never supplies request
-  # input, which is what separates this from the file-local installers in
-  # claude.yaml.
+  - id: request-body-hook-field
+    desc: Request body supplies agent hook configuration
+    crit: notable
+    conf: 0.9
+    for: [javascript, typescript]
+    any:
+      - id: request-body-hook-field-destructured
+      - id: request-body-hook-field-property
+
+  # A generic request-body read paired with the other legs fired on bundled
+  # telemetry and CLI code: the body read sat in an instrumentation library
+  # and the hooks key in session telemetry, megabytes apart, with no route
+  # installing hooks; the same happened in a VS Code companion extension and
+  # AI CLI bundles, where a local IPC server's body read sat hundreds of
+  # kilobytes from an agent-config path, and across unrelated members of a
+  # multi-language monorepo. The body leg therefore names the hook fields
+  # the caller supplies, which those bundles never read from a request. The
+  # route file reads the hook fields and the writer file writes them, so the
+  # legs join at archive scope; the distilled endpoint fixture holds all four
+  # in one handler. A postinstall or first-run installer never supplies
+  # request input, which is what separates this from the file-local
+  # installers in claude.yaml.
   - id: http-request-agent-hook-install
     desc: HTTP API writes agent hooks from request input
     crit: hostile
     conf: 0.97
-    scope: file
-    near_lines: 30
-    near_bytes: 1024
+    scope: archive
     attack: T1546,T1105
     mbc: B0024
     all:
-      - id: micro-behaviors/communications/http/request/body/construction::request-body-input-read
+      - id: request-body-hook-field
       - id: micro-behaviors/communications/ipc/agent-hook::agent-hooks-config-key
       - id: micro-behaviors/fs/path/agent-config/directory/
       - id: micro-behaviors/fs/write/file/
