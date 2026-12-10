@@ -136,6 +136,59 @@ traits:
       type: text
       regex: '(?m)^/etc/[A-Za-z0-9._/-]{2,120}$'
 
+  # ANSI-colored common-log records (e.g. lnav test stdout) interleave
+  # escape sequences with `- - [date]` and `HTTP/1.x` fields; a heuristic
+  # XOR pass can read that repetition as a concealed script.
+  - id: readable-ansi-combined-log
+    desc: ANSI-colored combined log record text
+    crit: component
+    conf: 0.99
+    for: [data]
+    if:
+      type: raw
+      regex: '- - \[.{0,160}HTTP/1\.[01]'
+
+  # JSON-lines service logs (e.g. a container's Caddy output) repeat the
+  # level, timestamp and message keys on every record. A heuristic XOR pass
+  # over that repetition can read script-shaped bytes. Each level is its
+  # own atom so the count test covers one level at a time.
+  - id: readable-json-log-lines-debug
+    desc: JSON log records with debug level
+    crit: component
+    conf: 0.99
+    for: [data]
+    count_min: 3
+    if:
+      type: text
+      regex: '\{"level":"debug","ts":[0-9.]+,"msg":'
+  - id: readable-json-log-lines-info
+    desc: JSON log records with info level
+    crit: component
+    conf: 0.99
+    for: [data]
+    count_min: 3
+    if:
+      type: text
+      regex: '\{"level":"info","ts":[0-9.]+,"msg":'
+  - id: readable-json-log-lines-warn
+    desc: JSON log records with warn level
+    crit: component
+    conf: 0.99
+    for: [data]
+    count_min: 3
+    if:
+      type: text
+      regex: '\{"level":"warn","ts":[0-9.]+,"msg":'
+  - id: readable-json-log-lines-error
+    desc: JSON log records with error level
+    crit: component
+    conf: 0.99
+    for: [data]
+    count_min: 3
+    if:
+      type: text
+      regex: '\{"level":"error","ts":[0-9.]+,"msg":'
+
   # A figlet font exported as a JavaScript template string begins
   # with a flf2a header; its font rows are readable text.
   - id: readable-figlet-font-export
@@ -149,23 +202,14 @@ traits:
 
   # Readable RFC 822 / MIME email headers (e.g. CPython email test fixtures)
   # are structured text, not an XOR-concealed script.
-  - id: readable-mime-version-header
-    desc: Readable MIME-Version email header
+  - id: readable-mime-message-header
+    desc: Readable MIME message header line
     crit: component
     conf: 0.99
     for: [text, data]
     if:
       type: text
-      regex: '(?im)^Mime-Version:\s*1\.0\r?$'
-
-  - id: readable-email-message-id-header
-    desc: Readable RFC 822 Message-Id header
-    crit: component
-    conf: 0.99
-    for: [text, data]
-    if:
-      type: text
-      regex: '(?im)^Message-Id:\s*<[^>\n]{3,120}>'
+      regex: '(?im)^(Mime-Version:\s*1\.0\r?|Message-Id:\s*<[^>\n]{3,120}>)'
 
   # Compiled JDK Public Suffix List TLD tables (zip members inside
   # public_suffix_list.dat) begin with a 0x00 TLD line followed by 0x00/0x01
@@ -181,32 +225,14 @@ traits:
 
   # file(1) / libmagic definition files contain tab-separated offset/type rules
   # that heuristic XOR passes can misread as scripts.
-  - id: readable-file-magic-string-rule
-    desc: file(1) magic string definition line
+  - id: readable-file-magic-rule
+    desc: file(1) magic definition line
     crit: component
     conf: 0.99
     for: [text, data]
     if:
       type: raw
-      regex: '(?m)^>{0,3}(0x)?[0-9a-fA-F]+\tstring\t'
-
-  - id: readable-file-magic-belong-rule
-    desc: file(1) magic belong definition line
-    crit: component
-    conf: 0.99
-    for: [text, data]
-    if:
-      type: raw
-      regex: '(?m)^>{0,3}(0x)?[0-9a-fA-F]+\tbelong\t'
-
-  - id: readable-file-magic-leshort-rule
-    desc: file(1) magic leshort definition line
-    crit: component
-    conf: 0.99
-    for: [text, data]
-    if:
-      type: raw
-      regex: '(?m)^>{0,3}(0x)?[0-9a-fA-F]+\tleshort\t'
+      regex: '(?m)^>{0,3}(0x)?[0-9a-fA-F]+\t(string|belong|leshort)\t'
 
   # A hex transaction record is JSON text carrying one long hex string;
   # a heuristic XOR pass can read its repetitive hex as a script.
@@ -407,6 +433,7 @@ traits:
 
   - id: validated-repeating-xor-script
     desc: Script encoded with XOR or shift
+    crit: baseline
     conf: 0.97
     for: [data]
     if:
@@ -475,31 +502,23 @@ composite_rules:
       - id: readable-packing-list-share-path
     needs: 2
 
-  - id: readable-rfc822-mime-message
-    desc: Readable RFC 822 MIME message headers
+  # JSON-lines service logs repeat one level three or more times.
+  - id: readable-json-log-lines
+    desc: JSON structured log record text
     crit: component
     conf: 0.99
-    for: [text, data]
-    all:
-      - id: readable-mime-version-header
-      - id: readable-email-message-id-header
-
-  - id: readable-file-magic-definitions
-    desc: Readable file(1) magic definitions
-    crit: component
-    conf: 0.99
-    for: [text, data]
+    for: [data]
     any:
-      - id: readable-file-magic-string-rule
-      - id: readable-file-magic-belong-rule
-      - id: readable-file-magic-leshort-rule
-    needs: 2
+      - id: readable-json-log-lines-debug
+      - id: readable-json-log-lines-info
+      - id: readable-json-log-lines-warn
+      - id: readable-json-log-lines-error
 
   # Bracketed structured log records (timestamped debug/info/warn/error
   # lines) are readable text, not an XOR-concealed script. Grouped so
   # consumers cite one guard instead of four level-specific leaves.
   - id: readable-structured-log-records
-    desc: Bracketed structured log records
+    desc: Bracketed or JSON structured log records
     crit: component
     conf: 0.99
     for: [data]
@@ -508,6 +527,7 @@ composite_rules:
       - id: metadata/file/format/log::bracketed-info-records-5
       - id: metadata/file/format/log::bracketed-warn-records-5
       - id: metadata/file/format/log::bracketed-error-records-5
+      - id: readable-json-log-lines
 
   - id: readable-selinux-httpd-notes
     desc: Readable SELinux httpd context notes
@@ -534,17 +554,17 @@ composite_rules:
     crit: component
     for: [data]
     any:
+      - id: readable-ansi-combined-log
       - id: readable-figlet-font-export
-      - id: readable-mediawiki-parser-template
       - id: readable-dotenv-example-content
       - id: readable-openbsd-plist-manifest
       - id: readable-packing-list-paths
       - id: readable-variable-packing-list
       - id: readable-openbsd-pkg-message
       - id: readable-etc-conffiles-list
-      - id: readable-rfc822-mime-message
+      - id: readable-mime-message-header
       - id: readable-jdk-psl-header
-      - id: readable-file-magic-definitions
+      - id: readable-file-magic-rule
       - id: readable-hex-transaction-record
       - id: readable-tar-archive-header
       - id: readable-uniform-byte-data
