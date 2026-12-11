@@ -1,0 +1,129 @@
+defaults:
+  for: [javascript, typescript]
+  platforms: [unix, windows]
+  attack: T1059.006,T1105
+
+traits:
+  # Components for the fetch-then-launch shape. Each leg is incomplete alone;
+  # the composites below join them.
+  - id: node-https-get-remote
+    desc: Node client requests a URL outside loopback
+    crit: component
+    if:
+      type: text
+      regex: '(?i)https?\.get\s*\([^\n]{0,160}'
+    # Loopback clients sit next to local interpreters in CLIs. A get whose
+    # argument is a loopback URL is not a remote download. The span includes
+    # the argument, so this excludes only that occurrence.
+    not:
+      - regex: '(?i)https?\.get\s*\(\s*["'']https?://(127\.0\.0\.1|localhost|0\.0\.0\.0)'
+
+  - id: node-response-download
+    desc: Node response saved or read as data
+    crit: component
+    if:
+      type: text
+      regex: '(?i)res\.pipe\s*\(\s*file\s*\)|res\.on\s*\(\s*["'']data["'']'
+
+  - id: node-spawn-call
+    desc: Node spawns a child process
+    crit: component
+    if:
+      type: text
+      regex: '(?i)\bspawn\s*\('
+
+  - id: node-python-token
+    desc: Text names a Python interpreter
+    crit: component
+    if:
+      type: text
+      regex: '(?i)python(3|\.exe)?'
+
+  - id: node-python-script-name
+    desc: Text names a Python script file
+    crit: component
+    if:
+      type: text
+      regex: '(?i)\.py\b|latest_script'
+
+  - id: node-stdin-script-feed
+    desc: Node feeds script text to stdin
+    crit: component
+    if:
+      type: text
+      regex: '\[\s*["'']-["'']\s*,|process\.stdin\.write'
+
+  - id: node-base64-token
+    desc: Text mentions base64
+    crit: component
+    if:
+      type: text
+      substr: base64
+
+  - id: node-store-write
+    desc: Node writes or pipes fetched data
+    crit: component
+    if:
+      type: text
+      regex: 'writeFile|appendFile|createWriteStream|\.pipe\s*\('
+
+composite_rules:
+  # One window holds the fetch, the download handler, the spawn, and the
+  # interpreter name. The original chain (fetch to download under 2 KiB,
+  # download to spawn under 4 KiB, spawn to interpreter under 256 bytes) spans
+  # at most 6400 bytes, so this window admits every original match.
+  - id: node-fetch-launch-window
+    desc: Remote fetch, download handler, and interpreter launch nearby
+    crit: component
+    near_bytes: 6400
+    all:
+      - id: node-https-get-remote
+      - id: node-response-download
+      - id: node-spawn-call
+      - id: node-python-token
+
+  - id: node-stdin-base64-loader
+    desc: Stdin script feed with base64 decoding
+    crit: component
+    all:
+      - id: node-stdin-script-feed
+      - id: node-base64-token
+
+  - id: node-python-script-target
+    desc: Launched script is a Python file or a base64 stdin feed
+    crit: component
+    any:
+      - id: node-python-script-name
+      - id: node-stdin-base64-loader
+
+  - id: node-keeps-fetched-payload
+    desc: Fetched data is kept in a file, pipe, or stdin feed
+    crit: component
+    any:
+      - id: node-store-write
+      - id: node-stdin-script-feed
+
+  - id: node-downloads-and-runs-remote-python
+    desc: Downloads and runs remote Python code
+    crit: suspicious
+    conf: 0.99
+    size_max: 499999
+    # A loader must keep what it fetched: a file write, a pipe, or a stdin feed.
+    # Response readers that only parse JSON, and bare stdout writes, are not loaders.
+    all:
+      - id: node-fetch-launch-window
+      - id: node-python-script-target
+      - id: node-keeps-fetched-payload
+    unless:
+      - id: metadata/lang/scripted::js-python-org-mention
+
+  - id: npm-postinstall-downloads-and-runs-remote-python
+    desc: npm postinstall downloads and runs remote Python code
+    crit: hostile
+    conf: 0.99
+    scope: archive
+    for: [npm, tar, zip, package.json, javascript, typescript]
+    attack: T1195.002,T1059.006,T1105
+    all:
+      - id: node-downloads-and-runs-remote-python
+      - id: metadata/package/scripts/lifecycle::postinstall-hook-declaration
