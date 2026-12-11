@@ -1,0 +1,85 @@
+# A native macOS prompt that asks for the login password in an NSAlert with a
+# secure text field, then checks the answer with PAM before using it. Real
+# authorization goes through Authorization Services or LocalAuthentication;
+# verifying a typed password with pam_authenticate is how stealers make sure
+# the password they phished unlocks the keychain. Seen in a 2026 Rust agent
+# whose localized lure claimed "Finder" had lost access to protected data.
+defaults:
+  platforms: [macos]
+  for: [macho]
+  attack: T1056.002
+
+traits:
+  - id: runtime-pam-authenticate-name
+    desc: Names pam_authenticate for runtime lookup
+    crit: notable
+    conf: 0.85
+    if:
+      type: text
+      exact: pam_authenticate
+
+  - id: runtime-secure-text-field-name
+    desc: Names NSSecureTextField for runtime lookup
+    crit: notable
+    conf: 0.85
+    if:
+      type: text
+      exact: NSSecureTextField
+
+  - id: alert-accessory-view-selector
+    desc: Embeds a custom view in an NSAlert
+    crit: component
+    conf: 0.85
+    if:
+      type: text
+      exact: 'setAccessoryView:'
+
+composite_rules:
+  - id: secure-text-field
+    desc: Uses a macOS secure text field
+    crit: component
+    conf: 0.85
+    any:
+      - id: runtime-secure-text-field-name
+      - id: micro-behaviors/ui/window/password-field::macos-secure-text-field-control
+
+  - id: pam-password-check
+    desc: Verifies a password with PAM
+    crit: component
+    conf: 0.85
+    any:
+      - id: runtime-pam-authenticate-name
+      - id: micro-behaviors/os/pam/auth::pam-authenticate
+
+  - id: alert-password-verified-by-pam
+    desc: Mach-O alert collects a password and verifies it with PAM
+    crit: suspicious
+    conf: 0.88
+    all:
+      - id: secure-text-field
+      - id: alert-accessory-view-selector
+      - id: pam-password-check
+    downgrade:
+      any:
+        - id: metadata/signature/verified/platform::apple
+
+  - id: browser-secret-target
+    desc: Browser keychain key, cookie or extension store target
+    crit: component
+    conf: 0.85
+    any:
+      - id: micro-behaviors/os/security/keychain::chrome-safe-storage
+      - id: micro-behaviors/os/security/keychain::chromium-browser-safe-storage
+      - id: micro-behaviors/fs/path/credential/cookie::browser-cookies-binary-path
+      - id: micro-behaviors/fs/path/application/extensions::chromium-local-extension-settings-path
+
+  - id: stealer-pam-verified-password-lure
+    desc: Mach-O phishes login password, verifies it with PAM, targets browser secrets
+    crit: hostile
+    conf: 0.95
+    all:
+      - id: alert-password-verified-by-pam
+      - id: browser-secret-target
+    downgrade:
+      any:
+        - id: metadata/signature/verified/platform::apple
