@@ -1,0 +1,66 @@
+# PE file infectors appending duplicate RWX .text sections or making .rsrc
+# executable alongside an appended high-entropy RWX entry section and far-future
+# COFF timestamp.
+defaults:
+  crit: hostile
+  for: [pe, dll]
+  platforms: [windows]
+  attack: T1027
+traits:
+  - id: pe-duplicate-text-section-rwx
+    desc: PE has duplicate .text sections with RWX
+    crit: suspicious
+    conf: 0.98
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule pe_duplicate_text_section_rwx {
+          condition:
+            pe.is_pe and pe.number_of_sections >= 2 and
+            for any i in (0..pe.number_of_sections - 2) : (
+              pe.sections[i].name == ".text" and
+              for any j in (i + 1..pe.number_of_sections - 1) : (
+                pe.sections[j].name == ".text" and
+                (
+                  ((pe.sections[i].characteristics & (pe.SECTION_MEM_WRITE | pe.SECTION_MEM_EXECUTE)) == (pe.SECTION_MEM_WRITE | pe.SECTION_MEM_EXECUTE)) or
+                  ((pe.sections[j].characteristics & (pe.SECTION_MEM_WRITE | pe.SECTION_MEM_EXECUTE)) == (pe.SECTION_MEM_WRITE | pe.SECTION_MEM_EXECUTE))
+                )
+              )
+            )
+        }
+composite_rules:
+  - id: pe-infector-duplicate-rwx-text
+    desc: Unsigned PE carries duplicate .text sections with RWX permissions
+    conf: 0.99
+    all:
+      - id: pe-duplicate-text-section-rwx
+      - id: metadata/signature/absent::unsigned-no-certificate-directory
+    unless:
+      - id: metadata/signature/verified/
+
+  - id: pe-infector-rwx-rsrc-future-timestamp
+    desc: Unsigned PE has executable .rsrc, multi-RWX sections, and future timestamp
+    conf: 0.98
+    all:
+      - id: metadata/binary/section/permission::executable-rsrc-section
+      - id: metadata/binary/section/permission::two-or-more-wx-sections
+      - id: metadata/binary/section/entropy::alphanumeric-high-entropy-rwx-section
+      - id: metadata/binary/provenance/build::pe-far-future-timestamp
+      - id: metadata/signature/absent::unsigned-no-certificate-directory
+    unless:
+      - id: metadata/signature/verified/
+
+  - id: rwx-rsrc-keylogger-volume-worm
+    desc: Unsigned PE has executable .rsrc, multi-RWX, keylogging, and volume enum
+    conf: 0.98
+    attack: T1056.001,T1027
+    all:
+      - id: metadata/binary/section/permission::executable-rsrc-section
+      - id: metadata/binary/section/permission::two-or-more-wx-sections
+      - id: metadata/binary/resource/entropy::rsrc-over-32k-entropy-over-5p8
+      - id: micro-behaviors/fs/enumerate/volume::windows-volume-enumeration
+      - id: micro-behaviors/hardware/input/keyboard/layout::map-virtual-key
+      - id: metadata/signature/absent::unsigned-no-certificate-directory
+    unless:
+      - id: metadata/signature/verified/

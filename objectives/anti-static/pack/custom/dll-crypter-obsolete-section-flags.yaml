@@ -1,0 +1,187 @@
+# Polymorphic x86 DLL crypters with obsolete COFF section flags (0x34) or
+# x86 writable high-entropy .pdata, plus unique native crypters/droppers
+# (bloated-import dual-encrypted sections, future-ts spoofed system binaries,
+# unsigned SVMP 360Safe, packed Gator Trickler, Armadillo RunPE overlay, and
+# MFC silent regsvr32 BHO droppers).
+defaults:
+  crit: hostile
+  for: [pe, dll]
+  platforms: [windows]
+  attack: T1027
+traits:
+  - id: pe-obsolete-coff-section-flags-0x34
+    desc: PE section sets obsolete COFF 0x34 flags
+    crit: suspicious
+    conf: 0.97
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule pe_obsolete_coff_section_flags_0x34 {
+          condition:
+            pe.is_pe and for any i in (0..pe.number_of_sections - 1) : (
+              (pe.sections[i].characteristics & 0x34) == 0x34
+            )
+        }
+  - id: pe-x86-writable-high-entropy-pdata
+    desc: x86 PE has writable high-entropy .pdata
+    crit: suspicious
+    conf: 0.96
+    if:
+      type: yara
+      source: |
+        import "pe"
+        import "math"
+        rule pe_x86_writable_high_entropy_pdata {
+          condition:
+            pe.is_pe and pe.machine == pe.MACHINE_I386 and
+            for any i in (0..pe.number_of_sections - 1) : (
+              pe.sections[i].name == ".pdata" and
+              (pe.sections[i].characteristics & pe.SECTION_MEM_WRITE) != 0 and
+              pe.sections[i].raw_data_size >= 32768 and
+              math.entropy(pe.sections[i].raw_data_offset, pe.sections[i].raw_data_size) >= 7.0
+            )
+        }
+  - id: regsvr32-silent-exec-string
+    desc: Silent regsvr32.exe /s command string
+    crit: notable
+    conf: 0.85
+    if:
+      type: text
+      substr: 'regsvr32.exe /s'
+  - id: armadillo-fixclock-transfer-markers
+    desc: Armadillo FIXCLOCK and TRANSFER strings
+    crit: notable
+    conf: 0.85
+    if:
+      type: yara
+      source: |
+        rule armadillo_fixclock_transfer {
+          strings:
+            $a = "FIXCLOCK" ascii
+            $b = "TRANSFER" ascii
+          condition:
+            $a and $b
+        }
+composite_rules:
+  - id: dll-crypter-obsolete-coff-section-flags
+    desc: Unsigned DLL crypter uses obsolete COFF 0x34 flags and oversized rdata
+    conf: 0.98
+    all:
+      - id: pe-obsolete-coff-section-flags-0x34
+      - id: metadata/binary/section/ratio::pe-rdata-text-at-least-1-7
+    unless:
+      - id: metadata/signature/verified/
+
+  - id: x86-dll-crypter-writable-pdata
+    desc: Unsigned x86 DLL hides high-entropy payload in writable .pdata section
+    conf: 0.98
+    all:
+      - id: pe-x86-writable-high-entropy-pdata
+      - id: metadata/binary/provenance/version-info/name-consistency::pe-dll-version-resource-claims-exe
+      - id: metadata/binary/symbols/count::pe-imports-under-20
+    unless:
+      - id: metadata/signature/verified/
+
+  - id: autoit-dll-version-masquerade-crypter
+    desc: Unsigned compiled AutoIt3 EXE spoofs DLL version info with overlay
+    conf: 0.97
+    all:
+      - id: metadata/lang/compiled::autoit-resource-magic
+      - id: metadata/binary/provenance/version-info/name-consistency::pe-version-declares-dll
+      - id: metadata/binary/layout/checksum::pe-checksum-mismatch
+      - id: metadata/binary/layout/overlay::small-noncertificate-unclaimed-bytes
+      - id: metadata/signature/absent::unsigned-no-certificate-directory
+    unless:
+      - id: metadata/binary/header/characteristics::pe-dll-characteristics
+      - id: metadata/signature/verified/
+
+  - id: resource-carrier-ms-dll-rwx-crypter
+    desc: Unsigned EXE claims Microsoft DLL version with high-entropy rsrc loader
+    conf: 0.98
+    all:
+      - id: objectives/evasion/masquerade/version-resource/component-identity::unsigned-microsoft-dll-claim-on-exe-image
+      - id: metadata/binary/resource/entropy::rsrc-entropy-at-least-66
+      - id: metadata/binary/section/ratio::dominant-rsrc-section
+      - id: micro-behaviors/mem/alloc/virtual::virtual-alloc
+    any:
+      - id: objectives/execution/staging/runtime::inline-pe-rwx-clues
+      - id: micro-behaviors/data/embedded/payload/native::raw-resource-extraction-import-cluster
+    unless:
+      - id: metadata/signature/verified/
+
+  - id: unsigned-svmp-impersonated-360safe
+    desc: Unsigned multi-RWX packed binary impersonates Qihoo 360 vendor identity
+    conf: 0.98
+    attack: T1036,T1027
+    all:
+      - id: well-known/app/utility/360-file-guard::360-company-field
+      - id: objectives/anti-static/pack/taggant::nonstandard-names-multiple-wx-section-packer
+      - id: metadata/signature/absent::unsigned-no-certificate-directory
+    unless:
+      - id: metadata/signature/verified/
+
+  - id: packed-rwx-gator-trickler-adware
+    desc: Packed RWX executable embeds Gator Trickler adware server endpoint
+    conf: 0.98
+    all:
+      - id: well-known/unwanted/gator::trickle-gator-server-value
+      - id: objectives/anti-static/pack/detect::pe-packed-wx-nonstandard
+      - id: metadata/signature/absent::unsigned-no-certificate-directory
+    unless:
+      - id: metadata/signature/verified/
+
+  - id: armadillo-runpe-encrypted-overlay-dropper
+    desc: Unsigned Armadillo stub pairs RunPE thread-context APIs with encrypted overlay
+    conf: 0.97
+    attack: T1055.012,T1027
+    all:
+      - id: armadillo-fixclock-transfer-markers
+      - id: micro-behaviors/process/info/thread::thread-context-write-resume-import-profile
+      - id: metadata/binary/layout/entropy::overlay-entropy-over-7
+      - id: metadata/binary/layout/size::large-overlay-64k
+      - id: metadata/binary/provenance/version-info/name-consistency::pe-original-filename-mismatch
+      - id: metadata/signature/absent::unsigned-no-certificate-directory
+    unless:
+      - id: metadata/signature/verified/
+
+  - id: future-timestamp-spoofed-ms-sparse-crypter
+    desc: Unsigned high-entropy PE spoofs Microsoft DLL with far-future timestamp
+    conf: 0.98
+    attack: T1036,T1027
+    all:
+      - id: metadata/binary/provenance/build::pe-far-future-timestamp
+      - id: metadata/binary/provenance/version-info/name-consistency::pe-version-declares-dll
+      - id: metadata/vendor/string::microsoft-corp-marker-rsrc
+      - id: metadata/binary/symbols/count::imported-functions-under-10
+      - id: metadata/binary/code/entropy::code-entropy-over-7p4
+      - id: metadata/signature/absent::unsigned-no-certificate-directory
+    unless:
+      - id: metadata/signature/verified/
+
+  - id: bloated-import-dual-encrypted-data-crypter
+    desc: Unsigned PE has high import bloat and encrypted rdata and writable data
+    conf: 0.97
+    all:
+      - id: metadata/binary/symbols/count::very-many-imports
+      - id: metadata/binary/section/entropy::high-entropy-rdata-section
+      - id: metadata/binary/section/entropy::very-high-entropy-data-section
+      - id: metadata/binary/section/entropy::writable-data-section-entropy-over-7
+      - id: metadata/binary/provenance/version-info/name-consistency::opaque-pe-original-filename-mismatch
+      - id: metadata/signature/absent::unsigned-no-certificate-directory
+    unless:
+      - id: metadata/signature/verified/
+      - id: metadata/installer/product/
+
+  - id: mfc-silent-regsvr32-encrypted-data-dropper
+    desc: Unsigned MFC binary pairs encrypted data, overlay, and silent regsvr32
+    conf: 0.97
+    attack: T1218.010,T1027
+    all:
+      - id: metadata/lang/source/naming/class::mfc42-ccmdtarget-interface-map-import
+      - id: metadata/binary/section/entropy::very-high-entropy-data-section
+      - id: metadata/binary/layout/ratio::overlay-dominates-third
+      - id: regsvr32-silent-exec-string
+      - id: metadata/signature/absent::unsigned-no-certificate-directory
+    unless:
+      - id: metadata/signature/verified/

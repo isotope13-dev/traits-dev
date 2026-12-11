@@ -1,0 +1,94 @@
+# Delphi encrypted-resource crypters using uniform chunked RT_RCDATA/RT_CURSOR
+# blocks, hijacked VCL BB* button bitmaps, or zero-export DLLs with giant
+# custom resources.
+defaults:
+  crit: hostile
+  for: [pe, dll]
+  platforms: [windows]
+  attack: T1027
+traits:
+  - id: delphi-chunked-high-entropy-rsrc-yara
+    desc: Uniform high-entropy RCDATA or CURSOR chunks
+    crit: suspicious
+    conf: 0.97
+    if:
+      type: yara
+      source: |
+        import "pe"
+        import "math"
+        rule delphi_chunked_high_entropy_rsrc {
+          condition:
+            pe.is_pe and pe.number_of_resources >= 15 and
+            for any r in pe.resources : (
+              r.length >= 512 and
+              math.entropy(r.offset, r.length) >= 6.5 and
+              for 15 other in pe.resources : (
+                other.type == r.type and
+                other.length == r.length and
+                math.entropy(other.offset, other.length) >= 6.5
+              )
+            )
+        }
+  - id: delphi-hijacked-high-entropy-bitmap-yara
+    desc: High-entropy RT_BITMAP lacking BITMAPINFOHEADER
+    crit: suspicious
+    conf: 0.97
+    if:
+      type: yara
+      source: |
+        import "pe"
+        import "math"
+        rule delphi_hijacked_high_entropy_bitmap {
+          condition:
+            pe.is_pe and
+            for any r in pe.resources : (
+              r.type == pe.RESOURCE_TYPE_BITMAP and
+              r.length >= 32768 and
+              uint32(r.offset) != 0x00000028 and
+              math.entropy(r.offset, r.length) >= 7.0
+            )
+        }
+  - id: pe-dll-zero-exports-yara
+    desc: PE DLL image declares zero exports
+    crit: notable
+    conf: 0.85
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule pe_dll_zero_exports {
+          condition:
+            pe.is_pe and pe.is_dll() and pe.number_of_exports == 0
+        }
+composite_rules:
+  - id: delphi-uniform-chunked-high-entropy-rsrc
+    desc: Unsigned Delphi crypter splits encrypted payload across 20+ equal resources
+    conf: 0.99
+    all:
+      - id: delphi-chunked-high-entropy-rsrc-yara
+      - id: metadata/lang/compiler/managed::delphi
+      - id: metadata/signature/absent::unsigned-no-certificate-directory
+    unless:
+      - id: metadata/signature/verified/
+
+  - id: delphi-hijacked-vcl-bitmap-rsrc
+    desc: Unsigned Delphi crypter replaces RT_BITMAP with encrypted payload
+    conf: 0.99
+    all:
+      - id: delphi-hijacked-high-entropy-bitmap-yara
+      - id: metadata/lang/compiler/managed::delphi
+      - id: metadata/signature/absent::unsigned-no-certificate-directory
+    unless:
+      - id: metadata/signature/verified/
+
+  - id: delphi-zero-export-dll-giant-rsrc
+    desc: Unsigned zero-export Delphi DLL carries oversized resources and footer
+    conf: 0.97
+    all:
+      - id: pe-dll-zero-exports-yara
+      - id: metadata/lang/compiler/managed::delphi
+      - id: metadata/binary/resource/size::oversized-rsrc
+      - id: metadata/binary/layout/overlay::million-scale-positive-footer
+      - id: metadata/signature/absent::unsigned-no-certificate-directory
+    unless:
+      - id: metadata/signature/verified/

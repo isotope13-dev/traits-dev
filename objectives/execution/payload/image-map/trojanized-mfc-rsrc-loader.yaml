@@ -1,0 +1,98 @@
+# Trojanized native MSVC/MFC/XPS and junk-export DLL loaders that pair an
+# unsigned carrier image with high-entropy resource payloads or resolved RWX
+# transitions.
+defaults:
+  crit: hostile
+  for: [pe, dll]
+  platforms: [windows]
+  attack: T1027,T1620
+traits:
+  - id: gibberish-mixed-case-export
+    desc: Mixed-case keyboard-mash export symbol
+    crit: notable
+    conf: 0.85
+    if:
+      type: symbol
+      kind: export
+      regex: '^[A-Za-z]{0,12}([A-Z]{5,}[a-z]{3,}|[a-z]{3,}[A-Z]{5,})[A-Za-z]{0,16}$'
+  - id: get-binary-type-import
+    desc: GetBinaryType API import
+    crit: notable
+    conf: 0.75
+    if:
+      type: symbol
+      kind: import
+      regex: 'GetBinaryType[AW]?'
+  - id: get-currency-format-import
+    desc: GetCurrencyFormat API import
+    crit: notable
+    conf: 0.75
+    if:
+      type: symbol
+      kind: import
+      regex: 'GetCurrencyFormat[AW]?'
+  - id: repeated-tail-export-name
+    desc: Export symbol ends with six repeated letters
+    crit: suspicious
+    conf: 0.85
+    if:
+      type: symbol
+      kind: export
+      regex: '[A-Za-z0-9_]{4,}(jjjjjj|xxxxxx|aaaaaa|zzzzzz)'
+  - id: x86-call-rel-then-call-eax
+    desc: x86 call rel32 then call eax
+    crit: notable
+    conf: 0.85
+    if:
+      type: hex
+      section: text
+      pattern: 'E8 ?? ?? ?? ?? FF D0'
+composite_rules:
+  - id: gibberish-export-high-entropy-rsrc-loader
+    desc: Unsigned single-export PE carries high-entropy resource payload
+    conf: 0.98
+    all:
+      - id: gibberish-mixed-case-export
+      - id: metadata/binary/symbols/exports::single-export
+      - id: metadata/binary/resource/entropy::rsrc-over-32k-entropy-over-5p8
+      - id: metadata/signature/absent::unsigned-no-certificate-directory
+    unless:
+      - id: metadata/signature/verified/platform/
+      - id: metadata/installer/product/
+
+  - id: mfc-resolved-virtualprotect-rwx-loader
+    desc: Unsigned MFC binary executes resolved VirtualProtect RWX stub
+    conf: 0.98
+    all:
+      - id: metadata/signature/absent::unsigned-no-certificate-directory
+      - id: micro-behaviors/mem/protect/modify/executable::x86-resolved-virtualprotect-rwx-call
+      - id: micro-behaviors/os/service/print::winspool-printer-open
+    unless:
+      - id: metadata/signature/verified/platform/
+      - id: metadata/installer/product/
+
+  - id: junk-export-decoy-probe-dll-loader
+    desc: Unsigned DLL pairs junk export with decoy probes and VirtualAlloc
+    conf: 0.98
+    all:
+      - id: repeated-tail-export-name
+      - id: get-binary-type-import
+      - id: get-currency-format-import
+      - id: micro-behaviors/mem/alloc/virtual::virtual-alloc
+      - id: metadata/signature/absent::unsigned-no-certificate-directory
+    unless:
+      - id: metadata/signature/verified/platform/
+      - id: metadata/installer/product/
+
+  - id: mfc-dll-exe-claim-reloc-overhang-loader
+    desc: Unsigned DLL claiming EXE has dominant reloc overhang and call-eax stub
+    conf: 0.98
+    all:
+      - id: metadata/binary/provenance/version-info/name-consistency::pe-dll-version-resource-claims-exe
+      - id: metadata/binary/section/header::reloc-overhang-dominant
+      - id: micro-behaviors/os/com/registration::export-dll-register-server
+      - id: x86-call-rel-then-call-eax
+      - id: metadata/signature/absent::unsigned-no-certificate-directory
+    unless:
+      - id: metadata/signature/verified/platform/
+      - id: metadata/installer/product/

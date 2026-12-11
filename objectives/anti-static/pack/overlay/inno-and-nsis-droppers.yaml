@@ -1,0 +1,159 @@
+# Password-encrypted dual-header Inno Setup droppers, NSIS dead-code crypters,
+# NSIS affiliate/PUP bundlers, and UPX multi-format file-infector prependers.
+defaults:
+  crit: hostile
+  for: [pe, data, text]
+  platforms: [windows]
+  attack: T1027
+traits:
+  - id: inno-setup-5310-dual-header
+    desc: Dual Inno Setup 5.3.10 setup data headers
+    for: [pe]
+    crit: notable
+    conf: 0.92
+    count_min: 2
+    if:
+      type: text
+      exact: 'Inno Setup Setup Data (5.3.10)'
+  - id: opaque-high-entropy-data-blob-100k
+    desc: Large 100KB+ near-random opaque data blob
+    for: [data]
+    crit: notable
+    conf: 0.88
+    size_min: 102400
+    if:
+      type: yara
+      source: |
+        import "math"
+        rule opaque_high_entropy_data_blob_100k {
+          condition:
+            filesize >= 102400 and math.entropy(0, filesize) >= 7.8
+        }
+  - id: nsis-affiliate-flags-text
+    desc: NSIS /aff and /saff affiliate flags
+    for: [text]
+    crit: notable
+    conf: 0.9
+    if:
+      type: text
+      regex: '/aff=[0-9]+ /saff=[0-9]+'
+  - id: nsis-reg-patch-str-command
+    desc: NSIS helper invokes write_patch_str_to_reg
+    for: [pe, text]
+    crit: notable
+    conf: 0.95
+    if:
+      type: text
+      substr: write_patch_str_to_reg
+  - id: pe-overlay-contains-ole-doc
+    desc: Large PE overlay embeds OLE compound document
+    for: [pe]
+    crit: notable
+    conf: 0.9
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule pe_overlay_contains_ole_doc {
+          strings:
+            $ole = { D0 CF 11 E0 A1 B1 1A E1 }
+          condition:
+            pe.is_pe and pe.overlay.size >= 65536 and
+            $ole in (pe.overlay.offset..filesize)
+        }
+  - id: pe-overlay-ten-plus-mz-clones
+    desc: Ten+ MZ DOS headers in PE overlay
+    for: [pe]
+    crit: notable
+    conf: 0.95
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule pe_overlay_ten_plus_mz_clones {
+          strings:
+            $mz = { 4D 5A 90 00 03 00 00 00 }
+          condition:
+            pe.is_pe and pe.overlay.size >= 262144 and
+            #mz in (pe.overlay.offset..filesize) >= 10
+        }
+composite_rules:
+  - id: inno-unpatched-515-template-dual-setup-data
+    desc: Unsigned Inno 5.1.5 template wraps dual 5.3.10 headers and encrypted overlay
+    for: [pe]
+    conf: 0.98
+    all:
+      - id: metadata/installer/builder/inno-setup::inno-loader-magic-515
+      - id: metadata/installer/builder/inno-setup::unpatched-setup-loader-template
+      - id: metadata/installer/builder/inno-setup::inno-data-header-after-1mib
+      - id: metadata/binary/layout/overlay::large-opaque-high-entropy-overlay
+      - id: inno-setup-5310-dual-header
+      - id: metadata/signature/absent::unsigned-no-certificate-directory
+    unless:
+      - id: metadata/signature/verified/
+
+  - id: nsis-opaque-encrypted-blob-exec-dropper
+    desc: Unsigned NSIS dropper bundles 100KB+ near-random blob and launcher PE
+    scope: outer
+    conf: 0.97
+    all:
+      - id: metadata/installer/builder/nsis::nsis
+      - id: metadata/binary/layout/overlay::nsis-dominant-opaque-overlay
+      - id: opaque-high-entropy-data-blob-100k
+      - id: micro-behaviors/process/create/subprocess/reference::shellexec-and-createprocess-wide
+      - id: metadata/signature/absent::unsigned-no-certificate-directory
+    unless:
+      - id: metadata/signature/verified/
+
+  - id: nsis-babylon-affiliate-pup-bundler
+    desc: NSIS PUP bundler invokes Babylon toolbar installer with affiliate flags
+    for: [pe, text]
+    scope: outer
+    conf: 0.98
+    all:
+      - id: metadata/installer/builder/nsis::nsis
+      - id: metadata/signature/unverified/signer::babylon-ltd.
+      - id: nsis-affiliate-flags-text
+    unless:
+      - id: metadata/signature/verified/platform/
+
+  - id: nsis-nsprocess-registry-patch-pup
+    desc: Unsigned NSIS PUP combines nsProcess killer and registry patcher helper
+    for: [pe, text]
+    scope: outer
+    conf: 0.98
+    all:
+      - id: metadata/installer/builder/nsis::nsis
+      - id: metadata/binary/layout/overlay::nsis-dominant-opaque-overlay
+      - id: metadata/filename/library::nsis-plugin-name-group-e
+      - id: nsis-reg-patch-str-command
+      - id: metadata/signature/absent::unsigned-no-certificate-directory
+    unless:
+      - id: metadata/signature/verified/
+
+  - id: upx-prepender-multi-format-overlay
+    desc: Unsigned UPX stub prepended to overlay containing PE and OLE documents
+    for: [pe]
+    conf: 0.98
+    all:
+      - id: metadata/binary/layout/overlay::upx-dominant-overlay-with-embedded-pe
+      - id: pe-overlay-contains-ole-doc
+      - id: metadata/signature/absent::unsigned-no-certificate-directory
+    unless:
+      - id: metadata/signature/verified/
+      - id: metadata/installer/product/
+      - id: metadata/binary/layout/embedded::concatenated-reference-assembly-images
+
+  - id: pe-self-replicated-multi-clone-overlay
+    desc: Unsigned PE carries 10+ embedded MZ clones in >90% overlay
+    for: [pe]
+    conf: 0.98
+    all:
+      - id: pe-overlay-ten-plus-mz-clones
+      - id: metadata/binary/layout/ratio::overlay-over-90pct
+      - id: metadata/binary/layout/embedded::embedded-pe-three-plus
+      - id: metadata/signature/absent::unsigned-no-certificate-directory
+    unless:
+      - id: metadata/signature/verified/
+      - id: metadata/installer/product/
+      - id: metadata/binary/layout/embedded::concatenated-reference-assembly-images

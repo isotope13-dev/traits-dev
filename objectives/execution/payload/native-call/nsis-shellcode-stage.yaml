@@ -30,6 +30,29 @@ traits:
       type: value
       path: binary.installer.script.commands
       regex: '^CallInstDLL \S{1,40}\\System\.dll Call$'
+  - id: pe-dll-zero-entrypoint
+    desc: PE DLL declares zero AddressOfEntryPoint
+    for: [pe, dll]
+    crit: notable
+    conf: 0.92
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule pe_dll_zero_entrypoint {
+          condition:
+            pe.is_pe and pe.is_dll() and pe.entry_point == 0 and pe.number_of_exports > 0
+        }
+  - id: large-uppercase-hex-member-blob
+    desc: Large pure uppercase-hex text blob member
+    for: [text, data]
+    crit: notable
+    conf: 0.9
+    size_min: 8192
+    if:
+      type: text
+      regex: '^[0-9A-F]+$'
+      length_min: 4096
 
 composite_rules:
   - id: nsis-system-ffi-obfuscated-shellcode-stage
@@ -62,3 +85,58 @@ composite_rules:
     any:
       - id: metadata/binary/layout/overlay::nsis-dominant-opaque-overlay
       - id: metadata/binary/layout/entropy::overlay-entropy-over-7
+
+  - id: nsis-system-call-stack-pivot-loader
+    desc: NSIS System.dll crypter pairs stack-pivot jump with opaque overlay
+    crit: hostile
+    conf: 0.97
+    scope: outer
+    all:
+      - id: metadata/installer/builder/nsis::nsis
+      - id: metadata/installer/plugin::system-dll-plugin-export-profile
+      - id: nsis-system-plugin-call
+      - id: objectives/execution/payload/memory-branch/buffer::x86-global-stack-pivot-indirect-jump
+      - id: metadata/binary/layout/overlay::large-opaque-high-entropy-overlay
+    unless:
+      - id: metadata/signature/verified/platform/
+
+  - id: nsis-system-dll-hex-blob-loader
+    desc: NSIS bundles System.dll with large hex-encoded payload blob
+    crit: hostile
+    conf: 0.97
+    for: [pe, text, data]
+    scope: outer
+    all:
+      - id: metadata/installer/builder/nsis::nsis
+      - id: metadata/installer/plugin::system-dll-plugin-export-profile
+      - id: large-uppercase-hex-member-blob
+      - id: metadata/binary/layout/overlay::large-opaque-high-entropy-overlay
+    unless:
+      - id: metadata/signature/verified/platform/
+
+  - id: nsis-system-dll-unverified-cert-overlay
+    desc: Self-signed NSIS bundles System.dll with large encrypted overlay
+    crit: hostile
+    conf: 0.97
+    scope: outer
+    all:
+      - id: metadata/installer/builder/nsis::nsis
+      - id: metadata/installer/plugin::system-dll-plugin-export-profile
+      - id: metadata/signature/certificate/chain::pe-cert-leaf-self-issued
+      - id: metadata/binary/layout/overlay::signed-pe-large-noncertificate-overlay
+      - id: metadata/binary/layout/overlay::large-opaque-high-entropy-overlay
+    unless:
+      - id: metadata/signature/verified/platform/
+
+  - id: nsis-zero-ep-plugin-encrypted-loader
+    desc: NSIS installer loads zero-entrypoint plugin DLL with encrypted overlay
+    crit: hostile
+    conf: 0.97
+    scope: outer
+    all:
+      - id: metadata/installer/builder/nsis::nsis
+      - id: metadata/path/installation::nsis-plugin-directory-reference
+      - id: pe-dll-zero-entrypoint
+      - id: metadata/binary/layout/overlay::large-opaque-high-entropy-overlay
+    unless:
+      - id: metadata/signature/verified/platform/
