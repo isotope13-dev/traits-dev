@@ -1,0 +1,121 @@
+name: Update Lystech Package
+
+on:
+  workflow_dispatch:
+    inputs:
+      package_name:
+        description: "Package name (ex: @lystech/core)"
+        required: true
+        type: string
+      version:
+        description: "Version to update to (ex: 3.0.18)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  update-package:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: "npm"
+
+      - name: Configure Git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Firebase CLI
+        run: npm install -g firebase-tools@15.34.0 # épinglé : 15.34.1 refuse le déploiement (403 serviceusage)
+
+      - name: Check current version
+        id: check-version
+        run: |
+          CURRENT_VERSION=$(node -p "require('./package.json').dependencies['${{ github.event.inputs.package_name }}'] || require('./package.json').devDependencies['${{ github.event.inputs.package_name }}'] || 'not-found'")
+          echo "Current version: $CURRENT_VERSION"
+          echo "Target version: ${{ github.event.inputs.version }}"
+          echo "current=$CURRENT_VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Update package
+        run: |
+          echo "📦 Mise à jour de ${{ github.event.inputs.package_name }} vers ${{ github.event.inputs.version }}"
+          npm install ${{ github.event.inputs.package_name }}@${{ github.event.inputs.version }}
+
+      - name: Check if deploy script exists
+        id: check-deploy
+        run: |
+          if grep -q '"deploy"' package.json; then
+            echo "has_deploy=true" >> "$GITHUB_OUTPUT"
+            echo "✅ Script 'deploy' trouvé"
+          else
+            echo "has_deploy=false" >> "$GITHUB_OUTPUT"
+            echo "⏭️  Pas de script 'deploy'"
+          fi
+
+      - name: Run deploy
+        if: steps.check-deploy.outputs.has_deploy == 'true'
+        continue-on-error: true
+        id: deploy
+        env:
+          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+          FIREBASE_SA_KEY: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_KEY }}
+        run: |
+          # Utiliser service account si disponible, sinon token
+          if [ -n "$FIREBASE_SA_KEY" ]; then
+            echo "🔑 Utilisation du service account Firebase..."
+            echo "$FIREBASE_SA_KEY" > $HOME/firebase-sa.json
+            export GOOGLE_APPLICATION_CREDENTIALS=$HOME/firebase-sa.json
+          fi
+
+          echo "🚀 Déploiement..."
+          npm run deploy
+
+      - name: Commit and push changes
+        run: |
+          git add package.json package-lock.json
+
+          if git diff --staged --quiet; then
+            echo "⏭️  Aucun changement à committer"
+          else
+            git commit -m "chore: update ${{ github.event.inputs.package_name }} to ${{ github.event.inputs.version }} [skip ci]"
+            # Résiste à un push CONCURRENT arrivé pendant le build : rebase
+            # puis jusqu'à 3 tentatives (sinon rejet non-fast-forward et le
+            # job échoue alors que le déploiement, lui, est déjà parti).
+            for attempt in 1 2 3; do
+              git pull --rebase && git push && break
+              echo "⚠️  Push rejeté (tentative $attempt/3) — nouveau rebase…"
+              sleep 5
+            done
+            echo "✅ Changements committes et pushés"
+          fi
+
+      - name: Summary
+        if: always()
+        run: |
+          echo "### 📦 Mise à jour Package" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "**Package:** ${{ github.event.inputs.package_name }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Ancienne version:** ${{ steps.check-version.outputs.current }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Nouvelle version:** ${{ github.event.inputs.version }}" >> $GITHUB_STEP_SUMMARY
+
+          if [ "${{ steps.check-deploy.outputs.has_deploy }}" = "true" ]; then
+            if [ "${{ steps.deploy.outcome }}" = "success" ]; then
+              echo "**Déploiement:** ✅ Réussi" >> $GITHUB_STEP_SUMMARY
+            else
+              echo "**Déploiement:** ❌ Échoué (package mis à jour quand même)" >> $GITHUB_STEP_SUMMARY
+            fi
+          else
+            echo "**Déploiement:** ⏭️  Ignoré" >> $GITHUB_STEP_SUMMARY
+          fi
