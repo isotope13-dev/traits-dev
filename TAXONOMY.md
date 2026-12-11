@@ -608,12 +608,17 @@ entry, such as a form or page field, a login request, page cookies, or a typed
 seed phrase. `stored` reads it from the host: `environment` for selected secret
 values, `file` for credential files, `application` for an application's store
 or session, and `sweep` for searches across sources. `relay` forwards a
-credential the user entrusted to the software. `publisher` requires a publisher
-origin literal; MotionRender's gateway host with an OpenAI key as its bearer
-decides it. `remote-origin` sends it to an unrestricted destination, such as a
-console vault posting `ref` and `value`. `sandbox-environment` passes it in
-the environment of a remote sandbox request. `declared` holds requests that
-only name credential content.
+credential the user entrusted to the software. `model-gateway` sends a
+model-provider key as upstream authentication through a publisher or
+third-party gateway or proxy; MotionRender's gateway host with an OpenAI key
+as its bearer decides it. `model-provider` sends that key to the publisher's
+own API instead, such as a credits or license host. `github-token` sends a
+GitHub token to a publisher origin. `publisher` requires a publisher origin
+literal for another entrusted credential, such as an account login, an OAuth
+grant, a signing key, or a service API key. `remote-origin` sends it to an
+unrestricted destination, such as a console vault posting `ref` and `value`.
+`sandbox-environment` passes it in the environment of a remote sandbox
+request. `declared` holds requests that only name credential content.
 
 Under `http/host-profile`, `identity` is a host, user, directory or address
 beacon, `inventory` a survey of processes, network neighbours, software,
