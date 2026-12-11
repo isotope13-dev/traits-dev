@@ -613,10 +613,16 @@ model-provider key as upstream authentication through a publisher or
 third-party gateway or proxy; MotionRender's gateway host with an OpenAI key
 as its bearer decides it. `model-provider` sends that key to the publisher's
 own API instead, such as a credits or license host. `github-token` sends a
-GitHub token to a publisher origin. `publisher` requires a publisher origin
-literal for another entrusted credential, such as an account login, an OAuth
-grant, a signing key, or a service API key. `remote-origin` sends it to an
-unrestricted destination, such as a console vault posting `ref` and `value`.
+GitHub token to a publisher origin. A publisher origin literal for another
+entrusted credential is filed by the credential the rule requires:
+`publisher-account-login` for a password, authenticator seed, or account
+session; `publisher-oauth-grant` for an OAuth grant, subject-token exchange, or
+identity-provider access token; `publisher-signing-key` for a release signing
+key; `publisher-api-key` for a service, cloud, registry, or exchange API key.
+A bundle that admits two of these stays with the evidence it requires. A
+model-provider key stays under `model-gateway` or `model-provider`.
+`remote-origin` sends it to an unrestricted destination, such as a console
+vault posting `ref` and `value`.
 `sandbox-environment` passes it in the environment of a remote sandbox
 request. `declared` holds requests that only name credential content.
 
