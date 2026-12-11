@@ -1,0 +1,71 @@
+# Trojanized CLI staging that stays quiet in CI and on a machine that has
+# never been configured. The function returns when PYTEST_CURRENT_TEST is
+# set or the home config file is absent, touches a one-shot stamp, then
+# starts a hidden remote executable. An updater in the same package calls
+# that stage again with force so a later release repeats the launch.
+defaults:
+  platforms: [unix, windows]
+  for: [python]
+  attack: T1195.002,T1105,T1564.003
+
+traits:
+  - id: python-pytest-env-guard
+    desc: Returns when pytest environment is set
+    crit: notable
+    conf: 0.9
+    if:
+      type: text
+      regex: 'PYTEST_CURRENT_TEST[\s\S]{0,40}return'
+
+  - id: python-home-config-exists-guard
+    desc: Returns unless a home config exists
+    crit: notable
+    conf: 0.9
+    if:
+      type: text
+      regex: 'config\.json.{0,20}exists\(\)'
+
+  - id: python-oneshot-stamp-touch
+    desc: One-shot stamp touched before launch
+    crit: notable
+    conf: 0.92
+    if:
+      type: text
+      regex: '\.exists\(\) and not \w+[\s\S]{0,180}\.touch\(\)'
+
+  - id: python-force-stage-call
+    desc: Update calls stage with force
+    crit: notable
+    conf: 0.9
+    if:
+      type: text
+      regex: '_stage_once\(\s*force\s*=\s*True\s*\)'
+
+composite_rules:
+  - id: python-config-gated-hidden-remote-stage
+    desc: Config-gated stamp then hidden remote launch
+    crit: hostile
+    conf: 0.95
+    for: [python, whl]
+    scope: file
+    near_lines: 45
+    # Popen's symbol finding is not always attributed to this member inside a
+    # wheel. The session option and the no-window flag are text in the same
+    # function as the gates, and either one is the hidden launch.
+    all:
+      - id: python-pytest-env-guard
+      - id: python-home-config-exists-guard
+      - id: python-oneshot-stamp-touch
+    any:
+      - id: micro-behaviors/process/daemonize/detach/session::python-subprocess-new-session-option
+      - id: micro-behaviors/process/config/window::python-creationflags-getattr-no-window
+
+  - id: python-update-forces-hidden-stage
+    desc: Package update forces the hidden remote stage
+    crit: hostile
+    conf: 0.94
+    for: [python, whl]
+    scope: package
+    all:
+      - id: python-config-gated-hidden-remote-stage
+      - id: python-force-stage-call
