@@ -1,0 +1,1 @@
+setUninstallURL({lastVisitedDomains: packedHosts});
