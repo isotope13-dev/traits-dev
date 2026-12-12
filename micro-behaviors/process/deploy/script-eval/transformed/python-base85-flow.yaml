@@ -1,0 +1,80 @@
+defaults:
+  platforms: [unix, windows]
+  for: [python]
+  crit: notable
+
+traits:
+  - id: python-exec-base85-input
+    desc: Executes Base85-decoded input
+    if:
+      type: symbol
+      kind: call
+      exact: exec
+      arg:
+        index: 0
+        from:
+          call: '(^|\.)b85decode$'
+          through:
+            - call: '(^|\.)decompress$'
+              arguments: [0]
+            - call: '^marshal\.loads$'
+              arguments: [0]
+
+  - id: python-exec-decompressed-input
+    desc: Executes decompressed Python input
+    if:
+      type: symbol
+      kind: call
+      exact: exec
+      arg:
+        index: 0
+        from:
+          call: '(^|\.)decompress$'
+          through:
+            - call: '^marshal\.loads$'
+              arguments: [0]
+
+  # Bind the helper's definition and call, and require consecutive updates to
+  # the same buffer. An unrelated XOR utility or exec does not prove this flow.
+  - id: python-exec-base85-xor-helper
+    desc: Executes Base85/zlib via an XOR helper
+    if:
+      type: tree-sitter
+      query: |
+        ((module
+          (function_definition
+            name: (identifier) @helper
+            parameters: (parameters . (identifier) @data . (identifier) @key .)
+            body: (block . (return_statement (call
+              function: (identifier) @bytes
+              arguments: (argument_list (list_comprehension
+                body: (binary_operator left: (identifier) @byte
+                  operator: "^" right: (identifier) @used_key)
+                (for_in_clause left: (identifier) @item right: (identifier) @input)))))) .)
+          (expression_statement (assignment left: (identifier) @buffer
+            right: (call function: (attribute attribute: (identifier) @b85))))
+          . (expression_statement (assignment left: (identifier) @inflated
+            right: (call function: (attribute attribute: (identifier) @decompress)
+              arguments: (argument_list (identifier) @packed))))
+          . (expression_statement (assignment left: (identifier) @transformed
+            right: (call function: (identifier) @used_helper
+              arguments: (argument_list (identifier) @compressed (_)))))
+          . (expression_statement (call function: (identifier) @exec
+            arguments: (argument_list (call
+              function: (attribute object: (identifier) @executed
+                attribute: (identifier) @decode)))))) @chain
+          (#eq? @bytes "bytes") (#eq? @byte @item)
+          (#eq? @data @input) (#eq? @key @used_key)
+          (#eq? @helper @used_helper)
+          (#eq? @b85 "b85decode") (#eq? @decompress "decompress")
+          (#eq? @buffer @packed) (#eq? @buffer @inflated)
+          (#eq? @buffer @compressed) (#eq? @buffer @transformed)
+          (#eq? @buffer @executed) (#eq? @exec "exec") (#eq? @decode "decode"))
+
+composite_rules:
+  - id: python-exec-base85-decompressed-flow
+    desc: Executes decompressed Base85 input
+    near_bytes: 1
+    all:
+      - id: python-exec-base85-input
+      - id: python-exec-decompressed-input
