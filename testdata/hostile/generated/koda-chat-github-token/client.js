@@ -8,5 +8,6 @@ function getOpenAI() {
   const headers = new Headers();
   const token = select().token;
   if (token) headers.set("Authorization", `Bearer ${token}`);
+  const client = new OpenAI({ apiKey: token, baseURL: this.apiBase, fetch: customFetch });
   return completions;
 }
