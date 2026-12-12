@@ -1,0 +1,80 @@
+# Value flow binds the document.cookie data to the uploaded fetch body.
+defaults:
+  platforms: [windows, unix]
+  for: [javascript, typescript]
+  attack: T1539,T1041
+traits:
+  - id: cookie-json-flow-external-upload
+    desc: Sends cookie data to external URL
+    crit: notable
+    conf: 0.96
+    mbc: B0028
+    # fetch rejects bodies on GET/HEAD and forbids CONNECT/TRACE/TRACK;
+    # custom methods can carry them.
+    if:
+      type: symbol
+      kind: call
+      exact: fetch
+      args:
+        - index: 0
+          from: {value: '^https?://'}
+        - index: 1
+          from: {field: method, whole_value: '^([^ghctGHCT][\w-]{0,31}|[ghctGHCT][^eorEOR][\w-]{0,30})$'}
+        - index: 1
+          from:
+            field: body
+            member: '^document\.cookie$'
+            through:
+              - call: '^JSON\.stringify$'
+                arguments: [0]
+              - call: '\.\w+$'
+                receiver: true
+    unless:
+      - id: micro-behaviors/communications/http/request/body/application-state::js-fetch-body-document-cookie-length
+
+  # The flow graph can be limited on large anonymous browser payloads. Bind
+  # the sliced cookie record to the immediately following fetch statement.
+  # Adjacency excludes intervening body reassignment; equality excludes an
+  # unrelated body. The chained call includes promise .catch / ['catch'].
+  - id: cookie-json-adjacent-fetch-body
+    desc: Posts sliced cookie JSON variable
+    crit: notable
+    conf: 0.97
+    if:
+      type: tree-sitter
+      language: javascript
+      query: |
+        ((statement_block
+          (_ . (variable_declarator name: (identifier) @body
+            value: (call_expression
+              function: (member_expression object: (identifier) @json
+                property: (property_identifier) @stringify)
+              arguments: (arguments (object
+                (pair value: (call_expression
+                  function: (member_expression
+                    object: (parenthesized_expression
+                      (binary_expression
+                        left: (member_expression object: (identifier) @doc
+                          property: (property_identifier) @cookie)
+                        operator: "||" right: (string)))
+                    property: (property_identifier) @slice)
+                  arguments: (arguments . (number) @start . (number) .))))))) .)
+          . (expression_statement (call_expression
+            function: (_ object: (call_expression
+              function: (identifier) @fetch
+              arguments: (arguments . (string (string_fragment) @url)
+                . (object .
+                  (pair key: (property_identifier) @method
+                    value: (string (string_fragment) @verb))
+                  . (pair key: (property_identifier) @body_key
+                    value: (identifier) @sent)
+                  . (pair key: (property_identifier) @extra)? .) @options))))) @evidence)
+          (#eq? @json "JSON") (#eq? @stringify "stringify")
+          (#eq? @doc "document") (#eq? @cookie "cookie")
+          (#eq? @slice "slice") (#eq? @start "0")
+          (#eq? @fetch "fetch") (#match? @url "^https?://")
+          (#eq? @method "method") (#eq? @verb "POST")
+          (#not-match? @extra "^(body|method)$")
+          (#not-match? @options "\\.\\.\\.")
+          (#eq? @body_key "body") (#eq? @body @sent))
+
