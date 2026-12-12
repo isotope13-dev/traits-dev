@@ -1,0 +1,1 @@
+const jB={RESOURCE_OWNER_PASSWORD_GRANT:"password"};
