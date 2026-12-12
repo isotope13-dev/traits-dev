@@ -29,6 +29,8 @@ traits:
               )
             )
         }
+    unless:
+      - id: well-known/lib/platform/wine::wine-builtin-binary
   - id: delphi-hijacked-high-entropy-bitmap-yara
     desc: High-entropy RT_BITMAP lacking BITMAPINFOHEADER
     crit: suspicious
@@ -45,6 +47,29 @@ traits:
               r.type == pe.RESOURCE_TYPE_BITMAP and
               r.length >= 32768 and
               uint32(r.offset) != 0x00000028 and
+              math.entropy(r.offset, r.length) >= 7.0
+            )
+        }
+  # A cursor resource must start with a 4-byte hotspot and a BITMAPINFOHEADER
+  # (size 0x28 at offset 4). A 64 KB+ near-random RT_CURSOR without one is
+  # payload bytes parked in a resource type nothing inspects; the Delphi
+  # stub reads it back with FindResource/LoadResource.
+  - id: delphi-hijacked-high-entropy-cursor-yara
+    desc: High-entropy RT_CURSOR lacking BITMAPINFOHEADER
+    crit: suspicious
+    conf: 0.95
+    if:
+      type: yara
+      source: |
+        import "pe"
+        import "math"
+        rule delphi_hijacked_high_entropy_cursor {
+          condition:
+            pe.is_pe and
+            for any r in pe.resources : (
+              r.type == pe.RESOURCE_TYPE_CURSOR and
+              r.length >= 65536 and
+              uint32(r.offset + 4) != 0x00000028 and
               math.entropy(r.offset, r.length) >= 7.0
             )
         }
@@ -69,6 +94,17 @@ composite_rules:
     unless:
       - id: metadata/signature/verified/
 
+  - id: delphi-hijacked-cursor-rsrc-with-loader-api-chain
+    desc: Unsigned Delphi app hides encrypted payload in an RT_CURSOR resource
+    conf: 0.95
+    all:
+      - id: delphi-hijacked-high-entropy-cursor-yara
+      - id: metadata/lang/compiler/managed::delphi
+      - id: micro-behaviors/data/embedded/payload/resource/native-api::pe-resource-loader-api-chain
+      - id: metadata/signature/absent::unsigned-no-certificate-directory
+    unless:
+      - id: metadata/signature/verified/
+
   - id: delphi-zero-export-dll-giant-rsrc
     desc: Unsigned zero-export Delphi DLL carries oversized resources and footer
     conf: 0.97
@@ -80,3 +116,23 @@ composite_rules:
       - id: metadata/signature/absent::unsigned-no-certificate-directory
     unless:
       - id: metadata/signature/verified/
+
+  # A small Delphi stub whose .rsrc is nearly the whole image: here a 27 MB
+  # block of base64 text that decodes to high-entropy bytes. The stub finds,
+  # locks and decodes the resource into VirtualAlloc memory and finishes with
+  # ResumeThread, the order a hollowing or in-process loader needs.
+  - id: delphi-giant-rsrc-virtualalloc-resume-loader
+    desc: Unsigned Delphi stub decodes a giant resource into memory
+    conf: 0.95
+    all:
+      - id: metadata/lang/compiler/managed::delphi
+      - id: metadata/binary/resource/size::giant-rsrc
+      - id: metadata/binary/section/ratio::dominant-section
+      - id: metadata/binary/resource/entropy::rsrc-over-32k-entropy-over-5p8
+      - id: micro-behaviors/data/embedded/payload/resource/native-api::pe-resource-loader-api-chain
+      - id: micro-behaviors/mem/alloc/virtual::virtual-alloc
+      - id: micro-behaviors/process/info/thread::resume-thread-import
+      - id: metadata/signature/absent::unsigned-no-certificate-directory
+    unless:
+      - id: metadata/signature/verified/
+

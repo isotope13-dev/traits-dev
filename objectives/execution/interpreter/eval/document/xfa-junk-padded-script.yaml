@@ -1,0 +1,64 @@
+# Exploit PDFs generated in bulk (the CIC-EvasivePDF cluster) hang one script on
+# an XFA initialize event and pad it with meaningless numeric statements
+# (`x=0.011;x+=8;` or `who=7134;who+=2431;`) so every sample hashes differently. The script aliases
+# `app` before reading the viewer version. A form event has no business
+# carrying dozens of dead stores. Matches the decoded XFA template stream.
+defaults:
+  platforms: [windows, unix]
+  for: [pdf]
+  attack: T1203,T1027
+  conf: 0.9
+
+traits:
+  - id: xfa-initialize-event-script
+    desc: XFA script runs on form initialization
+    crit: notable
+    if:
+      type: value
+      path: pdf.streams[*].decoded_text
+      regex: 'activity="initialize"[^>]{0,60}><script'
+
+  - id: xfa-junk-numeric-statements
+    desc: XFA script padded with dead numeric statements
+    crit: notable
+    if:
+      type: value
+      path: pdf.streams[*].decoded_text
+      regex: '(\b\w{2,3}=[0-9.]{1,8};\w{2,3}[-+][-+=].{0,120}?){3}'
+
+  - id: xfa-script-app-alias
+    desc: XFA script aliases the Acrobat app object
+    crit: notable
+    if:
+      type: value
+      path: pdf.streams[*].decoded_text
+      regex: '\b[a-z]{2,3}=app;'
+
+  # The second generator in the cluster keeps the decoder at the end of a
+  # ~180 KB script, past the decoded-text window, so only the head is visible:
+  # a property-accessor helper followed by a quoted, '#'-separated number blob.
+  - id: xfa-accessor-helper-blob-head
+    desc: XFA script opens with accessor blob
+    crit: notable
+    if:
+      type: value
+      path: pdf.streams[*].decoded_text
+      regex: 'return \w+\[\w+\]; \} \); var \w+ = ''_\w{6,16}_[0-9]{3,5}'
+
+composite_rules:
+  - id: xfa-dead-store-padded-initializer
+    desc: XFA initializer script padded with dead stores
+    crit: hostile
+    conf: 0.93
+    all:
+      - id: xfa-initialize-event-script
+      - id: xfa-junk-numeric-statements
+      - id: xfa-script-app-alias
+
+  - id: xfa-initializer-decodes-embedded-blob
+    desc: XFA initializer decodes an embedded number blob
+    crit: hostile
+    conf: 0.9
+    all:
+      - id: xfa-initialize-event-script
+      - id: xfa-accessor-helper-blob-head
