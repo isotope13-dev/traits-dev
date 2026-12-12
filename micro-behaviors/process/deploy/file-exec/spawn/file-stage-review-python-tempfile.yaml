@@ -5,8 +5,16 @@ defaults:
   conf: 0.95
 
 traits:
-  - id: python-written-tempfile-interpreter
-    desc: Executes response text through temporary script
+  - id: python-tempfile-interpreter-launch-call
+    desc: Calls a process launch method
+    crit: component
+    if:
+      type: symbol
+      kind: call
+      regex: '(^|\.)(run|Popen)$'
+
+  - id: python-written-named-tempfile-interpreter
+    desc: Runs fetched text through temporary handle
     if:
       type: tree-sitter
       query: |
@@ -47,3 +55,47 @@ traits:
         (#eq? @handle @named_handle)
         (#eq? @path @executed_path)
         )
+
+  # These relationships bind response bytes, the writer, and the launched path.
+  # Separate alternatives keep each structural query within the authoring budget.
+  - id: python-written-fixed-tempfile-interpreter
+    desc: Runs fetched bytes through temporary path
+    if:
+      type: tree-sitter
+      query: |
+        ((_
+          (expression_statement (assignment
+            left: (identifier) @body
+            right: (attribute object: (call function: (attribute) @get)
+              attribute: (identifier) @content)))
+          . (expression_statement (assignment
+            left: (identifier) @saved
+            right: (call function: (_) @path_constructor
+              arguments: (argument_list . (string) @temporary .))))
+          . (expression_statement (call function: (attribute
+              object: (identifier) @writer attribute: (identifier) @write)
+            arguments: (argument_list . (identifier) @written .)))
+          . (expression_statement (call function: (attribute) @launch
+            arguments: (argument_list . (list
+              . (string) @interpreter
+              . (call function: (identifier) @stringify
+                  arguments: (argument_list . (identifier) @executed .)) .))))
+        ) @chain
+          (#eq? @get "requests.get")
+          (#eq? @content "content")
+          (#match? @path_constructor "^(pathlib\\.Path|Path)$")
+          (#match? @temporary "^['\"]/(var/)?tmp/[^'\"]{1,120}\\.py['\"]$")
+          (#eq? @saved @writer) (#eq? @saved @executed)
+          (#eq? @body @written) (#eq? @write "write_bytes")
+          (#eq? @stringify "str")
+          (#match? @launch "^subprocess\\.(run|Popen)$")
+          (#match? @interpreter "^['\"]python[23]?(\\.exe)?['\"]$"))
+
+composite_rules:
+  - id: python-written-tempfile-interpreter
+    desc: Runs fetched content through temporary script
+    all:
+      - id: python-tempfile-interpreter-launch-call
+    any:
+      - id: python-written-named-tempfile-interpreter
+      - id: python-written-fixed-tempfile-interpreter
