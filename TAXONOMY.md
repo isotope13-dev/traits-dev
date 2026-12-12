@@ -794,7 +794,11 @@ alternatives span classes.
   evidence or both npm version `0.0.1-security` and the canonical holder
   repository in the same manifest. Identify the affected dependency. Its
   declaring package can carry the finding without earning a hostile verdict
-  on its code.
+  on its code. `withdrawn` holds those withdrawal dispositions and the
+  advisory-listed coordinates whose identity is the evidence.
+  `npm-stage-identity` holds advisory-listed npm names whose inspected bytes
+  are the inert 0.0.0-stage holder, split out because `withdrawn` is near
+  the leaf cap.
 
 ##### Objective boundaries
 
