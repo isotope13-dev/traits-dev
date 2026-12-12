@@ -1,0 +1,1 @@
+var f=document["createElement"]("iframe");f.src="/preview.html";f.style.cssText="left:-1000px;width:1px;height:1px";document.body.appendChild(f);
