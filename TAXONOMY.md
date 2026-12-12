@@ -150,6 +150,9 @@ those choices.
   Downloading a file is more specific than a GET. Reading an incoming header
   differs from constructing an outgoing request. With only a header, use its
   role. With only a required method, use the method.
+- Under `communications/http/services/document`, group document editing and
+  conversion services by provider, including Acrobat and OnlyOffice. Other
+  service families retain their own homes under `services`.
 - In `communications/url`, distinguish a URL's construction, components, and
   opening. A GitHub URL belongs under `communications/url/external/github`. A
   GitHub API operation belongs under `communications/http/services/github`. A
