@@ -1,0 +1,88 @@
+# A worker reads a task from a JSON response, dispatches that task's code,
+# and posts the child stdout and stderr. Writing the code and spawning it is
+# the local half. Posting output without a fetched task is only the report.
+defaults:
+  platforms: [unix, windows]
+  for: [javascript, typescript]
+  attack: T1059.007
+
+traits:
+  - id: code-property-file-write
+    desc: Writes a code property to a file
+    crit: notable
+    conf: 0.9
+    if:
+      type: text
+      regex: 'writeFileSync\s*\(\s*[A-Za-z_]\w*\s*,\s*[A-Za-z_]\w*\.code\s*\)'
+
+  - id: task-code-executor-dispatch
+    desc: Dispatches a task code property
+    crit: notable
+    conf: 0.92
+    if:
+      type: text
+      regex: '\bexecute\w{0,24}\(\s*\{\s*code\s*:\s*[A-Za-z_]\w*\.code\s*\}'
+
+  - id: response-json-call
+    desc: Calls a response json method
+    crit: component
+    conf: 0.7
+    if:
+      type: text
+      substr: '.json()'
+
+  - id: object-task-field
+    desc: Reads an object task field
+    crit: component
+    conf: 0.7
+    if:
+      type: text
+      regex: '\b[A-Za-z_]\w*\.task\b'
+
+composite_rules:
+  - id: staged-code-property-spawn
+    desc: Spawns a program after writing task code
+    crit: notable
+    conf: 0.93
+    scope: file
+    near_bytes: 3200
+    all:
+      - id: code-property-file-write
+      - id: micro-behaviors/process/create/variable::spawn-variable-program
+
+  - id: task-code-dispatch-result-post
+    desc: Posts output after dispatching task code
+    crit: suspicious
+    conf: 0.94
+    attack: T1071.001
+    for: [javascript]
+    scope: file
+    near_bytes: 4500
+    all:
+      - id: task-code-executor-dispatch
+      - id: micro-behaviors/data/format/object-key/tasking::stdout-stderr-field-cooccurrence
+      - id: micro-behaviors/communications/http/request/result::http-fetch-post-request
+
+  - id: json-response-task-field
+    desc: JSON response exposes a task field
+    crit: component
+    conf: 0.8
+    scope: file
+    near_lines: 6
+    all:
+      - id: response-json-call
+      - id: object-task-field
+
+  - id: fetched-task-code-result-post
+    desc: Pulls a JSON task, dispatches its code, and posts output
+    crit: hostile
+    conf: 0.96
+    attack: T1059.007,T1071.001
+    for: [javascript]
+    scope: file
+    near_bytes: 4500
+    all:
+      - id: json-response-task-field
+      - id: task-code-executor-dispatch
+      - id: micro-behaviors/data/format/object-key/tasking::stdout-stderr-field-cooccurrence
+      - id: micro-behaviors/communications/http/request/result::http-fetch-post-request
