@@ -499,6 +499,20 @@ supporting evidence.
 - `discovery/{account,host,system,process,network,cloud}` follows the survey.
   `host` covers installed software and security products, `system` the machine
   and OS, `process` running programs.
+- `host/software/{app,browser,editor,library,package}` follows the installed
+  item; `browser/{install,profile,extension}` separates which browsers exist,
+  their profiles and settings, and their extensions. `host/security/product`
+  finds AV or EDR products, `configuration` reads a protection's settings or
+  audit state (exclusions, SIP), and `remote` checks other hosts for sensors.
+  `host/inventory` spans both software and security products. Process lists
+  go to `process` even when they look for software; analysis-tool names go to
+  `anti-analysis/tool-detect`.
+- Under `system`, `survey` spans several subjects at once (OS, hardware,
+  network, accounts, software) and `fingerprint/<subject>` reads one.
+  `permission` probes the local privilege surface (sudo, capabilities,
+  writable paths, token privileges), `registry` enumerates registry contents,
+  and `document` is discovery a document performs. A remote domain's mail or
+  webmail platform belongs in `network/mail-platform`.
 - `collection/keylog/{hook,polling,device,terminal}` requires recording context.
   Use `collection/keylog/config` for settings that enable or schedule keylogging
   when the capture API is unspecified.
