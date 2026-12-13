@@ -5,10 +5,12 @@ defaults:
 # Anonymous callbacks do not expose value-flow facts. Bind the regex, fixed
 # destination, replacement result, and event receiver in one syntax match.
 # Whole-bundle co-occurrence joins ordinary copy helpers with wallet SDKs.
+# The second syntax alternative covers literal destinations inside conditional
+# branches. Both alternatives bind the replaced output to the clipboard write.
 traits:
-  - id: browser-copy-bound-wallet-replacement
-    desc: Copy handler writes substituted wallet text
-    crit: component
+  - id: browser-copy-callback-wallet-replacement
+    desc: Copy handler writes wallet callback output
+    crit: suspicious
     if:
       type: tree-sitter
       query: |
@@ -44,16 +46,47 @@ traits:
           (#match? @address "^['\"](0x|bc1|[13T])[a-zA-Z0-9]{25,59}['\"]$")
           (#not-match? @address "(?i)^['\"]0x(0{40}|0{36}dead)['\"]$"))
 
+  - id: browser-copy-conditional-wallet-replacement
+    desc: Copy handler writes conditional wallet output
+    crit: suspicious
+    if:
+      type: tree-sitter
+      query: |
+        ((call_expression
+          function: (member_expression property: (property_identifier) @listen)
+          arguments: (arguments . (string) @event .
+            (_ parameters: (formal_parameters (identifier) @ev)
+              body: (statement_block
+                (if_statement consequence: (statement_block
+                  (_ (variable_declarator name: (identifier) @text
+                    value: (call_expression
+                      function: (member_expression property: (property_identifier) @replace)
+                      arguments: (arguments . (identifier) . (string) @address))))
+                  (expression_statement (call_expression
+                    function: (member_expression
+                      object: (member_expression object: (identifier) @writer
+                        property: (property_identifier) @clipboard)
+                      property: (property_identifier) @set)
+                    arguments: (arguments . (string) @mime . (identifier) @output))))))))) @evidence
+          (#eq? @listen "addEventListener")
+          (#match? @event "^['\"](copy|cut)['\"]$")
+          (#match? @replace "^replace(All)?$")
+          (#eq? @text @output) (#eq? @ev @writer)
+          (#eq? @clipboard "clipboardData") (#eq? @set "setData")
+          (#match? @mime "^['\"]text/plain['\"]$")
+          (#match? @address "^['\"](0x|bc1|[13T])[a-zA-Z0-9]{25,59}['\"]$")
+          (#not-match? @address "(?i)^['\"]0x(0{40}|0{36}dead)['\"]$"))
+
 composite_rules:
+  - id: browser-copy-bound-wallet-replacement
+    desc: Copy handler writes substituted wallet text
+    crit: suspicious
+    any:
+      - id: browser-copy-callback-wallet-replacement
+      - id: browser-copy-conditional-wallet-replacement
+
   # These remain neutral clues until the bound syntax match proves that a
   # replacement reaches the clipboard. No preventDefault call is required.
-  - id: browser-address-replacement-call
-    desc: Replaces text through a callback or keyed table
-    crit: component
-    any:
-      - id: micro-behaviors/data/string/replace::variable-pattern-callback-replacement
-      - id: micro-behaviors/data/string/replace::keyed-replacement-call
-
   - id: browser-copy-address-pattern
     desc: Copy replacement uses an address recognition pattern
     crit: component
@@ -70,11 +103,9 @@ composite_rules:
     all:
       - id: browser-copy-bound-wallet-replacement
       - id: browser-copy-address-pattern
-      - id: browser-address-replacement-call
       - id: micro-behaviors/os/clipboard/event::browser-copy-cut-event-handler
       - id: micro-behaviors/os/clipboard/write::browser-clipboarddata-setdata
     any:
       - id: micro-behaviors/data/format/crypto-address::ethereum-address-literal
       - id: micro-behaviors/data/format/crypto-address::hardcoded-btc-addr
       - id: micro-behaviors/data/format/crypto-address::hardcoded-tron-address-reference
-

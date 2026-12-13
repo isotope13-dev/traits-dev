@@ -1,0 +1,1 @@
+const socket=new WebSocket('wss://chat.example.invalid/');socket.onmessage=(event)=>{document.querySelector('#status').textContent=atob(event.data)};
