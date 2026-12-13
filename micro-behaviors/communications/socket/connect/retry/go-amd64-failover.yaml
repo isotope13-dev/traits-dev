@@ -1,0 +1,50 @@
+defaults:
+  platforms: [linux]
+  for: [elf]
+  arch: [x86-64]
+  crit: notable
+  conf: 0.9
+traits:
+  # Go register ABI: RAX/RBX = network name, RCX/RDI = address, RSI = timeout.
+  # A failed first dial (RCX = error) falls through to a second dial of the
+  # same function with the same "tcp" network name and another address.
+  # Checking the shared callee and the operand keeps unrelated calls out.
+  # Both cover Go ELF layouts with the same VA/file delta for code and data.
+  #
+  # An address returned by a call (decoded or formatted) is loaded first.
+  - id: go-amd64-failover-timed-dial
+    desc: Go retries timed TCP dial, computed address
+    if:
+      type: yara
+      source: |
+        rule go_amd64_failover_timed_dial {
+          strings:
+            $d = { 48 BE ?? ?? ?? ?? ?? 00 00 00 48 8D 05 ?? ?? ?? ?? BB 03 00 00 00 E8 ?? ?? ?? ?? 48 85 C9 ( 74 ?? | 0F 84 ?? ?? ?? ?? ) [4-32] 48 BE ?? ?? ?? ?? ?? 00 00 00 48 8D 05 ?? ?? ?? ?? BB 03 00 00 00 E8 ?? ?? ?? ?? }
+          condition:
+            for any i in (1..#d) : (
+              int32(@d[i] + 23) + 27 == int32(@d[i] + !d[i] - 4) + !d[i] and
+              int32(@d[i] + 13) + 17 == int32(@d[i] + !d[i] - 14) + !d[i] - 10 and
+              uint16(@d[i] + 17 + int32(@d[i] + 13)) == 0x6374 and
+              uint8(@d[i] + 19 + int32(@d[i] + 13)) == 0x70
+            )
+        }
+  # A literal address is scheduled after the network name.
+  - id: go-amd64-failover-timed-dial-literal
+    desc: Go retries timed TCP dial, literal address
+    if:
+      type: yara
+      source: |
+        rule go_amd64_failover_timed_dial_literal {
+          strings:
+            $d = { 48 8D 05 ?? ?? ?? ?? BB 03 00 00 00 48 8D 0D ?? ?? ?? ?? BF ?? 00 00 00 48 BE ?? ?? ?? ?? ?? 00 00 00 [0-1] E8 ?? ?? ?? ?? 48 85 C9 ( 74 ?? | 0F 84 ?? ?? ?? ?? ) [0-24] 48 8D 05 ?? ?? ?? ?? BB 03 00 00 00 48 8D 0D ?? ?? ?? ?? BF ?? 00 00 00 48 BE ?? ?? ?? ?? ?? 00 00 00 [0-1] E8 ?? ?? ?? ?? }
+          condition:
+            for any i in (1..#d) : (
+              uint16(@d[i] + 7 + int32(@d[i] + 3)) == 0x6374 and
+              uint8(@d[i] + 9 + int32(@d[i] + 3)) == 0x70 and (
+                (uint8(@d[i] + 34) == 0xE8 and
+                  int32(@d[i] + 35) + 39 == int32(@d[i] + !d[i] - 4) + !d[i]) or
+                (uint8(@d[i] + 35) == 0xE8 and
+                  int32(@d[i] + 36) + 40 == int32(@d[i] + !d[i] - 4) + !d[i])
+              )
+            )
+        }
