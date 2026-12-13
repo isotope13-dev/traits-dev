@@ -1,16 +1,41 @@
-# x86 VirtualAlloc(0, n, MEM_COMMIT, PAGE_EXECUTE_READWRITE) whose result is
-# stored, filled byte by byte and then called through: a buffer allocated to
-# run what is written into it.
+# Both forms retain an RWX allocation, fill its result, then call that buffer.
+# Preserve the original byte-loop matcher and add the compiler's ESI/copy form.
+# The new form resolves its IAT operand to VirtualAlloc.
 defaults:
   platforms: [windows]
   for: [pe, dll]
-  attack: T1055
 traits:
   - id: x86-rwx-alloc-then-call-buffer
     desc: x86 RWX allocation filled then called
+    attack: T1620
     crit: notable
     conf: 0.9
     if:
-      type: hex
-      section: .text
-      pattern: '6A 40 68 00 10 00 00 68 ?? ?? ?? ?? 6A 00 FF 15 ?? ?? ?? ?? 89 45 ?? [16-120] 88 ?? [8-80] FF 55 ??'
+      type: yara
+      source: |
+        import "pe"
+        rule x86_rwx_result_copy_and_call {
+          strings:
+            $byte_loop = { 6A 40 68 00 10 00 00 68 ?? ?? ?? ?? 6A 00
+                           FF 15 ?? ?? ?? ?? 89 45 ?? [16-120]
+                           88 ?? [8-80] FF 55 ?? }
+            $run = { 6A 40 68 00 (10|30) 00 00
+                     8D 4F 01 51 53 FF 15 ?? ?? ?? ?? 8B F0
+                     [32-80] 56 E8 ?? ?? ?? ?? 83 C4 0C FF D6 }
+          condition:
+            for any s in pe.sections : (
+              ((s.name == ".text" or s.name == "text") and
+               for any b in (1..#byte_loop) : (
+                 @byte_loop[b] >= s.raw_data_offset and
+                 @byte_loop[b] + !byte_loop[b] <= s.raw_data_offset + s.raw_data_size
+               )) or (
+              pe.machine == pe.MACHINE_I386 and
+              s.characteristics & pe.SECTION_MEM_EXECUTE != 0 and
+              for any r in (1..#run) : (
+                @run[r] >= s.raw_data_offset and
+                @run[r] + !run[r] <= s.raw_data_offset + s.raw_data_size and
+                uint32(@run[r]+14) == pe.image_base +
+                  pe.import_rva("KERNEL32.dll", "VirtualAlloc")
+              ))
+            )
+        }
