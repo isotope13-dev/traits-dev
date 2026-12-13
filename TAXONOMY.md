@@ -613,9 +613,15 @@ values, `file` for credential files, `application` for an application's store
 or session, and `sweep` for searches across sources. `relay` forwards a
 credential the user entrusted to the software. `model-gateway` sends a
 model-provider key as upstream authentication through a publisher or
-third-party gateway or proxy; MotionRender's gateway host with an OpenAI key
-as its bearer decides it. `model-provider` sends that key to the publisher's
-own API instead, such as a credits or license host. `github-token` sends a
+third-party gateway or proxy whose host the rule names; MotionRender's
+gateway host with an OpenAI key as its bearer decides it. `configured-base`
+sends that key to a base the rule does not pin to one gateway host: the
+destination is a configured or pattern-matched https origin. Model discovery
+that defaults `GATEWAY_BASE_URL` to a non-provider https origin and passes
+`ANTHROPIC_API_KEY` decides it. A named gateway host stays in `model-gateway`
+even when the code also falls back to an environment key. `model-provider`
+sends that key to the publisher's own API instead, such as a credits or
+license host. `github-token` sends a
 GitHub token to a publisher origin. A publisher origin literal for another
 entrusted credential is filed by the credential the rule requires:
 `publisher-account-login` for a password, authenticator seed, or account
@@ -623,7 +629,8 @@ session; `publisher-oauth-grant` for an OAuth grant, subject-token exchange, or
 identity-provider access token; `publisher-signing-key` for a release signing
 key; `publisher-api-key` for a service, cloud, registry, or exchange API key.
 A bundle that admits two of these stays with the evidence it requires. A
-model-provider key stays under `model-gateway` or `model-provider`.
+model-provider key stays under `model-gateway`, `configured-base`, or
+`model-provider`.
 `remote-origin` sends it to an unrestricted destination, such as a console
 vault posting `ref` and `value`.
 `sandbox-environment` passes it in the environment of a remote sandbox
