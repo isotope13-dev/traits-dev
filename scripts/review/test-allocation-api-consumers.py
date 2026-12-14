@@ -9,7 +9,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--cleave', default='../cleave/target/release/cleave')
 args = parser.parse_args()
 cleave = (repo / args.cleave).resolve()
-consumer = 'objectives/execution/payload/process-inject/hollowing/process::process-hollowing-alloc-write-marker'
+consumer = 'objectives/execution/payload/process-inject/hollowing/process::process-creation-remote-memory-context-api-clues'
 allocation = 'micro-behaviors/mem/alloc/virtual::virtual-alloc-ex-dup'
 fixtures = [
     'testdata/notable/generated/thread-context-api-set/imports-only.dll',

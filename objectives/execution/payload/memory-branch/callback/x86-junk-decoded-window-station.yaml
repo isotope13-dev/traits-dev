@@ -1,0 +1,43 @@
+defaults:
+  platforms: [windows]
+  for: [pe]
+  arch: [x86]
+
+traits:
+  # The decoder skips embedded junk, transforms the indexed data in place,
+  # makes that range executable and passes an address inside it to USER32.
+  # Bind the IAT calls and data range rather than merely co-locating APIs.
+  - id: x86-decoded-data-window-station-callback
+    desc: Decoded data runs as window-station callback
+    crit: hostile
+    conf: 0.98
+    attack: T1027,T1620
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule x86_decoded_data_window_station_callback {
+          strings:
+            $decoder = { 8D 05 ?? ?? ?? ?? EB 04 [4] 33 F6 EB 02 [2]
+                         8A 1C 30 EB 05 [5] 80 F3 ?? EB 03 [3]
+                         F6 D3 EB 03 [3] 80 F3 ?? EB 02 [2] 88 1C 30 }
+            $protect = { 6A 20 68 ?? ?? ?? ?? 68 ?? ?? ?? ?? FF 15 ?? ?? ?? ?? }
+            $callback = { 6A 00 68 ?? ?? ?? ?? FF 15 ?? ?? ?? ?? }
+          condition:
+            for any d in (1..#decoder) : (
+              for any p in (1..#protect) : (
+                for any c in (1..#callback) : (
+                  uint32(@decoder[d] + 2) == uint32(@protect[p] + 8) and
+                  uint32(@protect[p] + 14) == pe.image_base + pe.import_rva("KERNEL32.dll", "VirtualProtect") and
+                  uint32(@callback[c] + 9) == pe.image_base + pe.import_rva("USER32.dll", "EnumWindowStationsW") and
+                  uint32(@callback[c] + 3) >= uint32(@protect[p] + 8) and
+                  uint32(@callback[c] + 3) - uint32(@protect[p] + 8) < uint32(@protect[p] + 3) and
+                  for any s in pe.sections : (
+                    s.name == ".data" and
+                    uint32(@protect[p] + 8) >= pe.image_base + s.virtual_address and
+                    uint32(@callback[c] + 3) < pe.image_base + s.virtual_address + s.virtual_size
+                  )
+                )
+              )
+            )
+        }

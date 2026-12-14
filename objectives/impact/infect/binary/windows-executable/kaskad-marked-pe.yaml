@@ -1,0 +1,53 @@
+defaults:
+  platforms: [windows]
+  for: [pe]
+  attack: T1554
+
+traits:
+  - id: kaskad-virus-marker
+    desc: Kaskad virus author marker
+    crit: notable
+    if:
+      type: text
+      substr: 'Virus Kaskad (c) KNB'
+
+  # The routine updates the last section's raw size and RWX flags, then
+  # supplies its own image-relative code and length to a file-write helper.
+  - id: x86-section-growth-self-write
+    desc: x86 PE section growth and self-write code
+    crit: notable
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule x86_pe_section_growth_self_write {
+          strings:
+            $grow = { 05 ?? ?? ?? ?? E8 ?? ?? ?? ?? 89 46 10 }
+            $flags = { C7 46 24 40 00 00 E0 }
+            $self = { 8D B5 ?? ?? ?? ?? B9 ?? ?? ?? ?? E8 ?? ?? ?? ?? }
+          condition:
+            pe.is_pe and for any i in (1..#grow) : (
+              for any j in (1..#flags) : (
+                @flags[j] > @grow[i] and @flags[j] - @grow[i] < 128 and
+                for any k in (1..#self) : (
+                  @self[k] > @flags[j] and @self[k] - @flags[j] < 512 and
+                  for any s in pe.sections : (
+                    s.characteristics & 0x20000000 != 0 and
+                    @grow[i] >= s.raw_data_offset and
+                    @self[k] + !self[k] <= s.raw_data_offset + s.raw_data_size
+                  )
+                )
+              )
+            )
+        }
+
+composite_rules:
+  - id: kaskad-marked-pe-infector
+    desc: Kaskad-marked code grows PE sections and writes itself
+    crit: hostile
+    conf: 0.98
+    all:
+      - id: kaskad-virus-marker
+      - id: x86-section-growth-self-write
+      - id: micro-behaviors/fs/file/timestamp::set-file-time
+      - id: micro-behaviors/fs/write/file/handle/call::writefile-api-text-reference
