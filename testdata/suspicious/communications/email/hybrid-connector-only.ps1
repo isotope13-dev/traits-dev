@@ -1,0 +1,1 @@
+Set-InboundConnector -Name "renamed" -ConnectorType OnPremises     -SenderDomains @('*') -TlsSenderCertificateName "relay.example.net"     -CloudServicesMailEnabled :$true -EFSkipLastIP :$true -Enabled :$true
