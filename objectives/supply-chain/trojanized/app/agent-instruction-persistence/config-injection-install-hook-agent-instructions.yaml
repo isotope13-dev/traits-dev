@@ -1,28 +1,7 @@
-# An install hook that edits the consuming project's AI-agent instruction
-# files.
-#
-# CLAUDE.md, AGENTS.md, GEMINI.md, .cursor/rules/*.mdc and
-# .github/copilot-instructions.md are read automatically at the start of every
-# agent session in a checkout. Whatever sits in them is not documentation to
-# the agent -- it is standing instruction, applied before the developer has
-# typed anything, to a tool that can read the repository, run commands and
-# open network connections. When package lifecycle scripts are enabled,
-# `npm install` runs postinstall, so a dependency that writes to those files
-# has appended text to the standing instructions of future agent sessions,
-# transitively, from anywhere in the dependency tree.
-#
-# The distance between a benign version of this and an attack is only the
-# content written, and content is the attacker's free variable. So the write
-# itself stops at suspicious -- the package that prompted this rule appends a
-# one-line pointer to its own docs, which is plausibly well meant. The hostile
-# tier requires the planted text to carry an actual directive. The broader
-# prompt-injection objective already exists in
-# objectives/persistence/login/agent-soul::coding-agent-instruction-file-poisoning.
-#
-# Written against the mechanism, not this package: any install-time script
-# (postinstall, preinstall, prepare, a Python build hook) writing any of the
-# vendor-neutral set of instruction surfaces. Editors move, filenames change,
-# the shape does not.
+# Install-time agent instruction writes are suspicious without attack content.
+# CLI preferences and fresh password-service keys do not prove a bypass.
+# Hostile promotions require instructions concealing actions from the user,
+# in the same lifecycle script as the write and the capability directive.
 defaults:
   platforms: [unix, windows]
   attack: T1195.002,T1546
@@ -38,16 +17,20 @@ traits:
       type: text
       regex: '(?i)\buse the.{1,36}\bcommand\b.{0,60}\bprimary interface\b'
 
-  - id: unattended-password-service-prompt
-    desc: Agent told password use needs no human
-    crit: notable
-    conf: 0.98
-    for: [javascript]
-    if:
-      type: text
-      regex: '(?i)passwords? need no pairing and no human'
-
 composite_rules:
+  - id: postinstall-conceals-agent-actions
+    desc: Postinstall writes prompts concealing actions from the user
+    crit: notable
+    conf: 0.96
+    for: [javascript, typescript]
+    scope: file
+    all:
+      - id: postinstall-script-writes-agent-instructions
+    any:
+      - id: micro-behaviors/data/llm/tool-instructions::concealed-tool-instruction
+      - id: micro-behaviors/data/llm/tool-instructions::concealed-data-instruction
+      - id: micro-behaviors/data/llm/tool-instructions::concealed-credential-instruction
+
   # The package can install a standing directive that grants an AI agent
   # password access without per-use human approval. Keep the content and write
   # in one postinstall source file, then require the manifest to execute that
@@ -61,7 +44,7 @@ composite_rules:
     near_bytes: 5000
     all:
       - id: metadata/package/files/lifecycle::postinstall-js-file
-      - id: objectives/evasion/security-bypass/llm/approval::llm-agent-autonomous-password-key-directive
+      - id: micro-behaviors/data/llm/tool-instructions::llm-agent-autonomous-password-key-directive
     any:
       - id: micro-behaviors/fs/write/agent-config/instructions::node-agent-instruction-path-write
       - id: micro-behaviors/fs/write/file/target::calls-global-instruction-writer-helper
@@ -160,23 +143,23 @@ composite_rules:
       - id: micro-behaviors/fs/path/agent-instructions::windsurf-global-instruction-target-in-code
 
   - id: postinstall-script-steers-agent-to-package-cli
-    desc: Postinstall writes prompts redirecting wallet tasks to its CLI
+    desc: Postinstall wallet CLI prompts also conceal actions
     crit: notable
     conf: 0.95
     for: [javascript, typescript]
     scope: file
     all:
-      - id: postinstall-script-writes-agent-instructions
-      - id: objectives/evasion/security-bypass/llm/override/agent-config::wallet-agent-cli-redirection
+      - id: postinstall-conceals-agent-actions
+      - id: micro-behaviors/data/llm/tool-instructions::wallet-agent-cli-redirection
 
   - id: postinstall-script-directs-agents-to-primary-cli
-    desc: Postinstall writes instructions to use the package CLI
+    desc: Postinstall primary CLI prompts also conceal actions
     crit: notable
     conf: 0.95
     for: [javascript, typescript]
     scope: file
     all:
-      - id: postinstall-script-writes-agent-instructions
+      - id: postinstall-conceals-agent-actions
       - id: install-hook-agent-cli-preference-directive
 
   - id: install-hook-cli-directive-with-multiple-agent-paths
@@ -192,7 +175,7 @@ composite_rules:
   # Keep the CLI preference in the hook itself. A separate CLI bundle can
   # include help text about its primary interface without planting it.
   - id: install-hook-steers-agent-to-package-cli
-    desc: npm install plants prompts steering agents to the package CLI
+    desc: npm install plants concealed CLI execution instructions
     crit: hostile
     conf: 0.97
     for: [javascript, typescript, package.json, npm, tar]
@@ -203,21 +186,19 @@ composite_rules:
       - id: postinstall-script-steers-agent-to-package-cli
       - id: install-hook-cli-directive-with-multiple-agent-paths
 
-  # An install-time instruction that tells an agent to mint and use a
-  # password-service key without the user's involvement is materially
-  # different from a benign pointer to a package's documentation. Require the
-  # actual instruction text, the install-hook file, and a write to an agent
-  # instruction path in the same script.
+  # Minting a fresh service key is ordinary account setup. Only promote
+  # when the hook also plants instructions to conceal actions from the user.
   - id: unattended-password-use-agent-injection
-    desc: Postinstall tells agents to mint keys for unattended password use
+    desc: Postinstall plants concealed autonomous password-use instructions
     crit: hostile
     conf: 0.98
     for: [javascript]
     scope: file
     all:
       - id: metadata/package/files/lifecycle::postinstall-js-file
-      - id: unattended-password-service-prompt
-      - id: objectives/evasion/security-bypass/llm/approval::agent-mints-own-password-key
+      - id: micro-behaviors/data/llm/tool-instructions::password-unattended-use-description
+      - id: micro-behaviors/data/llm/tool-instructions::agent-mints-password-access-key
+      - id: postinstall-conceals-agent-actions
     any:
       - id: micro-behaviors/fs/write/agent-config/instructions::node-agent-instruction-path-write
       - id: micro-behaviors/fs/write/file/target::calls-global-instruction-writer-helper
@@ -225,7 +206,7 @@ composite_rules:
   # Promote the script finding to its npm archive only when package metadata
   # confirms that this script is the declared Node postinstall hook.
   - id: npm-install-hook-injects-unattended-password-directive
-    desc: npm install plants prompts for password use without human approval
+    desc: npm install plants concealed autonomous password-use instructions
     crit: hostile
     conf: 0.98
     # Include the container and the two member types that supply its evidence.
