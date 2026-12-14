@@ -708,7 +708,9 @@ the given span. The window must cover the required legs and meet the `any`
 threshold. Scope applies first: under `leaf` the window stays in one leaf,
 while under `file` positions in a carved or quoted leaf count in the file's
 own bytes. A decoded leaf's bytes do not map back to the file, so its
-evidence sits where the encoded form starts. Use locations from a common source when claiming proximity. A
+evidence has no position there, like a file-wide fact. Its own legs are
+measured in its own bytes when the leaf runs its rules. Use locations from a
+common source when claiming proximity. A
 compound finding can carry a location from only one of its constituents.
 Two nearby findings do not prove order, ownership, or the direction of a flow.
 

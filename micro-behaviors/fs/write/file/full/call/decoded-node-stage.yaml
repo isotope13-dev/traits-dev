@@ -1,0 +1,69 @@
+defaults:
+  platforms: [unix, windows]
+  for: [javascript, typescript]
+  crit: component
+
+traits:
+  - id: node-writes-file-derived-bytes
+    desc: Writes bytes derived from a read
+    if:
+      type: symbol
+      kind: call
+      regex: '(^|\.)writeFile(Sync)?$'
+      arg:
+        index: 1
+        from:
+          call: '(^|\.)readFile(Sync)?$'
+          through:
+            - call: '^Buffer\.from$'
+              arguments: [0]
+
+  # Flow facts can omit anonymous callbacks. Bind the read, decoder and
+  # writer in one block for that form.
+  - id: node-writes-buffer-decoded-from-read
+    desc: Writes Base64-decoded bytes from file
+    if:
+      type: tree-sitter
+      query: |
+        ((statement_block
+          (lexical_declaration (variable_declarator
+            name: (identifier) @input
+            value: (call_expression
+              function: [(identifier) @read (member_expression property: (property_identifier) @read)])))
+          . (lexical_declaration (variable_declarator
+            name: (identifier) @decoded
+            value: (call_expression
+              function: (member_expression object: (identifier) @buffer property: (property_identifier) @decode)
+              arguments: (arguments . (identifier) @encoded . (string (string_fragment) @encoding)))))
+          (expression_statement (call_expression
+            function: [(identifier) @write (member_expression property: (property_identifier) @write)]
+            arguments: (arguments . (_) . (identifier) @written))))
+          (#match? @read "^readFile(Sync)?$")
+          (#match? @write "^writeFile(Sync)?$")
+          (#eq? @buffer "Buffer") (#eq? @decode "from") (#eq? @encoding "base64")
+          (#eq? @input @encoded) (#eq? @decoded @written))
+
+  - id: node-writes-buffer-decoded-from-fetch
+    desc: Writes Base64-decoded HTTP response bytes
+    if:
+      type: tree-sitter
+      query: |
+        ((statement_block
+          (lexical_declaration (variable_declarator
+            name: (identifier) @response
+            value: (await_expression (call_expression function: (identifier) @fetch))))
+          . (lexical_declaration (variable_declarator
+            name: (identifier) @decoded
+            value: (call_expression
+              function: (member_expression object: (identifier) @buffer property: (property_identifier) @decode)
+              arguments: (arguments
+                . (await_expression (call_expression function: (member_expression
+                    object: (identifier) @encoded property: (property_identifier) @body)))
+                . (string (string_fragment) @encoding)))))
+          (expression_statement (await_expression (call_expression
+            function: [(identifier) @write (member_expression property: (property_identifier) @write)]
+            arguments: (arguments . (_) . (identifier) @written)))))
+          (#eq? @fetch "fetch") (#match? @body "^(text|arrayBuffer|buffer)$")
+          (#match? @write "^writeFile(Sync)?$")
+          (#eq? @buffer "Buffer") (#eq? @decode "from") (#eq? @encoding "base64")
+          (#eq? @response @encoded) (#eq? @decoded @written))
