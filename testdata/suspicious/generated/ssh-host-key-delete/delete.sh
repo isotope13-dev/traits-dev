@@ -1,0 +1,2 @@
+#!/bin/sh
+rm -f /etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub
