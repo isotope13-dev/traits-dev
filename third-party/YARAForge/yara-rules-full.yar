@@ -208056,7 +208056,7 @@ rule DITEKSHEN_MALWARE_Win_Phorpiex : FILE
 rule DITEKSHEN_MALWARE_Win_EXEPWSH_Dlagent : FILE
 {
 	meta:
-		description = "Detects SystemBC"
+		description = "PowerShell or proxy configuration string cluster"
 		author = "ditekSHen"
 		id = "f5e7490f-806c-52d2-8f1c-9e00ab3e2780"
 		date = "2020-11-06"
