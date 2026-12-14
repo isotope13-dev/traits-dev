@@ -1,0 +1,46 @@
+defaults:
+  for: [pe]
+  platforms: [windows]
+  arch: [x86]
+traits:
+  - id: x86-copy-code-indirect-call
+    desc: Copies code and calls copied buffer
+    crit: component
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule x86_copy_code_page_indirect_call {
+          strings:
+            $source = { 8D 0D ?? ?? ?? ?? 89 8C 24 D0 01 00 00 8B 8C 24 FC 01 00 00 89 8C 24 00 02 00 00 }
+            $copy = { 8B 94 24 F8 01 00 00 8B B4 24 D0 01 00 00 66 89 84 24 BE 01 00 00 8A 1C 16 8B 94 24 F8 01 00 00 8B B4 24 00 02 00 00 88 1C 16 }
+            $call = { 8B B4 24 FC 01 00 00 [0-80] 89 04 24 FF D6 }
+          condition:
+            for any s in (1..#source) : (
+              for any sec in (0..pe.number_of_sections-1) : (
+                pe.sections[sec].characteristics & 0x20000000 != 0 and
+                uint32(@source[s]+2) >= pe.image_base+pe.sections[sec].virtual_address and
+                uint32(@source[s]+2)+4096 <= pe.image_base+pe.sections[sec].virtual_address+pe.sections[sec].virtual_size
+              ) and
+              for any c in (1..#copy) : (
+                @copy[c] > @source[s] and @copy[c]-@source[s] < 512 and
+                for any x in (1..#call) : (@call[x] > @copy[c] and @call[x]-@copy[c] < 256)
+              )
+            )
+        }
+  - id: x86-copy-loop-page-bound
+    desc: Bounds copy loop to 4096 bytes
+    crit: component
+    if:
+      type: hex
+      section: .text
+      pattern: '81 FA 00 10 00 00 73 78'
+composite_rules:
+  - id: x86-copy-code-page-indirect-call
+    desc: Copies code page and calls copied buffer
+    crit: suspicious
+    conf: 0.98
+    near_bytes: 512
+    all:
+      - id: x86-copy-code-indirect-call
+      - id: x86-copy-loop-page-bound

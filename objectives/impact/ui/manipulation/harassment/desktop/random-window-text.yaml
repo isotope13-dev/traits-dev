@@ -1,0 +1,63 @@
+defaults:
+  platforms: [windows]
+  for: [pe]
+traits:
+  # The callback creates a random Cyrillic-range string, passes it as lParam
+  # with WM_SETTEXT, and its caller repeatedly enumerates desktop children.
+  - id: x64-random-unicode-wm-settext-callback
+    desc: Random Unicode sent as WM_SETTEXT to windows
+    crit: suspicious
+    conf: 0.98
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule x64_random_unicode_wm_settext_callback {
+          strings:
+            $random = { 89 C2 89 D0 C1 F8 1F C1 E8 18 01 C2 0F B6 D2 29 C2 89 D0 66 05 00 04 }
+            $handoff = { E8 ?? ?? ?? ?? 48 C7 44 24 30 00 00 00 00 C7 44 24 28 64 00 00 00 C7 44 24 20 02 00 00 00 49 89 C1 }
+            $loop = { 48 8B 05 ?? ?? ?? ?? FF D0 41 B8 00 00 00 00 48 8B 15 ?? ?? ?? ?? 48 89 C1 48 8B 05 ?? ?? ?? ?? FF D0 EB DC }
+            $settext = { BA 0C 00 00 00 48 8B 4D 10 48 8B 05 ?? ?? ?? ?? FF D0 }
+          condition:
+            pe.machine==pe.MACHINE_AMD64 and
+            for any m in (1..#settext) : (
+              for any h in (1..#handoff) : (
+               @settext[m]==@handoff[h]+0x27 and
+               for any l in (1..#loop) : (
+                uint64(pe.rva_to_offset(pe.offset_to_rva(@loop[l]+15)+7+int32(@loop[l]+18)))==pe.image_base+pe.offset_to_rva(@handoff[h]-0x3c)
+               ) and
+              for any r in (1..#random) : (
+                @random[r]>=0x5f and
+                pe.offset_to_rva(@handoff[h])+5+int32(@handoff[h]+1)==pe.offset_to_rva(@random[r]-0x5f) and
+                pe.offset_to_rva(@settext[m]+9)+7+int32(@settext[m]+12) ==
+                  pe.import_rva("user32.dll", "SendMessageTimeoutW")
+              )
+              )
+            )
+        }
+  - id: x64-loop-enumerate-desktop-child-windows
+    desc: Repeatedly enumerates desktop child windows
+    crit: notable
+    conf: 0.98
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule x64_loop_enumerate_desktop_child_windows {
+          strings:
+            $loop = { 48 8B 05 ?? ?? ?? ?? FF D0 41 B8 00 00 00 00 48 8B 15 ?? ?? ?? ?? 48 89 C1 48 8B 05 ?? ?? ?? ?? FF D0 EB DC }
+          condition:
+            for any i in (1..#loop) : (
+              pe.offset_to_rva(@loop[i]) + 7 + int32(@loop[i] + 3) == pe.import_rva("user32.dll", "GetDesktopWindow") and
+              pe.offset_to_rva(@loop[i] + 25) + 7 + int32(@loop[i] + 28) == pe.import_rva("user32.dll", "EnumChildWindows")
+            )
+        }
+composite_rules:
+  - id: native-random-window-text-disruption
+    desc: Repeatedly garbles desktop window text
+    crit: hostile
+    conf: 0.98
+    attack: T1491.001
+    all:
+      - id: x64-random-unicode-wm-settext-callback
+      - id: x64-loop-enumerate-desktop-child-windows

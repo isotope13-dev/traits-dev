@@ -1,0 +1,56 @@
+# User-directed triage policy: a UPX image that cannot be unpacked is hostile.
+# A missing unpacker or a checksum failure recovered on an analysis copy does
+# not establish that the payload is unprocessable.
+defaults:
+  platforms: [windows, unix]
+  for: [pe, elf]
+composite_rules:
+  - id: unprocessable-upx-image
+    scope: file
+    desc: UPX image cannot be unpacked
+    crit: hostile
+    conf: 0.99
+    all:
+      - id: metadata/binary/layout/compression::upx-packed
+    any:
+      - id: metadata/binary/layout/compression::upx-standard-unpack-refused
+      - id: metadata/binary/layout/compression::upx-decompression-failed
+      - id: metadata/binary/layout/compression::upx-invalid-packed-image
+      - id: metadata/binary/layout/compression::upx-checksum-mismatch
+    unless:
+      - id: metadata/binary/layout/compression::upx-tool-missing
+      - id: metadata/binary/layout/compression::upx-checksum-repaired-analysis-copy
+
+  - id: unprocessable-upx-altered-entry-build
+    scope: file
+    for: [pe]
+    desc: Altered UPX build cannot be unpacked
+    crit: hostile
+    conf: 0.99
+    all:
+      - id: refused-upx-altered-entry-builds
+      - id: metadata/binary/section/label/packing::empty-rwx-upx0
+
+traits:
+  # These three entry-stub builds were independently rejected by `upx -t` with
+  # CantUnpackException. Bind the fingerprint to the PE entry and require the
+  # missing UPX pack-header marker; section names alone are not sufficient.
+  - id: refused-upx-altered-entry-builds
+    for: [pe]
+    desc: UPX unpacker rejects altered entry builds
+    crit: suspicious
+    conf: 0.99
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule refused_upx_altered_entry_builds {
+          strings:
+            $marker = "UPX!"
+            $a = { 55 89 E5 BF 00 00 00 00 89 F1 81 EB E2 95 A6 0D 21 DB 21 C0 89 CA 01 D8 43 01 DB 89 D6 43 BB 91 9A FA C0 }
+            $b = { 55 89 E5 BE 00 00 00 00 89 D1 4F 21 FB 89 DF 89 C8 29 FB 21 DF 89 C2 81 C3 15 E3 DE F9 BB 76 38 2C C5 }
+            $c = { 55 89 E5 B9 00 00 00 00 89 D3 48 48 01 C7 89 DE 89 FF 81 C0 01 00 00 00 89 F2 21 F8 81 C0 5C FD A9 E8 }
+          condition:
+            not $marker and ($a at pe.entry_point or $b at pe.entry_point or $c at pe.entry_point)
+        }
+

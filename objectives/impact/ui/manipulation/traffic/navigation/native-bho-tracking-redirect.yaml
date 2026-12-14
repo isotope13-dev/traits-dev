@@ -1,0 +1,52 @@
+defaults:
+  platforms: [windows]
+  for: [pe, dll]
+  arch: [x86]
+traits:
+  - id: native-tracking-url-format-buffer
+    desc: Formats tracking URL into local buffer
+    crit: suspicious
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule native_tracking_url_format_buffer {
+          strings:
+            $query = "%ssid=%s&url=%s&id=%s&idfeed=%i&idkey=%i" ascii
+            $bho = "U09GVFdBUkVcTWljcm9zb2Z0XFdpbmRvd3NcQ3VycmVudFZlcnNpb25cRXhwbG9yZXJcQnJvd3NlciBIZWxwZXIgT2JqZWN0cw" ascii
+            $format = { 68 ?? ?? ?? ?? 8D 85 ?? ?? ?? ?? 50 E8 ?? ?? ?? ?? 83 C4 20 8D 8D ?? ?? ?? ?? 51 68 ?? ?? ?? ?? 8D 95 ?? ?? ?? ?? 52 FF 15 ?? ?? ?? ?? 83 C4 0C 8D 85 ?? ?? ?? ?? 50 FF 15 ?? ?? ?? ?? 89 85 C8 ED FB FF }
+          condition:
+            $bho and for any f in (1..#format) : (
+              pe.rva_to_offset(uint32(@format[f]+1)-pe.image_base) == @query and
+              uint32(@format[f]+7) == uint32(@format[f]+22) and
+              uint32(@format[f]+34) == uint32(@format[f]+50)
+            )
+        }
+  - id: native-iwebbrowser-navigate-buffer
+    desc: Obtains browser interface and invokes Navigate
+    crit: component
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule native_iwebbrowser_navigate_buffer {
+          strings:
+            $iid = { C1 2A B2 EA C1 30 CF 11 A7 EB 00 00 C0 5B AE 0B }
+            $interface = { 68 ?? ?? ?? ?? 8B 55 0C 8B 02 8B 4D 0C 51 FF 10 }
+            $navigate = { 6A 00 6A 00 6A 00 6A 00 8B 85 C8 ED FB FF 50 8B 8D ?? ?? ?? ?? 51 8B 95 ?? ?? ?? ?? 8B 02 FF 50 2C }
+          condition:
+            for any i in (1..#interface) : (
+              pe.rva_to_offset(uint32(@interface[i]+1)-pe.image_base) == @iid and
+              for any n in (1..#navigate) : (@navigate[n] > @interface[i] and @navigate[n]-@interface[i] < 128)
+            )
+        }
+composite_rules:
+  - id: native-bho-tracked-browser-navigation
+    desc: Browser helper redirects with URL and tracking IDs
+    crit: hostile
+    conf: 0.98
+    near_bytes: 512
+    all:
+      - id: native-tracking-url-format-buffer
+      - id: native-iwebbrowser-navigate-buffer
+      - id: objectives/collection/app-data/browser::ie-search-feed-query-format-clues
