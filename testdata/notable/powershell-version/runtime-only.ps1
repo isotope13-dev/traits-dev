@@ -1,0 +1,1 @@
+$v = $PSVersionTable.PSVersion.Major

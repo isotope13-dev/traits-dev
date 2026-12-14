@@ -1,0 +1,1 @@
+$v = [System.Environment]::OSVersion
