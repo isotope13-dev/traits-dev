@@ -1,0 +1,37 @@
+defaults:
+  for: [pe]
+  platforms: [windows]
+  arch: [x86]
+traits:
+  - id: x86-relogin-xml-scanned-detour
+    desc: Scans for relogin XML and patches target
+    crit: suspicious
+    conf: 0.97
+    # The saved scan result feeds the function that changes page protection
+    # and writes a relative JMP. Both pointer and call-target relations bind
+    # the path search to that patch, rather than co-occurring API names.
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule x86_relogin_xml_scanned_detour {
+          strings:
+            $path = { C7 85 ?? ?? ?? ?? 67 75 69 5C C7 85 ?? ?? ?? ?? 52 65 6C 6F C7 85 ?? ?? ?? ?? 67 69 6E 55 C7 85 ?? ?? ?? ?? 73 65 72 2E C7 85 ?? ?? ?? ?? 78 6D 6C 00 }
+            $save = { 8B 45 F8 8B 8D ?? ?? ?? ?? 8D 44 08 FB A3 ?? ?? ?? ?? }
+            $call = { 56 68 ?? ?? ?? ?? FF 35 ?? ?? ?? ?? E8 ?? ?? ?? ?? }
+            $patch = { 8B 3D ?? ?? ?? ?? FF D7 C6 06 E9 8B 45 0C 2B C6 83 E8 05 89 46 01 }
+          condition:
+            for any p in (1..#path) : (
+              for any s in (1..#save) : (
+                @save[s] > @path[p] and @save[s]-@path[p] < 512 and
+                for any c in (1..#call) : (
+                  uint32(@call[c]+8) == uint32(@save[s]+14) and
+                  for any h in (1..#patch) : (
+                    @patch[h] >= @call[c]+17+int32(@call[c]+13) and
+                    @patch[h]-(@call[c]+17+int32(@call[c]+13)) < 128 and
+                    uint32(@patch[h]+2) == pe.image_base + pe.import_rva("kernel32.dll", "VirtualProtect")
+                  )
+                )
+              )
+            )
+        }

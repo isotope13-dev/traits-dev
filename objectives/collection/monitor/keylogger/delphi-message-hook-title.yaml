@@ -1,0 +1,71 @@
+defaults:
+  for: [pe]
+  platforms: [windows]
+  arch: [x86]
+traits:
+  - id: delphi-global-message-key-callback
+    desc: Global message hook captures key-down codes
+    crit: suspicious
+    conf: 0.98
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule delphi_global_message_key_callback {
+          strings:
+            $install = { 6A 00 A1 ?? ?? ?? ?? 50 68 ?? ?? ?? ?? 6A 00 E8 ?? ?? ?? ?? A3 ?? ?? ?? ?? }
+            $callback = { 55 8B EC 81 C4 ?? ?? ?? ?? 53 56 57 33 C0 }
+            $keydown = { 8B 45 ?? 81 38 00 01 00 00 0F 85 ?? ?? ?? ?? 8B 45 ?? 0F B6 78 04 6A 10 E8 ?? ?? ?? ?? }
+          condition:
+            for any i in (1..#install) : (
+              uint16(@install[i]+20+int32(@install[i]+16)) == 0x25ff and
+              uint32(@install[i]+22+int32(@install[i]+16)) == pe.image_base + pe.import_rva("user32.dll", "SetWindowsHookExA") and
+              for any c in (1..#callback) : (
+                @callback[c] == pe.rva_to_offset(uint32(@install[i]+9)-pe.image_base) and
+                for any k in (1..#keydown) : (
+                  @keydown[k] > @callback[c] and @keydown[k]-@callback[c] < 1024 and
+                  uint16(@keydown[k]+29+int32(@keydown[k]+25)) == 0x25ff and
+                  uint32(@keydown[k]+31+int32(@keydown[k]+25)) == pe.image_base + pe.import_rva("user32.dll", "GetKeyState")
+                )
+              )
+            )
+        }
+  - id: delphi-message-hook-title-log
+    desc: Message callback logs active window title
+    crit: suspicious
+    conf: 0.97
+    # The same stack buffer receives the title and becomes a formatting arg.
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule delphi_message_hook_title_log {
+          strings:
+            $literal = "Title:%s" ascii
+            $callback = { 55 8B EC 81 C4 ?? ?? ?? ?? 53 56 57 33 C0 }
+            $title = { 68 00 01 00 00 8D 85 ?? ?? ?? ?? 50 57 E8 ?? ?? ?? ?? }
+            $format = { 8D 85 ?? ?? ?? ?? 89 85 ?? ?? ?? ?? C6 85 ?? ?? ?? ?? 06 8D 95 ?? ?? ?? ?? 33 C9 B8 ?? ?? ?? ?? E8 ?? ?? ?? ?? }
+          condition:
+            for any c in (1..#callback) : (
+              for any t in (1..#title) : (
+                @title[t] > @callback[c] and @title[t]-@callback[c] < 512 and
+                uint16(@title[t]+18+int32(@title[t]+14)) == 0x25ff and
+                uint32(@title[t]+20+int32(@title[t]+14)) == pe.image_base + pe.import_rva("user32.dll", "GetWindowTextA") and
+                for any f in (1..#format) : (
+                  @format[f] > @title[t] and @format[f]-@title[t] < 256 and
+                  uint32(@title[t]+7) == uint32(@format[f]+2) and
+                  @literal == pe.rva_to_offset(uint32(@format[f]+28)-pe.image_base)
+                )
+              )
+            )
+        }
+composite_rules:
+  - id: delphi-global-message-key-title-capture
+    desc: Global message hook records keys and titles
+    crit: hostile
+    conf: 0.99
+    attack: T1056.001
+    near_bytes: 8192
+    all:
+      - id: delphi-global-message-key-callback
+      - id: delphi-message-hook-title-log

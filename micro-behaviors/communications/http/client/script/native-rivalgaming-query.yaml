@@ -1,0 +1,77 @@
+defaults:
+  for: [pe]
+  platforms: [windows]
+  arch: [x86]
+traits:
+  - id: x86-rivalgaming-query-dataflow
+    desc: Formats input into RivalGaming query
+    crit: component
+    # The intermediate stack offsets bind the formatted input to the query.
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule x86_rivalgaming_query_dataflow {
+          strings:
+            $prefix = "?p=" ascii
+            $route = "/ctg" ascii
+            $builder = { 8D B5 ?? ?? ?? ?? E8 ?? ?? ?? ?? 8B C6 50 68 ?? ?? ?? ?? 68 ?? ?? ?? ?? B8 ?? ?? ?? ?? BB ?? ?? ?? ?? 8D BD ?? ?? ?? ?? E8 ?? ?? ?? ?? }
+            $serial = { 8D 85 ?? ?? ?? ?? 50 8D 85 ?? ?? ?? ?? E8 ?? ?? ?? ?? 8D 85 ?? ?? ?? ?? 50 8D BD ?? ?? ?? ?? E8 ?? ?? ?? ?? }
+            $query = { 6A 00 8B C7 50 68 ?? ?? ?? ?? B8 ?? ?? ?? ?? BB ?? ?? ?? ?? 8D BD ?? ?? ?? ?? E8 ?? ?? ?? ?? }
+          condition:
+            for any a in (1..#builder) : (
+              for any b in (1..#serial) : (
+                @serial[b] > @builder[a] and @serial[b]-@builder[a] < 128 and
+                uint32(@builder[a]+36) == uint32(@serial[b]+2) and
+                uint32(@serial[b]+9) == uint32(@serial[b]+20) and
+                for any q in (1..#query) : (
+                  @query[q] > @serial[b] and @query[q]-@serial[b] < 64 and
+                  @prefix == pe.rva_to_offset(uint32(@query[q]+6)-pe.image_base) and
+                  @route == pe.rva_to_offset(uint32(@query[q]+11)-pe.image_base)
+                )
+              )
+            )
+        }
+  - id: x86-rivalgaming-query-request
+    desc: Requests computed RivalGaming query
+    crit: component
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule x86_rivalgaming_query_request {
+          strings:
+            $left = "cf.rival" ascii
+            $right = "gaming.com" ascii
+            $query = { 6A 00 8B C7 50 68 ?? ?? ?? ?? B8 ?? ?? ?? ?? BB ?? ?? ?? ?? 8D BD ?? ?? ?? ?? E8 ?? ?? ?? ?? }
+            $host = { 68 ?? ?? ?? ?? 68 ?? ?? ?? ?? 68 ?? ?? ?? ?? 68 04 01 00 00 8D 85 ?? ?? ?? ?? 50 E8 ?? ?? ?? ?? }
+            $request = { FF 75 ?? 8D 45 ?? 50 8B C7 50 8D 85 ?? ?? ?? ?? 50 8D 5D ?? E8 ?? ?? ?? ?? }
+            $send = { 68 ?? ?? ?? ?? 50 FF 15 ?? ?? ?? ?? 57 57 6A FF 57 50 89 45 F4 FF 15 ?? ?? ?? ?? }
+          condition:
+            for any q in (1..#query) : (
+              for any h in (1..#host) : (
+                @host[h] > @query[q] and @host[h]-@query[q] < 128 and
+                @right == pe.rva_to_offset(uint32(@host[h]+1)-pe.image_base) and
+                @left == pe.rva_to_offset(uint32(@host[h]+6)-pe.image_base) and
+                for any r in (1..#request) : (
+                  @request[r] > @host[h] and @request[r]-@host[h] < 128 and
+                  uint32(@host[h]+22) == uint32(@request[r]+12) and
+                  for any t in (1..#send) : (
+                    @send[t] >= @request[r]+25+int32(@request[r]+21) and
+                    @send[t]-(@request[r]+25+int32(@request[r]+21)) < 256 and
+                    uint32(@send[t]+8) == pe.image_base + pe.import_rva("wininet.dll", "HttpOpenRequestA") and
+                    uint32(@send[t]+23) == pe.image_base + pe.import_rva("wininet.dll", "HttpSendRequestA")
+                  )
+                )
+              )
+            )
+        }
+composite_rules:
+  - id: x86-rivalgaming-computed-query-get
+    desc: Sends computed query to RivalGaming host
+    crit: suspicious
+    conf: 0.97
+    near_bytes: 512
+    all:
+      - id: x86-rivalgaming-query-dataflow
+      - id: x86-rivalgaming-query-request

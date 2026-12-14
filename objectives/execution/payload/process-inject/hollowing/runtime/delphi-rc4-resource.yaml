@@ -1,0 +1,71 @@
+defaults:
+  for: [pe]
+  platforms: [windows]
+  arch: [x86]
+traits:
+  - id: delphi-rc4-resource-suspended-create
+    desc: Decodes resource into suspended process
+    crit: suspicious
+    conf: 0.98
+    # The resolved ciphertext is CreateProcessA for this RC4 key. The shared
+    # decoder call, API pointer and relative target connect resource decoding
+    # with the suspended-process creation sequence.
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule delphi_rc4_resource_suspended_create {
+          strings:
+            $name = { 18 07 5C 09 46 C1 D8 23 5B 9D C5 09 6D 3F }
+            $resolve = { B8 ?? ?? ?? ?? E8 ?? ?? ?? ?? 8B 45 ?? E8 ?? ?? ?? ?? 50 53 FF 16 A3 ?? ?? ?? ?? }
+            $resource = { A1 ?? ?? ?? ?? E8 ?? ?? ?? ?? 8B 55 ?? B8 ?? ?? ?? ?? E8 ?? ?? ?? ?? 6A 00 B8 ?? ?? ?? ?? E8 ?? ?? ?? ?? 50 8D 45 ?? E8 ?? ?? ?? ?? 8B 55 ?? 33 C9 58 E8 ?? ?? ?? ?? }
+            $spawn = { 6A 04 6A 00 6A 00 6A 00 8B 45 ?? E8 ?? ?? ?? ?? 50 8B 45 ?? E8 ?? ?? ?? ?? 50 A1 ?? ?? ?? ?? 8B 00 FF D0 }
+          condition:
+            for any r in (1..#resolve) : (
+              @name == pe.rva_to_offset(uint32(@resolve[r]+1)-pe.image_base) and
+              for any d in (1..#resource) : (
+                @resolve[r]+10+int32(@resolve[r]+6) == @resource[d]+10+int32(@resource[d]+6) and
+                uint32(@resource[d]+1) == uint32(@resource[d]+14) and
+                uint32(@resource[d]+1) == uint32(@resource[d]+26) and
+                for any p in (1..#spawn) : (
+                  uint32(@resource[d]+55+int32(@resource[d]+51)) == 0x81ec8b55 and
+                  @spawn[p] >= @resource[d]+55+int32(@resource[d]+51) and
+                  @spawn[p]-(@resource[d]+55+int32(@resource[d]+51)) < 160 and
+                  uint32(@resolve[r]+23) == uint32(pe.rva_to_offset(uint32(@spawn[p]+27)-pe.image_base))
+                )
+              )
+            )
+        }
+  - id: delphi-rc4-resolved-remote-pe-write
+    desc: Writes PE headers into remote process
+    crit: suspicious
+    conf: 0.98
+    # The ciphertext resolves to WriteProcessMemory; its saved pointer is
+    # dereferenced by the call that supplies PE SizeOfHeaders and image bytes.
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule delphi_rc4_resolved_remote_pe_write {
+          strings:
+            $name = { 0C 07 50 1C 57 F4 FA 3E 57 9B D3 09 53 1B F2 B4 17 CB }
+            $resolve = { B8 ?? ?? ?? ?? E8 ?? ?? ?? ?? 8B 45 ?? E8 ?? ?? ?? ?? 50 53 FF 16 A3 ?? ?? ?? ?? }
+            $write = { 8B 45 ?? 8B 40 54 50 8B 45 ?? 50 8B 45 ?? 50 8B 45 ?? 50 A1 ?? ?? ?? ?? 8B 00 FF D0 }
+          condition:
+            for any r in (1..#resolve) : (
+              @name == pe.rva_to_offset(uint32(@resolve[r]+1)-pe.image_base) and
+              for any w in (1..#write) : (
+                uint32(@resolve[r]+23) == uint32(pe.rva_to_offset(uint32(@write[w]+20)-pe.image_base))
+              )
+            )
+        }
+composite_rules:
+  - id: delphi-rc4-resource-process-hollowing
+    desc: RC4 resource loaded by process hollowing
+    crit: hostile
+    conf: 0.99
+    attack: T1027,T1140,T1055.012
+    near_bytes: 8192
+    all:
+      - id: delphi-rc4-resource-suspended-create
+      - id: delphi-rc4-resolved-remote-pe-write

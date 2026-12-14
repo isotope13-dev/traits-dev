@@ -1,0 +1,62 @@
+defaults:
+  for: [pe]
+  platforms: [windows]
+  arch: [x86]
+traits:
+  - id: x86-entry-xor-loop-dispatch
+    desc: Entry XOR loop dispatches into output
+    crit: component
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule x86_entry_xor_loop_dispatch {
+          strings:
+            $setup = { BB ?? ?? ?? ?? 52 BE ?? ?? ?? ?? B8 ?? ?? ?? ?? BA ?? ?? ?? ?? 0F AF F2 81 C6 ?? ?? ?? ?? E8 ?? ?? ?? ?? }
+            $xor = { 8B 16 81 F2 ?? ?? ?? ?? 89 10 81 C0 04 00 00 00 83 EB 04 83 C6 04 83 FB 00 74 02 EB E3 C3 }
+            $jump = { B8 ?? ?? ?? ?? 05 ?? ?? ?? ?? 50 C3 }
+          condition:
+            for any a in (1..#setup) : (
+              @setup[a] == pe.entry_point + 3 and
+              for any x in (1..#xor) : (
+                @xor[x] == @setup[a]+35+int32(@setup[a]+31) and
+                for any j in (1..#jump) : (
+                  @jump[j] > @setup[a] and @jump[j]-@setup[a] < 512 and
+                  uint32(@jump[j]+1)+uint32(@jump[j]+6) >= uint32(@setup[a]+12) and
+                  uint32(@jump[j]+1)+uint32(@jump[j]+6) < uint32(@setup[a]+12)+uint32(@setup[a]+1)
+                )
+              )
+            )
+        }
+  - id: x86-entry-resource-zero-fill-xor-setup
+    desc: Entry XOR setup targets resource zero-fill
+    crit: component
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule x86_entry_resource_zero_fill_xor_setup {
+          strings:
+            $setup = { BB ?? ?? ?? ?? 52 BE ?? ?? ?? ?? B8 ?? ?? ?? ?? BA ?? ?? ?? ?? 0F AF F2 81 C6 ?? ?? ?? ?? E8 ?? ?? ?? ?? }
+          condition:
+            for any a in (1..#setup) : (
+              @setup[a] == pe.entry_point + 3 and
+              for any s in (0..pe.number_of_sections-1) : (
+                pe.sections[s].name == ".rsrc" and
+                pe.sections[s].characteristics & 0xa0000000 == 0xa0000000 and
+                uint32(@setup[a]+7)*uint32(@setup[a]+17)+uint32(@setup[a]+26) >= pe.image_base+pe.sections[s].virtual_address and
+                uint32(@setup[a]+7)*uint32(@setup[a]+17)+uint32(@setup[a]+26)+uint32(@setup[a]+1) <= pe.image_base+pe.sections[s].virtual_address+pe.sections[s].raw_data_size and
+                uint32(@setup[a]+12) >= pe.image_base+pe.sections[s].virtual_address+pe.sections[s].raw_data_size and
+                uint32(@setup[a]+12)+uint32(@setup[a]+1) <= pe.image_base+pe.sections[s].virtual_address+pe.sections[s].virtual_size
+              )
+            )
+        }
+composite_rules:
+  - id: x86-resource-xor-zero-fill-dispatch
+    desc: Decodes resource bytes and jumps into them
+    crit: suspicious
+    conf: 0.98
+    near_bytes: 512
+    all:
+      - id: x86-entry-xor-loop-dispatch
+      - id: x86-entry-resource-zero-fill-xor-setup

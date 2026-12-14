@@ -1,0 +1,43 @@
+defaults:
+  for: [pe]
+  platforms: [windows]
+  arch: [x86]
+traits:
+  - id: x86-registry-hardware-checksum-builder
+    desc: Builds checksum from hardware properties
+    crit: notable
+    conf: 0.97
+    # The call edges tie the BIOS/CPU registry reads to a checksum builder and
+    # the caller's output buffer. The rule does not assert network delivery.
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule x86_registry_hardware_checksum_builder {
+          strings:
+            $bios = "HARDWARE\\DESCRIPTION\\System\\BIOS" ascii
+            $cpu = "HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0" ascii
+            $br = { 68 ?? ?? ?? ?? 68 02 00 00 80 89 BD ?? ?? ?? ?? FF 15 ?? ?? ?? ?? }
+            $cr = { 68 ?? ?? ?? ?? 68 02 00 00 80 FF 15 ?? ?? ?? ?? }
+            $bridge = { 8D 85 ?? ?? ?? ?? 50 E8 ?? ?? ?? ?? 8D 85 ?? ?? ?? ?? 50 E8 ?? ?? ?? ?? 50 52 68 ?? ?? ?? ?? 6A 40 56 }
+            $caller = { 8D B5 ?? ?? ?? ?? E8 ?? ?? ?? ?? 8B C6 50 68 ?? ?? ?? ?? }
+          condition:
+            for any b in (1..#br) : (
+              @bios == pe.rva_to_offset(uint32(@br[b]+1)-pe.image_base) and
+              uint32(@br[b]+18) == pe.image_base + pe.import_rva("advapi32.dll", "RegCreateKeyA") and
+              for any c in (1..#cr) : (
+                @cpu == pe.rva_to_offset(uint32(@cr[c]+1)-pe.image_base) and
+                @cr[c] > @br[b] and @cr[c]-@br[b] < 256 and
+                for any h in (1..#bridge) : (
+                  uint32(@bridge[h]+12+int32(@bridge[h]+8)) == 0x246c8d55 and
+                  @br[b] >= @bridge[h]+12+int32(@bridge[h]+8) and
+                  @br[b]-(@bridge[h]+12+int32(@bridge[h]+8)) < 512 and
+                  for any k in (1..#caller) : (
+                    uint32(@caller[k]+11+int32(@caller[k]+7)) == 0x81ec8b55 and
+                    @bridge[h] >= @caller[k]+11+int32(@caller[k]+7) and
+                    @bridge[h]-(@caller[k]+11+int32(@caller[k]+7)) < 128
+                  )
+                )
+              )
+            )
+        }
