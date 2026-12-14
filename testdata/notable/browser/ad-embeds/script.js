@@ -1,0 +1,1 @@
+document.write("<script src='http://link.link.ru/show?squareid=68206&showtype=10&cat_id=1&tar_id=1&r="+LinkRuRND+"&ref="+escape(document.referrer)+"&url="+escape(window.location.href)+"' language=\"Javascript\"> </s"+"cript>");
