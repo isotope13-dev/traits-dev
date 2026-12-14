@@ -1,0 +1,94 @@
+defaults:
+  for: [powershell]
+  platforms: [windows, unix]
+  crit: notable
+
+traits:
+  - id: powershell-marked-text-base64-decode
+    desc: Decodes Base64 extracted from marked text
+    if:
+      type: tree-sitter
+      query: |
+        (statement_list
+          (pipeline (assignment_expression
+            (left_assignment_expression) @page
+            (assignement_operator "=")
+            (pipeline) @read))
+          . (pipeline (assignment_expression
+            (left_assignment_expression) @encoded
+            (assignement_operator "=")
+            (pipeline (pipeline_chain (_ (_ (_ (_ (_ (_ (_ (_ (_ (member_access
+              (invokation_expression (type_literal) @regex_type (member_name) @match_method
+                (argument_list (argument_expression_list
+                  . (argument_expression) @page_input . (argument_expression) @pattern .)))
+              (member_name) @match_value))))))))))))))
+          . (pipeline (assignment_expression
+            (left_assignment_expression) @normal_output
+            (assignement_operator "=")
+            (pipeline (pipeline_chain (_ (_ (_ (_ (_ (_ (_ (_ (_ (invokation_expression (variable) @normal_input (member_name) @replace_method))))))))))))))?
+          . (pipeline (assignment_expression
+            (left_assignment_expression)
+            (assignement_operator "=")
+            (pipeline (pipeline_chain (_ (_ (_ (_ (_ (_ (_ (_ (_ (invokation_expression (type_literal) @convert_type (member_name) @decode_method
+              (argument_list (argument_expression_list . (argument_expression) @base64_input .))) @evidence)))))))))))))
+          (#match? @page "^\\$[A-Za-z_]\\w*$")
+          (#match? @read "(?i)^(?:(?:Get-Content|gc)\\b[^\\r\\n;]{1,200}-Raw\\b|\\[(?:System\\.)?IO\\.File\\]\\s*::\\s*ReadAllText\\s*\\(|\\(\\s*(?:Invoke-WebRequest|iwr)\\b[^\\r\\n;]{1,250}\\)\\s*\\.\\s*Content\\s*$)")
+          (#eq? @page @page_input)
+          (#match? @regex_type "(?i)^\\[(?:System\\.Text\\.RegularExpressions\\.)?regex\\]$")
+          (#match? @match_method "(?i)^Match$")
+          (#match? @match_value "(?i)^Value$")
+          (#match? @pattern "^[\\x22'][^\\r\\n]{0,128}\\(\\?<=[^\\r\\n]{1,128}\\(\\?=[^\\r\\n]{1,128}[\\x22']$")
+          (#eq? @normal_output @normal_input)
+          (#match? @replace_method "(?i)^Replace$")
+          (#eq? @encoded @base64_input)
+          (#match? @convert_type "(?i)^\\[(System\\.)?Convert\\]$")
+          (#match? @decode_method "(?i)^FromBase64String$"))
+
+  - id: powershell-base64-result-eval
+    desc: Evaluates text from a Base64 decode
+    if:
+      type: tree-sitter
+      query: |
+        (statement_list
+          (pipeline (assignment_expression
+            (left_assignment_expression) @bytes
+            (assignement_operator "=")
+            (pipeline (pipeline_chain (_ (_ (_ (_ (_ (_ (_ (_ (_ (invokation_expression (type_literal) @convert_type (member_name) @decode_method
+              (argument_list (argument_expression_list . (argument_expression) .))) @evidence)))))))))))))
+          . (pipeline (assignment_expression
+            (left_assignment_expression) @decoded
+            (assignement_operator "=")
+            (pipeline (pipeline_chain (_ (_ (_ (_ (_ (_ (_ (_ (_ (invokation_expression
+              (member_access (type_literal) @encoding_type (member_name) @encoding)
+              (member_name) @get_string
+              (argument_list (argument_expression_list . (argument_expression) @byte_input .))))))))))))))))
+          . [
+            (pipeline (pipeline_chain (command (command_name) @eval
+           (command_elements . (command_argument_sep)
+             . (array_literal_expression (unary_expression (variable))) @eval_input .))))
+            (if_statement (statement_block (statement_list . (pipeline (pipeline_chain (command (command_name) @eval
+           (command_elements . (command_argument_sep)
+             . (array_literal_expression (unary_expression (variable))) @eval_input .)))) .)))
+          ]
+          (#match? @convert_type "(?i)^\\[(System\\.)?Convert\\]$")
+          (#match? @decode_method "(?i)^FromBase64String$")
+          (#eq? @bytes @byte_input)
+          (#match? @encoding_type "(?i)^\\[(System\\.)?Text\\.Encoding\\]$")
+          (#match? @encoding "(?i)^(UTF8|Unicode|ASCII)$")
+          (#match? @get_string "(?i)^GetString$")
+          (#eq? @decoded @eval_input)
+          (#match? @eval "(?i)^(iex|Invoke-Expression)$"))
+
+composite_rules:
+  # Both legs bind variables in adjacent statements. Their evidence is the same
+  # FromBase64String invocation, which prevents joining unrelated decode chains.
+  - id: powershell-marked-text-base64-eval
+    desc: Evaluates Base64 extracted from marked text
+    crit: suspicious
+    conf: 0.98
+    attack: T1140,T1059.001
+    scope: leaf
+    near_bytes: 1
+    all:
+      - id: powershell-marked-text-base64-decode
+      - id: powershell-base64-result-eval
