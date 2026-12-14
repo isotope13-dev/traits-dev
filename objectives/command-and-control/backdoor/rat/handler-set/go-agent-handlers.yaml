@@ -1,0 +1,163 @@
+# Command handler names of a Go remote agent, as they appear in its dispatch
+# table (source) and in the pclntab of a built agent. Remote management tools
+# share the breadth: shell, files, screen, input, tunnels. None of them
+# intercepts traffic, reads other processes' memory, logs keystrokes, or
+# pulls browsing history. Capability-trimmed builds keep only a subset, so
+# the composites count roles instead of requiring each one.
+defaults:
+  platforms: [unix, windows]
+  for: [go, elf, macho, pe]
+  attack: T1059
+  conf: 0.9
+
+traits:
+  - id: traffic-intercept-handler
+    desc: Agent handler runs traffic interception
+    crit: notable
+    attack: T1557
+    if:
+      type: text
+      regex: '\bhandleMitm(Start|Traffic|Data)\b'
+
+  - id: process-memory-read-handler
+    desc: Agent handler reads process memory
+    crit: notable
+    attack: T1005
+    if:
+      type: text
+      regex: '\bhandle(Debug)?ReadMem(ory)?\b'
+
+  - id: keystroke-capture-handler
+    desc: Agent handler returns captured keystrokes
+    crit: notable
+    attack: T1056.001
+    if:
+      type: text
+      regex: '\bhandle(Keylog|Keystrokes?|KeypressWindow)[A-Za-z]{0,8}\b'
+
+  - id: browser-history-reader
+    desc: Function reads a browser's visit history
+    crit: notable
+    attack: T1217
+    if:
+      type: text
+      regex: '\b(read|collect|dump)(Chrome|Firefox|Browser)History\b'
+
+  - id: remote-exec-handler
+    desc: Agent handler runs commands
+    crit: component
+    if:
+      type: text
+      regex: '\bhandle(Exec|ShellPTY|ProcStart)\b'
+
+  - id: tunnel-handler
+    desc: Agent handler opens a tunnel or forward
+    crit: component
+    attack: T1090
+    if:
+      type: text
+      regex: '\bhandle(Socks5Start|TunnelOpen|PortForward)\b'
+
+  - id: port-scan-handler
+    desc: Agent handler scans ports
+    crit: component
+    attack: T1046
+    if:
+      type: text
+      word: handlePortScan
+
+  - id: input-injection-handler
+    desc: Agent handler injects keys or pointer input
+    crit: component
+    if:
+      type: text
+      regex: '\bhandle(KeyCombo|PointerClick|PointerDrag|TextInput)\b'
+
+  - id: screen-capture-handler
+    desc: Agent handler captures or streams the screen
+    crit: component
+    attack: T1113
+    if:
+      type: text
+      regex: '\bhandle(Capture|StreamBegin|ScreenCapture|Screenshot)\b'
+
+  - id: clipboard-read-handler
+    desc: Agent handler reads the clipboard
+    crit: component
+    attack: T1115
+    if:
+      type: text
+      regex: '\bhandleClipboard(Read|Get)\b'
+
+  - id: file-search-handler
+    desc: Agent handler searches files
+    crit: component
+    attack: T1083
+    if:
+      type: text
+      word: handleFileSearch
+
+  - id: self-update-handler
+    desc: Agent handler replaces its own binary
+    crit: component
+    if:
+      type: text
+      regex: '\bhandle(Agent|Self)Update\b'
+
+  # The operator side of the same task: a server route that tells an agent
+  # to intercept or sniff traffic on the host it runs on.
+  - id: operator-agent-intercept-route
+    desc: Operator API starts agent traffic interception
+    crit: suspicious
+    attack: T1557,T1040
+    if:
+      type: text
+      regex: '\bhandleAgent(Mitm|Sniff)(Start)?\b'
+
+composite_rules:
+  - id: intrusive-collection-handler
+    desc: Agent handler intercepts, reads memory, or logs input
+    crit: notable
+    any:
+      - id: traffic-intercept-handler
+      - id: process-memory-read-handler
+      - id: keystroke-capture-handler
+      - id: browser-history-reader
+
+  - id: remote-control-handler-breadth
+    desc: Agent handlers span four or more remote-control roles
+    crit: notable
+    any:
+      - id: remote-exec-handler
+      - id: tunnel-handler
+      - id: port-scan-handler
+      - id: input-injection-handler
+      - id: screen-capture-handler
+      - id: clipboard-read-handler
+      - id: file-search-handler
+      - id: self-update-handler
+    needs: 4
+
+  - id: remote-agent-intrusive-handlers
+    desc: Remote control agent also intercepts traffic, reads memory, or logs input
+    crit: hostile
+    conf: 0.95
+    attack: T1059,T1557,T1005,T1056.001
+    all:
+      - id: intrusive-collection-handler
+      - id: remote-control-handler-breadth
+
+  # The memory-read handler beside the primitive that implements it: ptrace
+  # or /proc/<pid>/mem on Unix, ReadProcessMemory on Windows. Debuggers do
+  # this too, but they do not take the target from a remote agent's task.
+  - id: agent-process-memory-reader
+    desc: Agent handler attaches to processes and reads their memory
+    crit: suspicious
+    conf: 0.92
+    attack: T1005
+    all:
+      - id: process-memory-read-handler
+    any:
+      - id: micro-behaviors/process/attach/debugger::go-ptrace-attach
+      - id: micro-behaviors/fs/proc/memory::process-variable-pid-mem
+      - id: micro-behaviors/mem/read/cross-process::read-process-memory-go-source
