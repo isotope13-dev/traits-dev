@@ -1,6 +1,5 @@
 'use strict';
-// Builders that present outgoing payment requests and product cards as sent
-// by WhatsApp's own system account whenever the caller omits a party.
+// Builders use WhatsApp's system JID when the caller omits a party.
 function buildPaymentRequest(data) {
   return {
     requestPaymentMessage: {
