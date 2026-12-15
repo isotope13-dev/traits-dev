@@ -1,0 +1,47 @@
+# PE carrying an RT_RCDATA resource that begins with a valid BMP image header
+# followed by a large high-entropy payload appended past the BMP bfSize.
+defaults:
+  platforms: [windows]
+  for: [pe, dll]
+  attack: T1027.003
+
+traits:
+  - id: rcdata-bmp-appended-high-entropy-trailer
+    desc: RT_RCDATA BMP has large high-entropy trailer
+    crit: suspicious
+    conf: 0.98
+    if:
+      type: yara
+      source: |
+        import "pe"
+        import "math"
+        rule rcdata_bmp_appended_high_entropy_trailer {
+          condition:
+            pe.is_pe and pe.number_of_resources <= 256 and
+            for any r in pe.resources : (
+              r.type == 10 and
+              r.length >= 32768 and
+              r.offset + r.length <= filesize and
+              uint16(r.offset) == 0x4d42 and
+              uint32(r.offset + 14) == 40 and
+              uint32(r.offset + 2) >= 54 and
+              r.length > uint32(r.offset + 2) + 16384 and
+              math.entropy(
+                r.offset + uint32(r.offset + 2),
+                r.length - uint32(r.offset + 2)
+              ) >= 5.5
+            )
+        }
+
+composite_rules:
+  - id: unsigned-rcdata-bmp-trailer-loader
+    desc: Unsigned PE hides high-entropy payload trailer inside RT_RCDATA BMP
+    crit: hostile
+    conf: 0.97
+    all:
+      - id: rcdata-bmp-appended-high-entropy-trailer
+      - id: micro-behaviors/data/embedded/payload/resource/native-api::pe-resource-full-extraction
+      - id: metadata/binary/instruction/call::push-40-1000-near-or-indirect-call
+      - id: metadata/signature/absent::unsigned-no-certificate-directory
+    unless:
+      - id: metadata/signature/verified/
