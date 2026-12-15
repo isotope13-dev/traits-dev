@@ -1,0 +1,69 @@
+defaults:
+  platforms: [windows]
+  for: [pe]
+  arch: [x86]
+  attack: T1027,T1140,T1620
+
+traits:
+  - id: x86-arithmetic-buffer-write-and-call
+    desc: Arithmetic buffer write and indirect call
+    crit: notable
+    conf: 0.98
+    # Bind the copied destination, arithmetic write, protection change and
+    # argument passed to the indirect-call helper to the same global pointer.
+    if:
+      type: yara
+      source: |
+        rule x86_arithmetic_decoded_buffer_call {
+          strings:
+            $init = { C7 05 ?? ?? ?? ?? ?? ?? ?? ?? [0-48] C7 45 E4 ?? ?? ?? ?? }
+            $copy = { 68 ?? ?? ?? ?? 8B 45 E4 50 8B 0D ?? ?? ?? ?? 51 E8 ?? ?? ?? ?? }
+            $add = { 8B 15 ?? ?? ?? ?? 81 C2 ?? ?? ?? ?? 89 15 ?? ?? ?? ?? A1 ?? ?? ?? ?? 03 45 F0 8B 0D ?? ?? ?? ?? 89 88 ?? ?? ?? ?? }
+            $dispatch = { A1 ?? ?? ?? ?? 50 E8 ?? ?? ?? ?? 83 C4 08 }
+            $callarg = { 8B 45 08 89 45 EC [0-64] 8B 75 EC [0-20] FF D6 C3 }
+          condition:
+            for any i in (1..#init) : (
+              for any c in (1..#copy) : (
+                @copy[c] > @init[i] and @copy[c] - @init[i] < 256 and
+                uint32(@init[i] + 2) == uint32(@copy[c] + 11) and
+                for any a in (1..#add) : (
+                  uint32(@init[i] + 2) == uint32(@add[a] + 19) and
+                  uint32(@add[a] + 2) == uint32(@add[a] + 14) and
+                  for any d in (1..#dispatch) : (
+                    uint32(@init[i] + 2) == uint32(@dispatch[d] + 1) and
+                    for any h in (1..#callarg) : (
+                      @callarg[h] >= @dispatch[d] + 11 + int32(@dispatch[d] + 7) and
+                      @callarg[h] < @dispatch[d] + 11 + int32(@dispatch[d] + 7) + 1024
+                    )
+                  )
+                )
+              )
+            )
+        }
+  - id: x86-copied-buffer-virtual-protect
+    desc: Copied buffer passed to VirtualProtect
+    crit: notable
+    conf: 0.98
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule x86_copied_buffer_virtual_protect {
+          strings:
+            $init = { C7 05 ?? ?? ?? ?? ?? ?? ?? ?? [0-48] C7 45 E4 ?? ?? ?? ?? }
+            $protect = { 68 ?? ?? ?? ?? A1 ?? ?? ?? ?? 50 0F B6 0D ?? ?? ?? ?? 51 8B 15 ?? ?? ?? ?? 52 FF 15 ?? ?? ?? ?? }
+          condition:
+            for any i in (1..#init) : (for any p in (1..#protect) : (
+              uint32(@init[i] + 2) == uint32(@protect[p] + 21) and
+              uint32(@protect[p] + 28) == pe.image_base + pe.import_rva("KERNEL32.dll", "VirtualProtect")
+            ))
+        }
+
+composite_rules:
+  - id: x86-arithmetic-decoded-buffer-call
+    desc: Arithmetic-decoded memory buffer executed as code
+    crit: hostile
+    conf: 0.98
+    all:
+      - id: x86-arithmetic-buffer-write-and-call
+      - id: x86-copied-buffer-virtual-protect

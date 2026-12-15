@@ -1,0 +1,38 @@
+# A compact bitstream decoder is the entry point in a large high-entropy
+# executable .boot section. A broken NVIDIA signature is separate evidence.
+defaults:
+  platforms: [windows]
+  for: [pe]
+  arch: [x86]
+traits:
+  - id: x86-boot-bitstream-unpacker
+    desc: Boot section bitstream unpacker
+    crit: suspicious
+    conf: 0.97
+    if:
+      type: yara
+      source: |
+        import "pe"
+        import "math"
+        rule x86_boot_bitstream_unpacker {
+          strings:
+            $entry = { E8 ?? ?? ?? ?? 53 89 E3 53 8B 73 08 8B 7B 10 FC B2 80 8A 06 46 88 07 47 }
+            $bits = { 00 D2 75 05 8A 16 46 10 D2 73 ?? 00 D2 75 05 8A 16 46 10 D2 }
+          condition:
+            $entry at pe.entry_point and $bits in (pe.entry_point..pe.entry_point + 256) and
+            for any s in pe.sections : (
+              s.name == ".boot" and s.raw_data_size >= 65536 and
+              pe.entry_point >= s.raw_data_offset and
+              pe.entry_point < s.raw_data_offset + s.raw_data_size and
+              math.entropy(s.raw_data_offset, s.raw_data_size) > 7.8
+            )
+        }
+composite_rules:
+  - id: tampered-nvidia-boot-unpacker
+    desc: Bitstream unpacker with tampered NVIDIA signature
+    crit: hostile
+    conf: 0.98
+    all:
+      - id: x86-boot-bitstream-unpacker
+      - id: metadata/signature/certificate/integrity::pe-signature-digest-mismatch
+      - id: metadata/signature/invalid/tampered/signer::nvidia-corporation

@@ -1,0 +1,58 @@
+defaults:
+  platforms: [windows]
+  for: [pe]
+  arch: [x86]
+  attack: T1027,T1140
+
+traits:
+  - id: stockobject-rwx-allocation-stub
+    desc: Stub resolves and requests RWX memory
+    crit: notable
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule stockobject_rwx_allocation_stub {
+          strings:
+            $alloc = { C7 45 FC 40 00 00 00 [0-55] FF 75 FC 68 01 30 00 00 FF 0C 24 FF 75 E8 FF 75 F4 FF 35 ?? ?? ?? ?? 59 FF D1 }
+            $name = "VirtualAlloc" ascii
+            $decoy = "GetStockObject" ascii
+          condition:
+            pe.is_pe and $name and $decoy and
+            for any i in (1..#alloc) : (
+              @alloc[i] < pe.entry_point and pe.entry_point - @alloc[i] < 4096
+            )
+        }
+  - id: padded-xor-buffer-handoff-stub
+    desc: Padded stub transforms buffer and hands off
+    crit: notable
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule padded_xor_buffer_handoff_stub {
+          strings:
+            $transform = { 31 0D ?? ?? ?? ?? A1 ?? ?? ?? ?? BA 41 B3 00 00 BA 41 B3 00 00 }
+            $handoff = { 55 8B EC 33 E4 03 25 ?? ?? ?? ?? 58 8B E8 [0-100] FF E2 }
+            $gate = { FF 15 ?? ?? ?? ?? 83 F8 02 74 07 33 C0 E9 ?? ?? ?? ?? }
+          condition:
+            pe.is_pe and
+            for any i in (1..#transform) : (
+              @transform[i] < pe.entry_point and pe.entry_point - @transform[i] < 4096
+            ) and
+            for any j in (1..#handoff) : (
+              @handoff[j] < pe.entry_point and pe.entry_point - @handoff[j] < 4096
+            ) and
+            for any k in (1..#gate) : (
+              @gate[k] >= pe.entry_point and @gate[k] - pe.entry_point < 4096
+            )
+        }
+
+composite_rules:
+  - id: stockobject-padded-memory-loader
+    desc: Padded x86 stub prepares transformed RWX handoff
+    crit: hostile
+    conf: 0.98
+    all:
+      - id: stockobject-rwx-allocation-stub
+      - id: padded-xor-buffer-handoff-stub

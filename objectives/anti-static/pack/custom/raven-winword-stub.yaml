@@ -1,0 +1,44 @@
+# The entry stub uses a call/pop image-base calculation in a writable .raven
+# section, while the original .text is high entropy and not executable.
+defaults:
+  platforms: [windows]
+  for: [pe]
+  arch: [x86]
+traits:
+  - id: raven-entry-encrypted-text-stub
+    desc: Raven entry stub and opaque text section
+    crit: suspicious
+    conf: 0.98
+    if:
+      type: yara
+      source: |
+        import "pe"
+        import "math"
+        rule raven_entry_encrypted_text_stub {
+          strings:
+            $entry = { 60 E8 ?? ?? ?? ?? EB 33 87 DB 90 }
+            $pc = { 8B 2C 24 81 ED ?? ?? ?? ?? C3 }
+          condition:
+            $entry at pe.entry_point and
+            $pc at (pe.entry_point + 6 + uint32(pe.entry_point + 2)) and
+            for any s in pe.sections : (
+              s.name == ".raven" and pe.entry_point >= s.raw_data_offset and
+              pe.entry_point < s.raw_data_offset + s.raw_data_size and
+              s.characteristics & 0x80000000 != 0
+            ) and
+            for any t in pe.sections : (
+              t.name == ".text" and t.raw_data_size >= 8192 and
+              math.entropy(t.raw_data_offset, t.raw_data_size) > 7.8 and
+              t.characteristics & 0x20000000 == 0
+            )
+        }
+composite_rules:
+  - id: raven-packed-winword-identity
+    desc: Raven packed loader claims Word identity
+    crit: hostile
+    conf: 0.98
+    all:
+      - id: raven-entry-encrypted-text-stub
+      - id: metadata/binary/provenance/version-info/vendor-claim::pe-version-original-filename-winword
+      - id: objectives/evasion/masquerade/version-resource/office-suite::microsoft-office-word-string
+      - id: metadata/signature/absent::unsigned-missing-signature-record

@@ -1,0 +1,109 @@
+defaults:
+  platforms: [windows]
+  for: [pe]
+  arch: [x86]
+  attack: T1027,T1140
+
+traits:
+  - id: x86-tea-call-each-block
+    desc: x86 TEA rounds over eight-byte blocks
+    crit: notable
+    if:
+      type: yara
+      source: |
+        rule x86_tea_call_each_block {
+          strings:
+            $init = { BB 20 37 EF C6 [0-16] C7 45 ?? 20 00 00 00 }
+            $delta = { 81 C3 47 86 C8 61 2B F8 FF 4D ?? }
+            $blocks = { FF 74 24 14 56 E8 ?? ?? ?? ?? 83 C6 08 4F 75 ?? }
+          condition:
+            for any i in (1..#init) : (
+              for any d in (1..#delta) : (
+                @delta[d] > @init[i] and @delta[d]-@init[i] < 256 and
+                for any b in (1..#blocks) : (@blocks[b] > @delta[d] and @blocks[b]-@delta[d] < 128)
+              )
+            )
+        }
+  - id: x86-copy-protect-offset-buffer-call
+    desc: x86 copies and calls protected buffer offset
+    crit: notable
+    if:
+      type: yara
+      source: |
+        rule x86_copy_protect_offset_buffer_call {
+          strings:
+            $copy = { 8B 0D ?? ?? ?? ?? 8A 8C 01 ?? ?? ?? ?? 8B 15 ?? ?? ?? ?? 88 0C 02 }
+            $dispatch = { FF 15 ?? ?? ?? ?? C3 81 05 ?? ?? ?? ?? ?? ?? ?? ?? C3 }
+            $protect = { 6A 40 FF 35 ?? ?? ?? ?? A3 ?? ?? ?? ?? FF 35 ?? ?? ?? ?? FF D0 }
+          condition:
+            for any c in (1..#copy) : (
+              for any d in (1..#dispatch) : (
+                uint32(@copy[c]+15) == uint32(@dispatch[d]+2) and
+                uint32(@dispatch[d]+2) == uint32(@dispatch[d]+9) and
+                @dispatch[d] > @copy[c] and @dispatch[d]-@copy[c] < 64 and
+                for any p in (1..#protect) : (
+                  uint32(@copy[c]+15) == uint32(@protect[p]+15) and
+                  @protect[p] > @dispatch[d] and @protect[p]-@dispatch[d] < 2048
+                )
+              )
+            )
+        }
+  - id: x86-tea-32-round-buffer-loop
+    desc: x86 TEA rounds run over eight-byte blocks
+    crit: notable
+    if:
+      type: yara
+      source: |
+        rule x86_tea_32_round_buffer_loop {
+          strings:
+            $init = { C7 44 24 ?? 20 37 EF C6 C7 44 24 ?? B9 79 37 9E }
+            $rounds = { C7 44 24 ?? 20 00 00 00 57 8B FB C1 E7 04 }
+            $blocks = { 56 E8 ?? ?? ?? ?? 83 C6 08 83 EF 01 75 ?? }
+          condition:
+            for any i in (1..#init) : (
+              for any j in (1..#rounds) : (
+                @rounds[j] > @init[i] and @rounds[j]-@init[i] < 256 and
+                for any k in (1..#blocks) : (@blocks[k] > @rounds[j] and @blocks[k]-@rounds[j] < 1024)
+              )
+            )
+        }
+  - id: x86-copy-protect-global-buffer-jump
+    desc: x86 copies and dispatches protected buffer
+    crit: notable
+    if:
+      type: yara
+      source: |
+        rule x86_copy_protect_global_buffer_jump {
+          strings:
+            $copy = { 8B 0D ?? ?? ?? ?? A1 ?? ?? ?? ?? 8A 94 31 ?? ?? ?? ?? 88 14 30 }
+            $protect = { 8B 15 ?? ?? ?? ?? 51 52 A3 ?? ?? ?? ?? FF D0 }
+            $jump = { FF 25 ?? ?? ?? ?? }
+            $name = "WertualProtect" ascii
+          condition:
+            $name and for any c in (1..#copy) : (
+              for any p in (1..#protect) : (
+                uint32(@copy[c]+7) == uint32(@protect[p]+2) and
+                for any j in (1..#jump) : (
+                  uint32(@copy[c]+7) == uint32(@jump[j]+2) and
+                  @protect[p] < @copy[c] and @copy[c]-@protect[p] < 512
+                )
+              )
+            )
+        }
+
+composite_rules:
+  - id: x86-tea-decoded-buffer-offset-dispatch
+    desc: x86 loader TEA-decodes and calls protected buffer offset
+    crit: hostile
+    conf: 0.99
+    all:
+      - id: x86-tea-call-each-block
+      - id: x86-copy-protect-offset-buffer-call
+  - id: x86-tea-decoded-buffer-dispatch
+    desc: x86 loader TEA-decodes and dispatches protected buffer
+    crit: hostile
+    conf: 0.99
+    all:
+      - id: x86-tea-32-round-buffer-loop
+      - id: x86-copy-protect-global-buffer-jump
+      - id: metadata/binary/code/entropy::code-region-entropy-78

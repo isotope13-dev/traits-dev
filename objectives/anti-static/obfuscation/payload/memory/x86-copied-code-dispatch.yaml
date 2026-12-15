@@ -35,7 +35,43 @@ traits:
       type: hex
       section: .text
       pattern: '81 FA 00 10 00 00 73 78'
+  - id: x86-copied-pe-section-protection
+    desc: Copied code maps PE section protections
+    crit: notable
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule x86_copied_pe_section_protection {
+          strings:
+            $source = { 8D 0D ?? ?? ?? ?? 89 8C 24 D0 01 00 00 8B 8C 24 FC 01 00 00 }
+            $flags = { C7 85 78 FF FF FF 00 00 00 20 [0-64] C7 45 D4 00 00 00 80 [0-32] C7 85 50 FF FF FF 00 00 00 40 }
+            $protect = { 89 E2 89 5A 0C 89 7A 08 89 72 04 89 0A FF D0 83 EC 10 }
+          condition:
+            for any sec in (0..pe.number_of_sections-1) : (
+              pe.sections[sec].characteristics & 0x20000000 != 0 and
+              for any s in (1..#source) : (
+                uint32(@source[s]+2) >= pe.image_base+pe.sections[sec].virtual_address and
+                for any f in (1..#flags) : (
+                  @flags[f] >= pe.sections[sec].raw_data_offset and
+                  pe.image_base+pe.sections[sec].virtual_address+@flags[f]-pe.sections[sec].raw_data_offset >= uint32(@source[s]+2) and
+                  pe.image_base+pe.sections[sec].virtual_address+@flags[f]-pe.sections[sec].raw_data_offset-uint32(@source[s]+2) < 512 and
+                  for any p in (1..#protect) : (
+                    @protect[p] > @flags[f] and @protect[p]-@flags[f] < 4096
+                  )
+                )
+              )
+            )
+        }
 composite_rules:
+  - id: x86-copied-pe-section-mapper
+    desc: Self-copied x86 code maps PE section protections
+    crit: hostile
+    conf: 0.98
+    attack: T1027,T1620
+    all:
+      - id: x86-copy-code-page-indirect-call
+      - id: x86-copied-pe-section-protection
   - id: x86-copy-code-page-indirect-call
     desc: Copies code page and calls copied buffer
     crit: suspicious
