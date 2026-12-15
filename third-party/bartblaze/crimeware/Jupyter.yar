@@ -17,11 +17,15 @@ rule Jupyter
         malware_type = "BACKDOOR"
 
     strings:
-        $ = "var __addr__=" ascii wide
-        $ = "var __hwid__=" ascii wide
-        $ = "var __xkey__=" ascii wide
-        $ = "solarmarker.dat" ascii wide
+        $prefix_addr = "var __addr__=" ascii wide
+        $prefix_hwid = "var __hwid__=" ascii wide
+        $prefix_xkey = "var __xkey__=" ascii wide
+        $prefix_file = "solarmarker.dat" ascii wide
+        // Scanners embed the bare prefixes consecutively in pattern tables.
+        // One initialized value distinguishes configuration from that table;
+        // other variables may still be empty or initialized by expressions.
+        $initialized = /var __(addr|hwid|xkey)__=[ \t]{0,8}["'][^"'\r\n]{0,200}["']/ ascii wide
 
     condition:
-        3 of them
+        3 of ($prefix_*) and $initialized
 }
