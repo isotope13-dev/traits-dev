@@ -6,6 +6,44 @@ defaults:
   for: [shell]
   attack: T1136.001
 
+traits:
+  # Test-environment builders (tools/rdp_testenv.py) quote a setup
+  # script whose header names the test account as a fixture; the
+  # leaf path still carries the helper's test-named module basename.
+  - id: test-helper-module-basename
+    desc: Test-named Python module basename
+    crit: notable
+    if:
+      type: path
+      basename: true
+      regex: '(\Wtest|_test)\w*\.py'
+  # Database container init scripts create a single-use service
+  # account for connector testing (e.g. docker-initdb.sh).
+  - id: docker-initdb-basename
+    desc: Docker initdb script basename
+    crit: notable
+    if:
+      type: path
+      basename: true
+      substr: 'docker-initdb.sh'
+  # Container entrypoints create the service account from the
+  # deployment environment (Docker convention: entrypoint scripts).
+  - id: container-entrypoint-basename
+    desc: Container entrypoint script basename
+    crit: notable
+    if:
+      type: path
+      basename: true
+      regex: '[A-Za-z0-9_.-]*entrypoint[A-Za-z0-9_.-]*\.sh'
+  # Packer image builders provision first-boot default accounts under
+  # their image builder scripts directory.
+  - id: image-builder-path
+    desc: Packer image builder script path
+    crit: notable
+    if:
+      type: path
+      regex: '(^|/)image[_-]builder/'
+
 composite_rules:
   # Throwaway test accounts: SSH/libssh2 test fixtures, CI workflow
   # throwaway users, and benchmark lab accounts. One named exception
@@ -37,6 +75,27 @@ composite_rules:
       - id: metadata/path/dir/name::test-or-simulate-directory-component
       - id: metadata/path/dir/installation::installer-directory-component
       - id: metadata/path/dir/name::example-directory-component
+  # Test-harness and builder trees create single-use service accounts
+  # for their own setup: test helpers, database init, container
+  # entrypoints, Packer image builders, DRBL clients, and eval task
+  # setups. One named downgrade context instead of one carve-out
+  # per builder.
+  - id: test-harness-and-builder-context
+    desc: Test harness or builder provisioning context
+    crit: exception
+    conf: 0.9
+    any:
+      - id: test-helper-module-basename
+      # Test helpers that manage kind clusters or Docker networks.
+      - id: metadata/package/testing/harness/verification/
+      - id: docker-initdb-basename
+      - id: container-entrypoint-basename
+      - id: image-builder-path
+      # DRBL creates accounts for its diskless clients.
+      - id: well-known/tool/sysadmin/drbl::drbl-conf-functions-source
+      # inspect_evals CTF task setup (threecb/task_configs/*/setup.sh)
+      # creates the challenge's own container users.
+      - id: well-known/lib/ai/inspect-evals::eval-corpus-context
   - id: shell-useradd-chpasswd-account
     desc: Shell creates a Unix account and sets its password
     crit: suspicious
@@ -53,31 +112,9 @@ composite_rules:
     # suspicious.
     downgrade:
       any:
-        # Test-environment builders (tools/rdp_testenv.py) quote a setup
-        # script whose header names the test account as a fixture; the
-        # leaf path still carries the helper's test-named module basename.
-        - type: path
-          basename: true
-          regex: '(\Wtest|_test)\w*\.py'
-        # Test helpers that manage kind clusters or Docker networks.
-        - id: metadata/package/testing/harness/verification/
-        # Database container init scripts create a single-use service
-        # account for connector testing (e.g. docker-initdb.sh).
-        - type: path
-          basename: true
-          regex: 'docker-initdb\.sh'
-        # Container entrypoints create the service account from the
-        # deployment environment (Docker convention: entrypoint scripts).
-        - type: path
-          basename: true
-          regex: '[A-Za-z0-9_.-]*entrypoint[A-Za-z0-9_.-]*\.sh'
-        # DRBL creates accounts for its diskless clients.
-        - id: well-known/tool/sysadmin/drbl::drbl-conf-functions-source
+        - id: test-harness-and-builder-context
         # Test, simulator, installer, and example trees (terratest
         # examples/*/user_data.sh, 02-ubuntu-install/) provision
         # throwaway accounts for their own setup.
         - id: test-installer-example-directory
-        # inspect_evals CTF task setup (threecb/task_configs/*/setup.sh)
-        # creates the challenge's own container users.
-        - id: well-known/lib/ai/inspect-evals::eval-corpus-context
         - id: throwaway-test-account-context
