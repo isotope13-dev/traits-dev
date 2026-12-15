@@ -119,6 +119,7 @@ an observed verdict. See the
 
 ## License
 
-The rules are available under the [Apache License 2.0](LICENSE). Rules under
-`third-party/` come from other projects; check each directory for its
-license.
+See [LICENSE](LICENSE) for the license covering this copy of the rules (Apache
+License 2.0 in the public `atomdrift-project/traits` repository and `oss` feed;
+commercial license in private repositories and paid feeds). Rules under
+`third-party/` come from other projects; check each directory for its license.
