@@ -909,7 +909,8 @@ metadata. A dependency on a crypto provider indicates crypto capability.
   instructions, linking, resources, layout, and provenance. Section entropy
   belongs with the section.
 - [file](metadata/file/) covers whole-file format, magic, size, entropy, and
-  representation. An encoded blob is a property. A decoder is a capability. A
+  representation, all read from the bytes. `file/mismatch` compares the bytes
+  with the type the name claims. An encoded blob is a property. A decoder is a capability. A
   retained file profile needs one stated artifact property, a defined relation
   among its facts, and a benign control. Generic string and literal buckets are
   closed. `file/parent/<group>` names the file type a quoted leaf is part of
@@ -918,9 +919,11 @@ metadata. A dependency on a crypto provider indicates crypto capability.
 - [image](metadata/image/) measures decoded pixels, segments, and trailing
   layout. [document](metadata/document/) describes structured document parts.
   Code in a document keeps the subject its required behavior supports.
-- [filename](metadata/filename/) describes the scanned basename.
-  [path](metadata/path/) describes the scanned location.
-  [archive](metadata/archive/) describes a container or an entry in its member
+- [path](metadata/path/) describes the scanned file's name and location
+  through the matcher alone: `path/base` the final element, `path/dir` the
+  directories above it, and `path/ext` the suffix. Match on the bytes and the
+  rule belongs under `file`. A name only one project ships belongs in
+  `well-known`. [archive](metadata/archive/) describes a container or an entry in its member
   table. A pathname mentioned in source belongs with the referenced resource.
 - [import](metadata/import/) records import structure. Cleave also emits raw
   import facts here. An authored trait that uses one of those facts goes with
@@ -958,9 +961,11 @@ metadata. A dependency on a crypto provider indicates crypto capability.
 
 #### Artifact property keys
 
-- `filename/identity` holds a conventional basename or a closed set of names.
-  `filename/name-form` permits an open spelling, version, or hash. Required
-  parent components move the observation to `path`. In a container table use
+- `path/base/identity` holds a conventional basename or a closed set of
+  names that no single project owns. `path/base/name-form` permits an open
+  spelling, version, or hash. `path/ext` matches only the suffix, a double
+  extension included. A required parent component moves the rule to
+  `path/dir`. In a container table use
   `archive/member/{filename,path,extension,size,time}` for the recorded field.
   Member order or arrangement belongs under `archive/layout`.
 - `binary/{header,section,symbols,instruction,resource,linking,layout}` follows
@@ -1007,7 +1012,21 @@ metadata. A dependency on a crypto provider indicates crypto capability.
 ### [Well-known](well-known/)
 
 Reserve this kingdom for software commonly recognized by engineers or security
-analysts. For tools and libraries, ask which executable or library the project
+analysts. Each home names one project, product, or family.
+
+Ask who made the file. A name or path that only one project's own artifact
+carries identifies that artifact. File it with the project, at `notable`. A
+vendored copy is still that project's file. Well-known holds individual
+identities, one project, product, or family per home. A name anyone may give a
+file belongs under `metadata/path`: a format's conventional name, an extension,
+a shape, or a shared directory layout. A project's name that only suppresses
+other rules is still that project's identity: file it in `well-known` at
+`notable`, since `well-known` takes no `baseline` or `component` rules. Qt ships `QtWebEngineProcess.exe`. Anyone
+can write `package.json`, a `Vagrantfile`, or `invoice.pdf.exe`. A file under
+`node_modules/` sits in a conventional location. A file under
+`node_modules/lodash/` sits in lodash's tree.
+
+For tools and libraries, ask which executable or library the project
 ships and what identifies the scanned file as that artifact. Look up the
 project's names and aliases before creating a home.
 

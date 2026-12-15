@@ -57,9 +57,9 @@ def main():
         ('shutil.py', 'python-shutil-or-zipimport-name'),
     ]
     for filename, id in names:
-        case('names/' + filename, 'value = 1\n', ['metadata/filename/source::' + id])
+        case('names/' + filename, 'value = 1\n', ['metadata/path/base/source::' + id])
     case('names/unrelated.py', 'value = 1\n', forbidden=[
-        'metadata/filename/source::python-future-window-asyncgen-name'])
+        'metadata/path/base/source::python-future-window-asyncgen-name'])
 
     loop = 'const held=[]; while(true) held.push(Buffer.alloc(1024*1024));\n'
     case('memory/while.js', loop, [NODE], attack=True)

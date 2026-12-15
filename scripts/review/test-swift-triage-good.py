@@ -80,7 +80,7 @@ fs.writeFileSync("entry.js", "export function initialize() { return true; }");
         "rpc.lua": {"micro-behaviors/data/property/read::lua-request-payload-fields"},
         "status.lua": {"micro-behaviors/fs/path/reference::file-path-field-string-assignment"},
         "readme.md": {"metadata/lang/natural/phrasing/documentation::entire-source-code-phrase"},
-        "build.zig": {"metadata/filename/development::zig-build-script-path"},
+        "build.zig": {"metadata/path/base/development::zig-build-script-path"},
         "launch-setting.swift": {"micro-behaviors/os/autorun/login-items::swift-launch-at-login-setting"},
         "gateway-key.swift": {"metadata/lang/source/naming/secret::gateway-remote-token-key"},
         "gateway-field.swift": {"micro-behaviors/ui/controls/credential::swift-gateway-token-secure-field"},

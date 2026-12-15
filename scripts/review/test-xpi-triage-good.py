@@ -158,7 +158,7 @@ const cookie = document.cookie;
         "signature.js": {"micro-behaviors/crypto/verify::node-crypto-verify"},
         "payment-name.js": {"metadata/lang/source/naming/secret::card-token-name-reference"},
         "resources/angular-ui-bootstrap/widget.js": {
-            "metadata/path/software::ui-library-resource-directory",
+            "metadata/path/dir/name::ui-library-resource-directory",
             "micro-behaviors/ui/controls/widget::datepicker-mode-reference",
         },
         "cookie-parser.js": {"micro-behaviors/communications/http/cookie-store::document-cookie-split-iterate"},
