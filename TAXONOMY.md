@@ -150,9 +150,10 @@ those choices.
   Downloading a file is more specific than a GET. Reading an incoming header
   differs from constructing an outgoing request. With only a header, use its
   role. With only a required method, use the method.
-- Under `communications/http/services/document`, group document editing and
-  conversion services by provider, including Acrobat and OnlyOffice. Other
-  service families retain their own homes under `services`.
+- Under `communications/http/services/`, group multi-service ecosystems,
+  vendors, and families by intermediate parent (`ai/`, `aws/`, `azure/`,
+  `blockchain/`, `document/`, `google/`, `microsoft/`). Standalone services
+  retain their own homes under `services/`.
 - In `communications/url`, distinguish a URL's construction, components, and
   opening. A GitHub URL belongs under `communications/url/external/github`. A
   GitHub API operation belongs under `communications/http/services/github`. A
@@ -181,7 +182,7 @@ the matcher requires. These distinctions apply equally to CLI and SDK calls.
   `construction` for assembly, or `credential`, `environment`, `file`, or
   `command-output` when the content is required. A body under construction can
   be identified before any bytes are sent.
-- `services/entra-directory` covers directory users, roles, and principals.
+- `services/microsoft/entra-directory` covers directory users, roles, and principals.
   Other Graph resources belong with their service. A bare Graph host gives no
   evidence of an operation on a user. `services/github` likewise needs a service
   interface or operation beyond the spelling of a URL.
