@@ -25,5 +25,5 @@ rule RDPWrap
         $ = "stascorp" ascii wide
 
     condition:
-        uint16(0) == 0x5a4d and 2 of them
+        2 of them
 }
