@@ -8,7 +8,7 @@ import struct
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-MAGIC = 'metadata/file/magic/identity::gif-magic-header'
+MAGIC = 'metadata/magic/identity::gif-magic-header'
 TAG = 'micro-behaviors/data/embedded/payload/media::php-open-tag-in-media'
 CALL = 'micro-behaviors/data/embedded/payload/media::php-request-command-call'
 PIPE = 'micro-behaviors/data/embedded/payload/media::php-request-pipe-command-call'
@@ -87,7 +87,7 @@ def main():
     pe[:2] = b'MZ'
     struct.pack_into('<I', pe, 0x3c, 0x80)
     pe[0x80:0x84] = b'PE\0\0'
-    stowaway = 'metadata/file/format/media::media-stowaway-executable'
+    stowaway = 'metadata/format/media::media-stowaway-executable'
     add('comment-pe.gif', comment(pe), [stowaway], no_hostile=True)
     add('appended-pe.gif', BASE + pe, [stowaway], no_hostile=True)
     bmp = (struct.pack('<2sIHHI', b'BM', 58, 0, 0, 54)

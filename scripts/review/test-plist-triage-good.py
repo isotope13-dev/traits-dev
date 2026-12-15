@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 
 
-PREFIX = "metadata/file/format/serialization::"
+PREFIX = "metadata/format/serialization::"
 ARCHIVER = PREFIX + "ns-keyed-archiver"
 IB = PREFIX + "interface-builder-object-data-class"
 MASQUERADE = "objectives/evasion/masquerade/identity/bundle::generic-utils-bundle-id"

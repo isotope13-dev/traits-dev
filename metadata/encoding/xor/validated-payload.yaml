@@ -1,0 +1,118 @@
+# Repeating-key XOR payload facts recovered during file identification and
+# leaf provenance for decoded XOR layers. These record encoding structure
+# without asserting attack intent.
+defaults:
+  platforms: [windows, unix]
+  crit: notable
+
+traits:
+  - id: xor-key-control-bytes-only
+    desc: Recovered XOR key holds only control bytes
+    crit: component
+    conf: 0.9
+    for: [data]
+    if:
+      type: value
+      path: xor.key
+      regex: '^([01][0-9a-f]){6,}$'
+
+  # Go fuzz corpus files hold escaped []byte literals after this header;
+  # heuristic XOR over the escape text is not a hidden payload.
+  - id: validated-repeating-xor-payload
+    desc: Validated XOR or shift encoded payload
+    conf: 0.99
+    for: [data, gif]
+    if:
+      type: metrics
+      field: xor.has_embedded_payload
+      min: 1
+    downgrade:
+      any:
+        - id: metadata/package/testing/presence/evaluation::readable-evaluation-jsonl
+    unless:
+      # Readable text a heuristic XOR pass misreads is not an encoded
+      # payload; the directory covers the local leaf guards and the
+      # readable-content aggregator.
+      - id: metadata/encoding/xor-readable
+      # A threat-indicator CSV lists IOCs with source citations; it is
+      # readable data, not an opaque staged payload.
+      - id: metadata/format/threat-intelligence::sourced-indicator-csv
+      # The two table variants, not their readable-csv-table wrapper, to stay
+      # within the 64-rule unless limit.
+      - id: metadata/format/serialization::numeric-csv-table
+      - id: metadata/format/serialization::indexed-hex-csv-table
+
+  - id: validated-byte-shift-transform
+    desc: Payload encoded with single-byte ADD/SUB shift
+    conf: 0.99
+    for: [data, gif]
+    if:
+      type: value
+      path: xor.transform
+      exact: add
+    unless:
+      - id: metadata/encoding/xor-readable
+      - id: metadata/format/threat-intelligence::sourced-indicator-csv
+
+  - id: validated-repeating-xor-executable
+    desc: Native executable encoded with XOR or shift
+    conf: 0.99
+    for: [data, gif]
+    if:
+      type: value
+      path: xor.payload_type
+      regex: '^(pe|elf|macho)$'
+    unless:
+      - id: metadata/encoding/xor-readable
+      - id: metadata/format/threat-intelligence::sourced-indicator-csv
+
+  - id: validated-repeating-xor-script
+    desc: Script encoded with XOR or shift
+    crit: baseline
+    conf: 0.97
+    for: [data]
+    # XOR with a repeating key keeps at least the entropy of the script text.
+    # Below this floor the data is repetitive filler (digit runs, test
+    # vectors) that a long recovered key can shape into script-like bytes.
+    entropy_min: 3.5
+    if:
+      type: value
+      path: xor.payload_type
+      regex: '^(shell|python|powershell|javascript|typescript|php|perl|ruby|batch|vbs|lua)$'
+    unless:
+      - id: metadata/encoding/xor-readable
+      # A threat-indicator CSV lists IOCs with source citations; it is
+      # readable data, not an opaque staged payload.
+      - id: metadata/format/threat-intelligence::sourced-indicator-csv
+      # Numeric CSV can produce script-shaped bytes under heuristic XOR. Cite
+      # the two table variants directly: readable-csv-table is only their
+      # `any:`, and the extra composite pushes this unless past 64 rules.
+      - id: metadata/format/serialization::numeric-csv-table
+      - id: metadata/format/serialization::indexed-hex-csv-table
+
+  - id: decoded-from-xor-layer
+    desc: Binary decoded from an XOR layer
+    conf: 0.99
+    for: [elf, pe, macho]
+    if:
+      type: value
+      path: file.encoding
+      regex: '(^|\+)xor($|\+)'
+
+  - id: decoded-from-add-layer
+    desc: Binary decoded from a byte-shift layer
+    conf: 0.99
+    for: [elf, pe, macho]
+    if:
+      type: value
+      path: file.encoding
+      regex: '(^|\+)add($|\+)'
+
+  - id: decoded-from-overlay-encoded-layer
+    desc: Payload decoded from obfuscated binary overlay
+    conf: 0.99
+    for: [elf, pe, macho, shell, python, powershell]
+    if:
+      type: value
+      path: file.encoding
+      regex: '(^|\+)overlay\+(xor|add)($|\+)'

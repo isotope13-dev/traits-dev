@@ -24,8 +24,8 @@ LAYOUT_PROFILE = 'objectives/anti-static/obfuscation/steganography/image/chunk::
 OPAQUE_TRAILER = 'objectives/anti-static/obfuscation/steganography/image/trailer::png-opaque-trailer'
 EXTRA_ENDINGS = 'metadata/image/trailing::png-trailer-multiple-iend-records'
 TAIL_ENDING = 'metadata/image/trailing::png-trailer-ends-with-iend-record'
-TAIL_EXECUTABLE = 'metadata/file/format/media::media-trailer-executable-header'
-TRAILER_ENTROPY = 'metadata/file/format/media::media-trailer-high-entropy'
+TAIL_EXECUTABLE = 'metadata/format/media::media-trailer-executable-header'
+TRAILER_ENTROPY = 'metadata/format/media::media-trailer-high-entropy'
 PROBE_LIMIT = 'metadata/image/pixel::png-pixel-payload-probe-limited'
 TRAILER_PROGRAM = 'objectives/anti-static/polyglot/format::png-trailing-stowaway-executable'
 
@@ -85,7 +85,7 @@ def main():
     # A program header in PNG metadata is not a program in its text trailer.
     metadata_program = normal[:33] + chunk(b'tEXt', b'Comment\0' + bytes(pe)) + normal[33:]
     add('metadata-executable-text-trailer.png', metadata_program + b'ordinary trailing text ' * 4000,
-        [TRAIL, 'metadata/file/format/media::media-stowaway-executable'],
+        [TRAIL, 'metadata/format/media::media-stowaway-executable'],
         [OPAQUE_TRAILER, TAIL_EXECUTABLE, TRAILER_ENTROPY, TRAILER_PROGRAM], max_crit=4)
     # Benign-looking IEND records cannot lower the opaque-trailer severity.
     add('large-opaque-trailer-forged-endings.png', normal + opaque * 8 + chunk(b'IEND') + opaque + chunk(b'IEND'),

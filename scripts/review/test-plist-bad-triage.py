@@ -27,12 +27,12 @@ def main():
             "requirement": 'identifier "com.bugsplat.BugsplatMac"'}}}),
     }
     expected = {
-        "resource.resx": {"metadata/file/format/managed-runtime::resx-resource-mime-declaration"},
+        "resource.resx": {"metadata/format/managed-runtime::resx-resource-mime-declaration"},
         "reference.xml": {"metadata/lang/runtime::dotnet-framework-assembly-type"},
         "bdc.xml": {"metadata/lang/runtime::dotnet-framework-assembly-type",
                     "micro-behaviors/data/format/sharepoint-bdc::sharepoint-bdcm-framework-class-property"},
-        "archive-xml.plist": {"metadata/file/format/serialization::ns-keyed-archiver"},
-        "archive-binary.plist": {"metadata/file/format/serialization::ns-keyed-archiver"},
+        "archive-xml.plist": {"metadata/format/serialization::ns-keyed-archiver"},
+        "archive-binary.plist": {"metadata/format/serialization::ns-keyed-archiver"},
         "CodeResources": {"metadata/signature/resource::coderesources-plist",
                           "metadata/package/dependencies/logging::bugsplat-mac-bundle-id-reference"},
     }
@@ -55,7 +55,7 @@ def main():
             assert not retired & ids, (name, ids)
             if name != "bdc.xml":
                 assert not any(trait["crit"] >= 4 for trait in traits), (name, traits)
-        archive_id = "metadata/file/format/serialization::ns-keyed-archiver"
+        archive_id = "metadata/format/serialization::ns-keyed-archiver"
         for name in ["other.plist", "nested.plist"]:
             assert not any(t["id"] == archive_id for t in observed[name]), (name, observed[name])
         assert not any(t["id"] == "metadata/lang/runtime::dotnet-framework-assembly-type"

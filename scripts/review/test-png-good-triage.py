@@ -78,7 +78,7 @@ browser.runtime.onMessage.addListener(message => fetch("https://translate.exampl
                 + b'head' + struct.pack('>IIII', 64, len(body), len(body), 0) + body)
         target = work / 'damaged.woff'
         target.write_bytes(font)
-        expected[target.name] = ('damaged.woff', 'metadata/file/format/media::font-woff-layout-signature-mismatch', 3)
+        expected[target.name] = ('damaged.woff', 'metadata/format/media::font-woff-layout-signature-mismatch', 3)
         generated['damaged.woff'] = target
         target = work / 'opaque.woff'
         target.write_bytes(b'wFOF' + random.Random(19).randbytes(16384))

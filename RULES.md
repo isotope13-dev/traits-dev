@@ -675,11 +675,11 @@ the archive of a member, or the document an attachment came from.
 `file.sha256` is the lowercase hex digest of the file's bytes. Use it with
 `exact` to name one known file; it says nothing about files like it.
 A leaf with neither is quoted or carved where it lies. The atoms under
-`metadata/file/parent/<group>` name parents that do not run the code they
+`metadata/parent/<group>` name parents that do not run the code they
 carry, and match only quoted leaves: never a decoded one, which is concealed,
 nor a member, such as a script bundled in a PE. Containers (zip, OOXML, OLE)
 hold files, not quoted code, and are in no group. Use
-`unless: [{id: metadata/file/parent}]` to stand down on a code example in a
+`unless: [{id: metadata/parent}]` to stand down on a code example in a
 document, a data file or a string; name a group or one type to narrow it. When
 the parent alone cannot say whether the code runs, join the leaf's finding
 with the parent's executor under `scope: file`. These facts, and a leaf's

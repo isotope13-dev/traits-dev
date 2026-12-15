@@ -908,21 +908,27 @@ metadata. A dependency on a crypto provider indicates crypto capability.
   [binary](metadata/binary/) records properties of headers, sections, symbols,
   instructions, linking, resources, layout, and provenance. Section entropy
   belongs with the section.
-- [file](metadata/file/) covers whole-file format, magic, size, entropy, and
-  representation, all read from the bytes. `file/mismatch` compares the bytes
-  with the type the name claims. An encoded blob is a property. A decoder is a capability. A
-  retained file profile needs one stated artifact property, a defined relation
+- Whole-file observables read from the bytes each have their own top-level
+  home, because every metadata rule describes a file and a `file` rank would
+  divide nothing: [format](metadata/format/) identifies a text or data format,
+  [magic](metadata/magic/) a byte signature, [encoding](metadata/encoding/) an
+  encoded blob or token (`blob` for a whole encoded body, `token` for a short
+  encoded string inside source), [catalog](metadata/catalog/) a file that is a
+  table of something, and `size`, `line`, `entropy` and `text-distribution`
+  the file's measurements. `mismatch` compares the bytes with the type the
+  name claims. An encoded blob is a property. A decoder is a capability. A
+  retained profile needs one stated artifact property, a defined relation
   among its facts, and a benign control. Generic string and literal buckets are
-  closed. `file/parent/<group>` names the file type a quoted leaf is part of
+  closed. `parent/<group>` names the file type a quoted leaf is part of
   (`parent.type`, not `file.encoding` or `file.member`), one atom per quoting
-  type, grouped as `for:` groups are.
+  type, grouped as `for:` groups are. `metadata/file` is retired.
 - [image](metadata/image/) measures decoded pixels, segments, and trailing
   layout. [document](metadata/document/) describes structured document parts.
   Code in a document keeps the subject its required behavior supports.
 - [path](metadata/path/) describes the scanned file's name and location
   through the matcher alone: `path/base` the final element, `path/dir` the
   directories above it, and `path/ext` the suffix. Match on the bytes and the
-  rule belongs under `file`. A name only one project ships belongs in
+  rule belongs under `format`, `magic` or `encoding`. A name only one project ships belongs in
   `well-known`. [archive](metadata/archive/) describes a container or an entry in its member
   table. A pathname mentioned in source belongs with the referenced resource.
 - [import](metadata/import/) records import structure. Cleave also emits raw
@@ -1092,7 +1098,7 @@ command lines, and build marks can survive in thousands of clients.
 
 A directory in the tree may still hold legacy rules. Check its current
 placement contract before copying a neighbor. For example, generic
-`metadata/file/string` and `metadata/file/literal` are closed to new rules.
+`metadata/lang/source/literal/string` and generic literal buckets are closed to new rules.
 When a documented destination is still proposed, check validator admission
 and the shape of the tree before moving definitions.
 

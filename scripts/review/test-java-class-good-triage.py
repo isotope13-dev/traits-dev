@@ -56,6 +56,6 @@ with tempfile.TemporaryDirectory(prefix='jvm-good-controls-') as wd:
   assert all(t['id']!='micro-behaviors/process/interpreter/eval/direct::groovy-dynamic-evaluate' for t in traits),name
   if name=='api-index.txt':assert f['type']!='php',f
  for name in ['mac-table.txt','mac-mixed-encoding.txt']:
-  assert any(t['id']=='metadata/file/line::hex-prefix-label-records' for t in found[name]['traits']),name
+  assert any(t['id']=='metadata/line::hex-prefix-label-records' for t in found[name]['traits']),name
  assert any(t['id']=='metadata/lang/natural/vocabulary/keyboard::jvm-keystroke-text' for t in found['nano-help.class']['traits'])
 print('PASS:',len(controls),'JVM-good controls, including mixed encodings, renamed helpers, unrelated archive members, and hostile near misses')

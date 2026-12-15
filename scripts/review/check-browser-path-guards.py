@@ -11,8 +11,8 @@ moves = json.loads((root / 'taxonomy-migration/reviews/cap-99/browser-paths/move
 expected = {row['new'] for row in moves}
 assert len(expected) == 6
 consumers = {
-    'metadata/file/profile/network/dns-resource-observations.yaml': 'dns-lookup-label-encoding-beside-resource-references',
-    'metadata/file/profile/network/subject-review4-go-resource-observations.yaml': 'go-post-beside-file-read-and-path-references',
+    'metadata/lang/source/literal/string/term/network/dns-resource-observations.yaml': 'dns-lookup-label-encoding-beside-resource-references',
+    'metadata/lang/source/literal/string/term/network/subject-review4-go-resource-observations.yaml': 'go-post-beside-file-read-and-path-references',
     'micro-behaviors/fs/read/file/target/node-resource-path.yaml': 'node-file-read-near-resource-path',
 }
 for name, rule_id in consumers.items():
