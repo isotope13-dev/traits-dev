@@ -1,0 +1,47 @@
+# Native bots harden themselves against the device owner: they write -1000
+# to their own oom_score_adj, write 0 to the SysRq switch, and call reboot(2)
+# with the Ctrl-Alt-Del-off command so console recovery keys do nothing.
+# Compilers lay these string constants out together in .rodata in the order
+# the hardening routine uses them.
+defaults:
+  crit: suspicious
+  platforms: [linux, android]
+  for: [elf]
+  attack: T1562.001
+  mbc: B0024
+
+traits:
+  - id: elf-oom-minimum-score-token
+    desc: ELF string is the minimum OOM score
+    crit: component
+    conf: 0.6
+    # String extraction drops this short constant; match the NUL-bounded bytes.
+    if:
+      type: hex
+      section: .rodata
+      pattern: '00 2D 31 30 30 30 00'
+
+composite_rules:
+  - id: elf-oom-immunity-near-sysrq-control
+    desc: ELF sets minimum OOM score beside the SysRq control path
+    conf: 0.9
+    near_bytes: 160
+    all:
+      - id: micro-behaviors/fs/proc/info/path::self-oom-score-adj-path
+      - id: elf-oom-minimum-score-token
+      - id: micro-behaviors/fs/proc/system::kernel-sysrq-path
+
+  # A watchdog daemon can protect itself from the OOM killer and reboot the
+  # board, but it does not also fork workers that open outbound sockets.
+  # The reboot leg is the code-level magic, not a libc import name.
+  - id: elf-kill-resistant-recovery-lockout-daemon
+    desc: Forking ELF disables OOM kill and SysRq, calls reboot(2), and connects out
+    crit: hostile
+    conf: 0.88
+    all:
+      - id: elf-oom-immunity-near-sysrq-control
+      - id: micro-behaviors/process/create/fork
+      - id: micro-behaviors/communications/socket/connect/attempt
+    any:
+      - id: micro-behaviors/os/event/power::mips-be-reboot-magic-load
+      - id: micro-behaviors/os/event/power::le-reboot-magic-word
