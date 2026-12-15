@@ -21,7 +21,8 @@ traits:
             pe.is_pe and pe.number_of_resources >= 15 and
             for any r in pe.resources : (
               ( r.type == pe.RESOURCE_TYPE_RCDATA or
-                r.type == pe.RESOURCE_TYPE_CURSOR ) and
+                r.type == pe.RESOURCE_TYPE_CURSOR or
+                r.type == pe.RESOURCE_TYPE_ACCELERATOR ) and
               r.length >= 512 and
               math.entropy(r.offset, r.length) >= 6.5 and
               for 15 other in pe.resources : (
@@ -89,6 +90,53 @@ traits:
               math.entropy(r.offset, r.length) >= 7.0
             )
         }
+  - id: delphi-hijacked-high-entropy-messagetable-yara
+    desc: Large high-entropy RT_MESSAGETABLE resource
+    crit: suspicious
+    conf: 0.96
+    unless:
+      - id: metadata/binary/provenance/build::recognized-upx-packer
+    if:
+      type: yara
+      source: |
+        import "pe"
+        import "math"
+        rule delphi_hijacked_high_entropy_messagetable {
+          condition:
+            pe.is_pe and
+            for any r in pe.resources : (
+              r.type == pe.RESOURCE_TYPE_MESSAGETABLE and
+              r.length >= 65536 and
+              math.entropy(r.offset, r.length) >= 7.0
+            )
+        }
+  - id: delphi-chunked-hijacked-bitmap-yara
+    desc: Uniform headerless high-entropy RT_BITMAP chunks
+    crit: suspicious
+    conf: 0.97
+    unless:
+      - id: metadata/binary/provenance/build::recognized-upx-packer
+    if:
+      type: yara
+      source: |
+        import "pe"
+        import "math"
+        rule delphi_chunked_hijacked_bitmap {
+          condition:
+            pe.is_pe and
+            for any r in pe.resources : (
+              r.type == pe.RESOURCE_TYPE_BITMAP and
+              r.length >= 8192 and
+              uint32(r.offset) != 0x00000028 and
+              math.entropy(r.offset, r.length) >= 7.0 and
+              for 3 other in pe.resources : (
+                other.type == pe.RESOURCE_TYPE_BITMAP and
+                other.length == r.length and
+                uint32(other.offset) != 0x00000028 and
+                math.entropy(other.offset, other.length) >= 7.0
+              )
+            )
+        }
 composite_rules:
   - id: delphi-uniform-chunked-high-entropy-rsrc
     desc: Unsigned Delphi PE with opaque resource chunks
@@ -154,3 +202,38 @@ composite_rules:
     unless:
       - id: metadata/signature/verified/
 
+  - id: delphi-hijacked-messagetable-rsrc-crypter
+    desc: Unsigned Delphi PE hides encrypted payload in RT_MESSAGETABLE
+    conf: 0.97
+    all:
+      - id: delphi-hijacked-high-entropy-messagetable-yara
+      - id: metadata/lang/compiler/managed::delphi
+      - id: micro-behaviors/data/embedded/payload/resource/native-api::pe-resource-loader-api-chain
+      - id: micro-behaviors/mem/alloc/virtual::virtual-alloc
+      - id: metadata/signature/absent::unsigned-no-certificate-directory
+    unless:
+      - id: metadata/signature/verified/
+
+  - id: delphi-chunked-hijacked-bitmap-crypter
+    desc: Unsigned Delphi PE splits encrypted payload across RT_BITMAP chunks
+    conf: 0.98
+    all:
+      - id: delphi-chunked-hijacked-bitmap-yara
+      - id: metadata/lang/compiler/managed::delphi
+      - id: micro-behaviors/data/embedded/payload/resource/native-api::pe-resource-loader-api-chain
+      - id: micro-behaviors/mem/alloc/virtual::virtual-alloc
+      - id: metadata/signature/absent::unsigned-no-certificate-directory
+    unless:
+      - id: metadata/signature/verified/
+
+  - id: delphi-uniform-chunked-rsrc-virtualalloc-crypter
+    desc: Unsigned Delphi PE splits encrypted payload across 15+ uniform resources
+    conf: 0.98
+    all:
+      - id: delphi-chunked-high-entropy-rsrc-yara
+      - id: metadata/lang/compiler/managed::delphi
+      - id: micro-behaviors/data/embedded/payload/resource/native-api::pe-resource-loader-api-chain
+      - id: micro-behaviors/mem/alloc/virtual::virtual-alloc
+      - id: metadata/signature/absent::unsigned-no-certificate-directory
+    unless:
+      - id: metadata/signature/verified/
