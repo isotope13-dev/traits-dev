@@ -71330,8 +71330,7 @@ rule ESET_Kobalos_Ssh_Credential_Stealer
 		version = "1"
 
 	strings:
-		// Require a terminated format literal; quoted YARA catalogs are data.
-		$ = "user: %.128s host: %.128s port %05d user: %.128s password: %.128s\x00"
+		$ = "user: %.128s host: %.128s port %05d user: %.128s password: %.128s"
 
 	condition:
 		any of them
@@ -193672,6 +193671,29 @@ rule DITEKSHEN_INDICATOR_KB_CERT_734D0Baf7A6B44743Ff852C8Ba7A751A7Ff0Ec73 : FILE
 		uint16( 0 ) == 0x5a4d and for any i in ( 0 .. pe.number_of_signatures ) : ( pe.signatures [ i ] . subject contains "Transition software (C) 2018" and pe.signatures [ i ] . serial == "01" )
 }
 
+rule DITEKSHEN_INDICATOR_KB_CERT_02Fa994D660De659Ee9037Ecb437D766 : FILE
+{
+	meta:
+		description = "Detects executables signed with stolen, revoked or invalid certificates"
+		author = "ditekSHen"
+		id = "cb2aa5d6-913e-5d74-a903-1cb88fb63b1c"
+		date = "2020-11-19"
+		modified = "2024-10-04"
+		reference = "https://github.com/ditekshen/detection"
+		source_url = "https://github.com/ditekshen/detection/blob/e76c93dcdedff04076380ffc60ea54e45b313635/yara/indicator_knownbad_certs.yar#L6044-L6056"
+		license_url = "https://github.com/ditekshen/detection/blob/e76c93dcdedff04076380ffc60ea54e45b313635/LICENSE.txt"
+		hash = "0cb6bde041b58dbd4ec64bd5a3be38c50f17bb3d"
+		hash = "0868a2a7b5e276d3a4a40cdef994de934d33d62a689d7207a31fd57d012ef948"
+		logic_hash = "04244701311fcdc77b1e3a8f20621e474ed607be3d109c629280d528e2f24e1f"
+		score = 75
+		quality = 75
+		tags = "FILE"
+		importance = 20
+
+	condition:
+		uint16( 0 ) == 0x5a4d and for any i in ( 0 .. pe.number_of_signatures ) : ( pe.signatures [ i ] . subject contains "Piriform Software Ltd" and pe.signatures [ i ] . serial == "02:fa:99:4d:66:0d:e6:59:ee:90:37:ec:b4:37:d7:66" )
+}
+
 rule DITEKSHEN_INDICATOR_KB_CERT_0B446546C36525Bf5F084F6Bbbba7097 : FILE
 {
 	meta:
@@ -260685,8 +260707,7 @@ rule SIGNATURE_BASE_APT_MAL_LNX_Kobalos_SSH_Credential_Stealer : FILE
 		version = "1"
 
 	strings:
-		// Require a terminated format literal; quoted YARA catalogs are data.
-		$ = "user: %.128s host: %.128s port %05d user: %.128s password: %.128s\x00"
+		$ = "user: %.128s host: %.128s port %05d user: %.128s password: %.128s"
 
 	condition:
 		uint16( 0 ) == 0x457f and any of them
@@ -291461,11 +291482,11 @@ rule SIGNATURE_BASE_WEBSHELL_CSHARP_Generic : FILE
 rule SIGNATURE_BASE_WEBSHELL_ASP_Runtime_Compile : FILE
 {
 	meta:
-		description = "ASP.NET input with runtime code activation"
+		description = "ASP webshell compiling payload in memory at runtime, e.g. sharpyshell"
 		author = "Arnim Rupp (https://github.com/ruppde)"
 		id = "5da9318d-f542-5603-a111-5b240f566d47"
 		date = "2021-01-11"
-		modified = "2026-12-08"
+		modified = "2023-04-05"
 		reference = "https://github.com/antonioCoco/SharPyShell"
 		source_url = "https://github.com/Neo23x0/signature-base/blob/a64d7083c60480dac8771b5b8ed3f156c193d93c/yara/gen_webshells.yar#L5089-L5187"
 		license_url = "https://github.com/Neo23x0/signature-base/blob/a64d7083c60480dac8771b5b8ed3f156c193d93c/LICENSE"
@@ -291478,6 +291499,7 @@ rule SIGNATURE_BASE_WEBSHELL_ASP_Runtime_Compile : FILE
 		hash = "dfd30139e66cba45b2ad679c357a1e2f565e6b3140a17e36e29a1e5839e87c5e"
 		hash = "89eac7423dbf86eb0b443d8dd14252b4208e7462ac2971c99f257876388fccf2"
 		hash = "8ce4eaf111c66c2e6c08a271d849204832713f8b66aceb5dadc293b818ccca9e"
+		logic_hash = "6699a44e396eedebb3bafa0e89c3b6d080586a158ed056ec7220bdf2ad764444"
 		score = 75
 		quality = -6
 		tags = "FILE"
@@ -291503,6 +291525,7 @@ rule SIGNATURE_BASE_WEBSHELL_ASP_Runtime_Compile : FILE
 		$rc_fp1 = "Request.MapPath"
 		$rc_fp2 = "<body><mono:MonoSamplesHeader runat=\"server\"/>" wide ascii
 		$asp_input1 = "request" fullword nocase wide ascii
+		$asp_input2 = "Page_Load" fullword nocase wide ascii
 		$asp_input3 = "UmVxdWVzdC5Gb3JtK" fullword wide ascii
 		$asp_input4 = "\\u0065\\u0071\\u0075" wide ascii
 		$asp_input5 = "\\u0065\\u0073\\u0074" wide ascii
@@ -291519,9 +291542,8 @@ rule SIGNATURE_BASE_WEBSHELL_ASP_Runtime_Compile : FILE
 		$sus_refl1 = " ^= " wide ascii
 		$sus_refl2 = "SharPy" wide ascii
 
-	// Local: Page_Load is a lifecycle callback, not incoming request evidence.
 	condition:
-		(( filesize < 50KB and any of ( $sus_refl* ) ) or filesize < 10KB ) and ( ( $asp_input1 or $asp_input3 or $asp_input4 or $asp_input5 ) or ( $asp_xml_http and any of ( $asp_xml_method* ) ) or ( any of ( $asp_form* ) and any of ( $asp_text* ) and $asp_asp ) ) and not any of ( $rc_fp* ) and ( ( all of ( $payload_reflection* ) and any of ( $payload_load_reflection* ) ) or ( all of ( $payload_compile* ) and any of ( $payload_invoke* ) ) or all of ( $payload_xamlreader* ) or all of ( $payload_powershell* ) )
+		(( filesize < 50KB and any of ( $sus_refl* ) ) or filesize < 10KB ) and ( any of ( $asp_input* ) or ( $asp_xml_http and any of ( $asp_xml_method* ) ) or ( any of ( $asp_form* ) and any of ( $asp_text* ) and $asp_asp ) ) and not any of ( $rc_fp* ) and ( ( all of ( $payload_reflection* ) and any of ( $payload_load_reflection* ) ) or ( all of ( $payload_compile* ) and any of ( $payload_invoke* ) ) or all of ( $payload_xamlreader* ) or all of ( $payload_powershell* ) )
 }
 rule SIGNATURE_BASE_WEBSHELL_ASP_SQL : FILE
 {

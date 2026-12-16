@@ -701,6 +701,5 @@ rule Lazarus_oprepjs_javascript {
 
 
    condition:
-      // Generic filesystem strings also occur in large IDE bundles.
-      (6 of ($enc*) and 1 of ($enc6, $enc7, $enc8, $enc9, $enc11)) or all of ($key*)
+      6 of ($enc*) or all of ($key*)
 }
