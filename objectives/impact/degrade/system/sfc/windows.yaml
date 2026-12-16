@@ -35,3 +35,125 @@ traits:
       regex: '(?i)SetValue\s*\(\s*["'']SFC(Disable|Setting)["'']'
     for:
       - csharp
+
+  - id: sfc-disable-value-text
+    for: [pe, powershell, batch, reg, vbs, c, cpp, csharp]
+    desc: References Winlogon SFCDisable registry value
+    crit: notable
+    conf: 0.92
+    if:
+      type: text
+      regex: '(?i)\bSFCDisable\b'
+
+  - id: winlogon-registry-subkey-text
+    for: [pe, powershell, batch, reg, vbs, c, cpp, csharp]
+    desc: References Windows NT Winlogon registry path
+    crit: notable
+    conf: 0.88
+    if:
+      type: text
+      regex: '(?i)CurrentVersion\\{1,2}Winlogon\b'
+
+  - id: sfc-disable-undocumented-off-value
+    for: [powershell, batch, reg, vbs, c, cpp, csharp]
+    desc: Undocumented SFCDisable -99 disable constant
+    crit: notable
+    conf: 0.96
+    if:
+      type: text
+      regex: '(?i)(0x|\bdword:)f{6}9d\b|["''\s:=,(]-99\b'
+
+  - id: sfc-disable-xor-stack-disp32-x86
+    for: [pe]
+    arch: [x86]
+    desc: XOR-masked SFCDisable disp32 stack value name
+    crit: notable
+    conf: 0.98
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule sfc_disable_xor_stack_disp32 {
+          strings:
+            $s = { C6 85 [5] C6 85 [5] C6 85 [5] C6 85 [5] C6 85 [5] C6 85 [5] C6 85 [5] C6 85 [5] C6 85 [5] C6 85 ?? ?? ?? ?? ?? }
+          condition:
+            for any i in (1..#s) : (
+              for any s in (0..pe.number_of_sections-1) : (
+                pe.sections[s].name == ".text" and
+                @s[i] >= pe.sections[s].raw_data_offset and
+                @s[i]+!s[i] <= pe.sections[s].raw_data_offset+pe.sections[s].raw_data_size
+              ) and
+              uint8(@s[i]+6) != 0x53 and
+              for all j in (0..9) : (uint32(@s[i]+7*j+2) == uint32(@s[i]+2)+j) and
+              for all j in (0..7) : ((uint8(@s[i]+7*j+6)^uint8(@s[i]+6)) == ((0x3132203a17101500 >> (8*j)) & 0xff)) and
+              for all j in (8..9) : ((uint8(@s[i]+7*j+6)^uint8(@s[i]+6)) == ((0x363f >> (8*(j-8))) & 0xff))
+            )
+        }
+
+  - id: sfc-disable-xor-stack-disp8-x86
+    for: [pe]
+    arch: [x86]
+    desc: XOR-masked SFCDisable disp8 stack value name
+    crit: notable
+    conf: 0.98
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule sfc_disable_xor_stack_disp8 {
+          strings:
+            $s = { C6 45 [2] C6 45 [2] C6 45 [2] C6 45 [2] C6 45 [2] C6 45 [2] C6 45 [2] C6 45 [2] C6 45 [2] C6 45 ?? ?? }
+          condition:
+            for any i in (1..#s) : (
+              for any s in (0..pe.number_of_sections-1) : (
+                pe.sections[s].name == ".text" and
+                @s[i] >= pe.sections[s].raw_data_offset and
+                @s[i]+!s[i] <= pe.sections[s].raw_data_offset+pe.sections[s].raw_data_size
+              ) and
+              uint8(@s[i]+3) != 0x53 and
+              for all j in (0..9) : (int8(@s[i]+4*j+2) == int8(@s[i]+2)+j) and
+              for all j in (0..7) : ((uint8(@s[i]+4*j+3)^uint8(@s[i]+3)) == ((0x3132203a17101500 >> (8*j)) & 0xff)) and
+              for all j in (8..9) : ((uint8(@s[i]+4*j+3)^uint8(@s[i]+3)) == ((0x363f >> (8*(j-8))) & 0xff))
+            )
+        }
+
+composite_rules:
+  - id: sfc-disable-xor-stack-x86
+    for: [pe]
+    arch: [x86]
+    desc: XOR-masked SFCDisable stack value name
+    crit: notable
+    conf: 0.98
+    any:
+      - id: sfc-disable-xor-stack-disp32-x86
+      - id: sfc-disable-xor-stack-disp8-x86
+
+  - id: sfc-disable-value-or-xor-stack
+    for: [pe]
+    desc: Winlogon SFCDisable value name in text or XOR stack bytes
+    crit: notable
+    conf: 0.94
+    any:
+      - id: sfc-disable-xor-stack-x86
+      - id: sfc-disable-value-text
+
+  - id: winlogon-sfcdisable-tamper
+    for: [pe]
+    desc: Modifies Winlogon SFCDisable to disable Windows File Protection
+    crit: suspicious
+    conf: 0.96
+    all:
+      - id: micro-behaviors/os/registry/value/write::registry-set-value-api
+      - id: sfc-disable-value-or-xor-stack
+    unless:
+      - id: metadata/signature/verified/
+
+  - id: script-or-source-winlogon-sfcdisable
+    for: [powershell, batch, reg, vbs, c, cpp, csharp]
+    desc: Writes undocumented Winlogon SFCDisable value to disable WFP
+    crit: hostile
+    conf: 0.97
+    all:
+      - id: sfc-disable-value-text
+      - id: winlogon-registry-subkey-text
+      - id: sfc-disable-undocumented-off-value

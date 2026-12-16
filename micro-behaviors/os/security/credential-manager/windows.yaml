@@ -90,3 +90,93 @@ traits:
       exact: VaultGetItem
     unless:
       - id: well-known/lib/platform/windows-vault/
+  - id: cred-read-text
+    for: [pe, c, cpp, csharp, powershell, go, rust]
+    desc: References Windows CredRead API name
+    if:
+      type: text
+      regex: '\bCredRead[AW]\b'
+    unless:
+      - id: metadata/binary/symbols/count::many-exports-100
+      - id: micro-behaviors/os/security/keychain::keytar-native-addon
+  - id: cred-read-xor-stack-disp32-x86
+    arch: [x86]
+    desc: XOR-masked CredRead disp32 stack API name
+    conf: 0.98
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule cred_read_xor_stack_disp32 {
+          strings:
+            $s = { C6 85 [5] C6 85 [5] C6 85 [5] C6 85 [5] C6 85 [5] C6 85 [5] C6 85 [5] C6 85 [5] C6 (85 ?? ?? ?? ?? ?? | 45 80 ??) }
+          condition:
+            for any i in (1..#s) : (
+              for any s in (0..pe.number_of_sections-1) : (
+                pe.sections[s].name == ".text" and
+                @s[i] >= pe.sections[s].raw_data_offset and
+                @s[i]+!s[i] <= pe.sections[s].raw_data_offset+pe.sections[s].raw_data_size
+              ) and
+              uint8(@s[i]+6) != 0x43 and
+              for all j in (0..7) : (
+                uint32(@s[i]+7*j+2) == uint32(@s[i]+2)+j and
+                (uint8(@s[i]+7*j+6)^uint8(@s[i]+6)) == ((0x2722261127263100 >> (8*j)) & 0xff)
+              ) and
+              (
+                (
+                  uint8(@s[i]+57) == 0x85 and
+                  uint32(@s[i]+58) == uint32(@s[i]+2)+8 and
+                  ((uint8(@s[i]+62)^uint8(@s[i]+6)) == 0x14 or (uint8(@s[i]+62)^uint8(@s[i]+6)) == 0x02)
+                ) or (
+                  uint8(@s[i]+57) == 0x45 and
+                  uint32(@s[i]+2) == 0xffffff78 and
+                  ((uint8(@s[i]+59)^uint8(@s[i]+6)) == 0x14 or (uint8(@s[i]+59)^uint8(@s[i]+6)) == 0x02)
+                )
+              )
+            )
+        }
+  - id: cred-read-xor-stack-disp8-x86
+    arch: [x86]
+    desc: XOR-masked CredRead disp8 stack API name
+    conf: 0.98
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule cred_read_xor_stack_disp8 {
+          strings:
+            $s = { C6 45 [2] C6 45 [2] C6 45 [2] C6 45 [2] C6 45 [2] C6 45 [2] C6 45 [2] C6 45 [2] C6 45 ?? ?? }
+          condition:
+            for any i in (1..#s) : (
+              for any s in (0..pe.number_of_sections-1) : (
+                pe.sections[s].name == ".text" and
+                @s[i] >= pe.sections[s].raw_data_offset and
+                @s[i]+!s[i] <= pe.sections[s].raw_data_offset+pe.sections[s].raw_data_size
+              ) and
+              uint8(@s[i]+3) != 0x43 and
+              for all j in (0..7) : (
+                int8(@s[i]+4*j+2) == int8(@s[i]+2)+j and
+                (uint8(@s[i]+4*j+3)^uint8(@s[i]+3)) == ((0x2722261127263100 >> (8*j)) & 0xff)
+              ) and
+              int8(@s[i]+34) == int8(@s[i]+2)+8 and
+              ((uint8(@s[i]+35)^uint8(@s[i]+3)) == 0x14 or (uint8(@s[i]+35)^uint8(@s[i]+3)) == 0x02)
+            )
+        }
+
+composite_rules:
+  - id: cred-read-xor-stack-x86
+    arch: [x86]
+    desc: XOR-masked CredRead stack API name
+    conf: 0.98
+    any:
+      - id: cred-read-xor-stack-disp32-x86
+      - id: cred-read-xor-stack-disp8-x86
+  - id: cred-read-dynamic-or-text-target
+    for: [pe, c, cpp, csharp]
+    desc: CredRead credential API name or XOR-stack target
+    conf: 0.94
+    any:
+      - id: cred-read-text
+      - id: cred-read-xor-stack-x86
+    unless:
+      - id: cred-read
