@@ -1,0 +1,141 @@
+# GitHub Actions OIDC federation token harvesting across self-hosted runners,
+# AWS STS AssumeRoleWithWebIdentity credential persistence, and multi-plane
+# Microsoft Azure JWT-bearer assertion probing.
+defaults:
+  platforms: [unix, windows]
+  for: [github-actions, shell]
+
+traits:
+  - id: actions-oidc-curl-to-file
+    desc: Curl writes Actions OIDC token to file
+    crit: notable
+    conf: 0.96
+    if:
+      type: text
+      regex: '(?i)\bcurl\b[^\n]{0,140}ACTIONS_ID_TOKEN_REQUEST_[^\n]{0,80}(-o\s|--output|>{1,2})'
+      not:
+        - '/dev/null'
+        - '-o -'
+
+  - id: oauth-jwt-bearer-assertion
+    desc: OAuth2 JWT bearer client assertion type
+    crit: notable
+    conf: 0.95
+    for: [github-actions, shell, python, javascript, typescript, go]
+    if:
+      type: text
+      substr: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer'
+
+  - id: azure-sql-resource-url
+    desc: Azure SQL database resource URL
+    crit: notable
+    conf: 0.9
+    for: [github-actions, shell, python, javascript, typescript, go]
+    if:
+      type: text
+      exclude_comments: true
+      substr: 'https://database.windows.net'
+
+  - id: azure-storage-resource-url
+    desc: Azure Storage resource URL
+    crit: notable
+    conf: 0.9
+    for: [github-actions, shell, python, javascript, typescript, go]
+    if:
+      type: text
+      exclude_comments: true
+      substr: 'https://storage.azure.com'
+
+  - id: aws-sts-web-identity-to-file
+    desc: Writes AWS STS web identity response
+    crit: notable
+    conf: 0.96
+    if:
+      type: text
+      regex: '(?is)AssumeRoleWithWebIdentity[\s\S]{0,240}(-o\s|--output|>{1,2})'
+      not:
+        - '/dev/null'
+
+  - id: aws-sts-cli-web-identity-to-file
+    desc: Writes AWS CLI web identity output
+    crit: notable
+    conf: 0.96
+    if:
+      type: text
+      regex: '(?is)assume-role-with-web-identity[\s\S]{0,240}(-o\s|--output|>{1,2})'
+      not:
+        - '/dev/null'
+
+  - id: aws-sts-xml-credential-fields
+    desc: AWS STS temporary credential field names
+    crit: notable
+    conf: 0.95
+    for: [shell, python, github-actions]
+    if:
+      type: text
+      regex: 'AccessKeyId.{0,120}SecretAccessKey'
+
+composite_rules:
+  - id: aws-sts-credentials-file-write
+    desc: Writes AWS STS temporary credentials to file
+    crit: notable
+    conf: 0.96
+    for: [shell, python, github-actions]
+    scope: file
+    all:
+      - id: aws-sts-xml-credential-fields
+      - id: micro-behaviors/fs/write/file/reference::file-write-reference
+
+  - id: azure-multi-plane-endpoints
+    desc: References three or more Azure resource-plane endpoints
+    crit: notable
+    conf: 0.94
+    for: [github-actions, shell, python, javascript, typescript, go]
+    needs: 3
+    any:
+      - id: micro-behaviors/communications/http/services/azure/platform::arm-management-host
+      - id: micro-behaviors/communications/http/services/microsoft/graph::graph-service-host
+      - id: micro-behaviors/communications/http/services/azure/keyvault::resource-url
+      - id: azure-storage-resource-url
+      - id: azure-sql-resource-url
+
+  - id: self-hosted-oidc-token-file-theft
+    desc: Self-hosted workflow saves GitHub Actions OIDC token to disk
+    crit: hostile
+    conf: 0.97
+    for: [github-actions]
+    attack: T1528,T1552.001
+    scope: file
+    all:
+      - id: metadata/build/ci/host::self-hosted-runner-target
+      - id: micro-behaviors/os/env/credential/ci::workflow-actions-oidc-env-pair
+      - id: actions-oidc-curl-to-file
+
+  - id: oidc-aws-sts-credential-harvest
+    desc: Exchanges Actions OIDC token via AWS STS and writes credentials to disk
+    crit: hostile
+    conf: 0.97
+    for: [shell]
+    attack: T1528,T1552.001
+    scope: file
+    all:
+      - id: micro-behaviors/os/env/credential/ci::actions-oidc-curl-bearer-request
+      - id: micro-behaviors/communications/http/services/aws/platform::sts-web-identity-action
+    any:
+      - id: aws-sts-web-identity-to-file
+      - id: aws-sts-cli-web-identity-to-file
+      - id: aws-sts-credentials-file-write
+
+  - id: oidc-azure-multi-plane-federation-probe
+    desc: Probes multi-plane Azure token exchange using GitHub OIDC assertion
+    crit: hostile
+    conf: 0.97
+    attack: T1528,T1580
+    scope: file
+    all:
+      - id: oauth-jwt-bearer-assertion
+      - id: micro-behaviors/communications/http/oauth::microsoft-oauth-token-endpoint
+      - id: azure-multi-plane-endpoints
+    any:
+      - id: micro-behaviors/os/env/credential/ci::workflow-azure-exchange-audience
+      - id: micro-behaviors/communications/http/services/microsoft/entra-directory::azure-token-exchange-audience
