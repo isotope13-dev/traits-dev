@@ -1,25 +1,74 @@
-# Markup parsed into an inert container (template or element innerHTML) cannot
-# run the script tags it contains, so activation code that needs them builds a
-# fresh script element per parsed node, copies its text, and inserts it. That
-# converts decoded, fetched, or otherwise non-readable markup into running page
-# code without eval: the sink side of droppers that inject payload HTML. The
-# composite requires the parse, the query for the script nodes, the fresh
-# element, and the text copy in one short window; a template that only renders
-# static UI stops at the parse.
+# Markup parsed into an inert container (template, DOMParser document, or
+# element innerHTML) cannot run the script tags it contains, so activation code
+# that needs them selects the parsed script nodes, builds a fresh script
+# element per node, copies its text, and inserts it. That converts markup the
+# page holds as data into running page code without eval.
+#
+# The mechanism alone is ordinary framework plumbing: UI toolkits that accept
+# developer-supplied head or HTML props (gradio gr.HTML), and page routers
+# that swap fetched documents, all revive scripts this way. It is a notable
+# capability (parsed-markup-script-revival). It becomes the sink side of a
+# dropper only when the markup was concealed first, by Base64 or decryption,
+# right beside the revival (concealed-markup-script-revival). A Base64 blob far
+# from the revival is ordinary data, such as a router's profile JSON whose
+# response page is revived later.
+#
+# Each leg must be script-specific: an innerHTML write or querySelectorAll
+# call for other elements (links, diff helpers) says nothing about scripts.
 defaults:
   platforms: [unix, windows]
   for: [npm, javascript, typescript]
   attack: T1059.007
 
 composite_rules:
+  - id: inert-markup-parse
+    desc: Parses markup into an inert DOM container
+    crit: component
+    any:
+      - id: micro-behaviors/ui/window/insert-html/inner-html::browser-innerhtml-assignment
+      - id: micro-behaviors/data/parse/html::domparser-html-input
+      - id: micro-behaviors/data/collection/dom::contextual-fragment-call
+
+  - id: parsed-script-node-selection
+    desc: Selects script nodes from parsed markup
+    crit: component
+    any:
+      - id: micro-behaviors/ui/window/insert-html/element::script-element-selector-query
+      - id: micro-behaviors/ui/window/insert-html/element::script-tag-name-check
+
+  - id: parsed-script-text-copy
+    desc: Copies parsed script text into another node
+    crit: component
+    any:
+      - id: micro-behaviors/ui/window/insert-html/element::script-node-text-copied-to-new-element
+      - id: micro-behaviors/ui/window/insert-html/element::script-node-alt-text-copied
+
   - id: parsed-markup-script-revival
-    desc: Revives inert script tags from parsed markup as live scripts
-    crit: hostile
-    conf: 0.95
+    desc: Revives script nodes from parsed markup as live scripts
+    crit: notable
+    conf: 0.9
     scope: file
     near_bytes: 1200
     all:
-      - id: micro-behaviors/ui/window/insert-html/inner-html::browser-innerhtml-assignment
-      - id: micro-behaviors/data/collection/dom::query-selector-all-call
+      - id: inert-markup-parse
+      - id: parsed-script-node-selection
       - id: micro-behaviors/ui/window/insert-html/element::browser-create-script-element
-      - id: micro-behaviors/ui/window/insert-html/element::script-node-text-copied-to-new-element
+      - id: parsed-script-text-copy
+
+  - id: concealed-markup-script-revival
+    desc: Decodes or decrypts markup, then revives its scripts
+    crit: hostile
+    conf: 0.9
+    scope: file
+    near_bytes: 1000
+    all:
+      - id: parsed-markup-script-revival
+      - id: concealed-markup-source
+
+  - id: concealed-markup-source
+    desc: Base64 decode or Web Crypto decrypt of page data
+    crit: component
+    any:
+      - id: micro-behaviors/data/decode/base64/call::atob-decode
+      - id: micro-behaviors/data/decode/base64/call::buffer-from-base64
+      - id: micro-behaviors/crypto/provider/webcrypto::webcrypto-decrypt-source-call
