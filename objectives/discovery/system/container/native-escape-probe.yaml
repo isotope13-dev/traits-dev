@@ -1,0 +1,158 @@
+# Native binaries and scripts probing Linux container-escape surfaces: Docker,
+# containerd, CRI-O, or Podman runtime sockets, container markers, privileged
+# Linux capability tables, userns sysctls, cgroup release_agent, and core_pattern.
+defaults:
+  platforms: [linux]
+  for: [elf, shell, python]
+  attack: T1611,T1082
+
+traits:
+  - id: cap-dac-override-token
+    desc: Linux dac_override capability name
+    crit: component
+    conf: 0.85
+    if:
+      type: text
+      exact: dac_override
+
+  - id: cap-sys-admin-token
+    desc: Linux sys_admin capability name
+    crit: component
+    conf: 0.85
+    if:
+      type: text
+      exact: sys_admin
+
+  - id: cap-sys-ptrace-token
+    desc: Linux sys_ptrace capability name
+    crit: component
+    conf: 0.85
+    if:
+      type: text
+      exact: sys_ptrace
+
+  - id: cap-sys-module-token
+    desc: Linux sys_module capability name
+    crit: component
+    conf: 0.85
+    if:
+      type: text
+      exact: sys_module
+
+  - id: cap-bpf-token
+    desc: Linux cap bpf capability token
+    crit: component
+    conf: 0.8
+    if:
+      type: text
+      exact: checkpoint_restore
+
+  - id: cgroup-notify-on-release-token
+    desc: Cgroup notify_on_release control file name
+    crit: component
+    conf: 0.92
+    if:
+      type: text
+      substr: notify_on_release
+
+  - id: cgroup-release-agent-token
+    desc: Cgroup release_agent control file name
+    crit: component
+    conf: 0.92
+    if:
+      type: text
+      substr: release_agent
+
+  - id: shell-dockerenv-file-test
+    desc: Shell tests for /.dockerenv marker file
+    crit: component
+    conf: 0.9
+    for: [shell]
+    if:
+      type: text
+      exclude_comments: true
+      regex: '-[efr]\s+[''"]?/\.dockerenv\b'
+
+composite_rules:
+  - id: linux-privileged-capability-table
+    desc: Embeds Linux privileged capability name table
+    crit: component
+    conf: 0.92
+    any:
+      - id: cap-dac-override-token
+      - id: cap-sys-admin-token
+      - id: cap-sys-ptrace-token
+      - id: cap-sys-module-token
+      - id: cap-bpf-token
+    needs: 4
+
+  - id: container-environment-marker-check
+    desc: Checks container environment marker paths
+    crit: component
+    conf: 0.9
+    any:
+      - id: micro-behaviors/fs/proc/container::container-pid1-cgroup
+      - id: micro-behaviors/os/container/runtime::dockerenv
+      - id: shell-dockerenv-file-test
+
+  - id: container-runtime-socket-path
+    desc: References Docker, containerd, CRI-O, or Podman socket
+    crit: component
+    conf: 0.92
+    any:
+      - id: micro-behaviors/fs/path/socket::docker-var-run-sock
+      - id: micro-behaviors/fs/path/socket::containerd-crio-podman-socket-path
+
+  - id: cgroup-release-agent-escape-pair
+    desc: References notify_on_release beside release_agent
+    crit: notable
+    conf: 0.96
+    near_bytes: 2048
+    all:
+      - id: cgroup-notify-on-release-token
+      - id: cgroup-release-agent-token
+
+  - id: native-container-escape-surface-probe
+    desc: Probes container runtime socket, markers, capabilities, and userns
+    crit: suspicious
+    conf: 0.95
+    all:
+      - id: container-runtime-socket-path
+      - id: container-environment-marker-check
+      - id: micro-behaviors/fs/proc/info/path::process-self-status
+      - id: linux-privileged-capability-table
+      - id: micro-behaviors/fs/proc/system::unprivileged-userns-clone-path
+
+  - id: implant-container-escape-survey
+    desc: Native implant surveys container runtime socket and escape surfaces
+    crit: hostile
+    conf: 0.97
+    for: [elf]
+    all:
+      - id: native-container-escape-surface-probe
+    any:
+      - id: objectives/command-and-control/beacon/http::native-http-beacon-tasking-profile
+      - id: objectives/evasion/fileless/memfd::native-memfd-proc-fd-exec
+      - id: objectives/persistence/system/multi-surface::native-user-systemd-unit-installer
+      - id: micro-behaviors/os/autorun/cron/modify::binary-crontab-stdin-command
+      - id: micro-behaviors/communications/url/host/oob-http::url-external-ip-port-binary
+
+  - id: native-cgroup-release-agent-escape
+    desc: Combines container markers with cgroup notify_on_release and release_agent
+    crit: hostile
+    conf: 0.98
+    attack: T1611
+    all:
+      - id: container-environment-marker-check
+      - id: cgroup-release-agent-escape-pair
+
+  - id: native-container-core-pattern-escape-survey
+    desc: ELF combines container markers, runtime socket, and core_pattern path
+    crit: hostile
+    conf: 0.96
+    for: [elf]
+    attack: T1611
+    all:
+      - id: container-environment-marker-check
+      - id: container-runtime-socket-path
+      - id: micro-behaviors/os/kernel/proc::core-pattern-proc-path

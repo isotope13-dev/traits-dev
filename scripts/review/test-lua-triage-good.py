@@ -105,7 +105,7 @@ def main():
                 assert elevated == ['micro-behaviors/process/deploy/file-exec/command/download-run::lua-bitsadmin-execute-delete-template'], elevated
                 assert all(t['crit'] < 5 for t in traits)
             elif name == 'different-index-divisor.lua':
-                assert elevated == ['objectives/anti-static/obfuscation/payload/embedded::lua-reverse-shell-html-smuggling-generator'], elevated
+                assert elevated == ['objectives/anti-static/obfuscation/payload/embedded/stego-carrier::lua-reverse-shell-html-smuggling-generator'], elevated
             else:
                 assert not elevated, (name, elevated)
             if name in ('exploit-router.sample', 'renamed-router.bin'):

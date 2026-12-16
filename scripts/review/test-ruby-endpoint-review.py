@@ -15,12 +15,12 @@ IDS = {
         'objectives/evasion/process/hidden/execution::ruby-remote-stage-null-stdio-detachment',
     },
     'portal': {
-        'objectives/execution/exploit/command-injection/exploit-delivery::ruby-portalname-command-injection-module',
-        'objectives/evasion/masquerade/image::ruby-exploit-shell-upload-as-jpeg',
+        'well-known/malware/rat/c2/metasploit/exploit-rules::ruby-portalname-command-injection-module',
+        'well-known/malware/rat/c2/metasploit/exploit-rules::ruby-exploit-shell-upload-as-jpeg',
     },
     'couch': {
-        'objectives/execution/exploit/service-command-injection::ruby-couchdb-query-server-shell-exploit-module',
-        'objectives/execution/exploit/sonicwall-sma::ruby-sma-negative-bookmark-couchdb-exploit',
+        'well-known/malware/rat/c2/metasploit/exploit-rules::ruby-couchdb-query-server-shell-exploit-module',
+        'well-known/malware/rat/c2/metasploit/exploit-rules::ruby-sma-negative-bookmark-couchdb-exploit',
     },
     'setwan': {
         'objectives/execution/exploit/http-command-injection::ruby-setwan-shell-substitution-exploit',
@@ -50,7 +50,7 @@ def main():
     portal = (base / 'portalname-exploit.rb').read_text()
     couch = (base / 'couchdb-exploit.rb').read_text()
     wan = (ROOT / 'testdata/hostile/generated/wan-credential-injection/setwan-substitution.rb').read_text()
-    injection = {'objectives/execution/exploit/command-injection/exploit-delivery::ruby-portalname-command-injection-module'}
+    injection = {'well-known/malware/rat/c2/metasploit/exploit-rules::ruby-portalname-command-injection-module'}
     image = IDS['portal'] - injection
     cases = {
         'loader.rb': (loader, IDS['loader'], set()),

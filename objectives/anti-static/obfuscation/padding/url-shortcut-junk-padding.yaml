@@ -1,0 +1,142 @@
+# Windows ignores unknown INI sections, keys, semicolon comments, and blank
+# lines inside .url/.website Internet Shortcut files, regardless of whether
+# the padding appears before or after [InternetShortcut]. Malware builders
+# pad shortcuts with random junk, word-salad text, long filler lines, or
+# blank/repetitive filler to randomize hashes and dilute static/ML features.
+defaults:
+  platforms: [windows]
+  for: [text]
+
+traits:
+  - id: url-shortcut-leading-header
+    desc: InternetShortcut header near start of file
+    crit: component
+    conf: 0.95
+    if:
+      type: text
+      regex: '(?im)^\[InternetShortcut\][ \t]*\r?$'
+      offset_range: [0, 512]
+
+  - id: url-shortcut-url-assignment
+    desc: InternetShortcut URL assignment line
+    crit: component
+    conf: 0.95
+    if:
+      type: text
+      regex: '(?im)^URL[ \t]*=[ \t]*\S+'
+
+  - id: url-shortcut-inflated-size
+    desc: InternetShortcut file exceeds normal size
+    crit: component
+    conf: 0.9
+    if:
+      type: metrics
+      field: file.size
+      min: 1500
+
+  - id: ini-repeated-padding-assignments
+    desc: Many non-standard INI key=value lines
+    crit: component
+    conf: 0.9
+    count_min: 20
+    if:
+      type: text
+      regex: '(?m)^[A-Za-z0-9_.,;-]{2,32} *= *.{10,400}\r?$'
+      not:
+        - regex: '(?i)^(URL|BaseURL|OrigURL|IconFile|WorkingDirectory) *='
+
+  - id: ini-repeated-comment-padding
+    desc: Many INI semicolon comment lines
+    crit: component
+    conf: 0.9
+    count_min: 20
+    if:
+      type: text
+      regex: '(?m)^;.{12,400}\r?$'
+
+  - id: ini-long-comment-padding
+    desc: Long INI semicolon comment padding lines
+    crit: component
+    conf: 0.9
+    count_min: 2
+    if:
+      type: text
+      regex: '(?m)^;[ -~]+'
+      length_min: 400
+
+  - id: ini-long-assignment-padding
+    desc: Long non-URL INI assignment padding lines
+    crit: component
+    conf: 0.9
+    count_min: 2
+    if:
+      type: text
+      regex: '(?m)^[A-Za-z0-9_.,;-]{1,32} *= *[ -~]+'
+      length_min: 400
+      not:
+        - regex: '(?i)^(URL|BaseURL|OrigURL|IconFile|WorkingDirectory) *='
+
+  - id: ini-low-entropy-filler-padding
+    desc: Inflated shortcut dominated by repetitive filler
+    crit: component
+    conf: 0.9
+    if:
+      type: metrics
+      field: file.entropy
+      max: 2.5
+      min_size: 1500
+
+composite_rules:
+  - id: url-shortcut-named-header
+    desc: Named InternetShortcut file with header
+    crit: component
+    conf: 0.95
+    all:
+      - id: metadata/format/structured::windows-internet-shortcut-header
+      - id: metadata/path/ext/identity::url-shortcut-extension
+
+  - id: url-shortcut-identity
+    desc: Confirmed Windows InternetShortcut structure
+    crit: component
+    conf: 0.95
+    all:
+      - id: url-shortcut-url-assignment
+    any:
+      - id: url-shortcut-leading-header
+      - id: url-shortcut-named-header
+
+  - id: url-shortcut-any-ini-padding
+    desc: Inflated shortcut carries INI junk padding
+    crit: component
+    conf: 0.95
+    all:
+      - id: url-shortcut-inflated-size
+    any:
+      - id: ini-repeated-padding-assignments
+      - id: ini-repeated-comment-padding
+      - id: ini-long-comment-padding
+      - id: ini-long-assignment-padding
+      - id: ini-low-entropy-filler-padding
+
+  - id: url-shortcut-junk-ini-padding
+    desc: InternetShortcut padded with INI junk or filler
+    crit: suspicious
+    conf: 0.95
+    attack: T1027.001
+    all:
+      - id: url-shortcut-identity
+      - id: url-shortcut-any-ini-padding
+
+  - id: padded-remote-share-url-shortcut
+    desc: Remote-share InternetShortcut with INI padding
+    crit: hostile
+    conf: 0.97
+    attack: T1027.001,T1204.002
+    all:
+      - id: metadata/format/structured::windows-internet-shortcut-header
+      - id: url-shortcut-any-ini-padding
+    any:
+      - id: micro-behaviors/communications/url/reference::url-assignment-webdav-share
+      - id: micro-behaviors/communications/url/reference::url-assignment-webdav-ssl-share
+      - id: micro-behaviors/communications/url/reference::url-assignment-webdav-davroot
+      - id: micro-behaviors/communications/url/reference::url-assignment-public-ip-file-share

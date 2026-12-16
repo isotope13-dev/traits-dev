@@ -1,0 +1,79 @@
+# Linux implants masquerading as web-server workers (php-fpm, nginx) or desktop
+# metadata daemons (gvfsd-metadata) via prctl process renaming. Legitimate
+# daemons carry their own process title, so hostile escalation requires either
+# two unrelated daemon titles in one binary or a daemon title paired with prctl
+# and C2, fileless memfd execution, or self-installing persistence.
+defaults:
+  platforms: [linux]
+  for: [elf]
+  attack: T1036.004,T1036.005
+
+traits:
+  - id: php-fpm-pool-process-title
+    desc: PHP-FPM pool worker process title
+    crit: notable
+    conf: 0.9
+    if:
+      type: text
+      regex: 'php-fpm:\s+(pool|master process)'
+
+  - id: nginx-worker-process-title
+    desc: Nginx worker process title
+    crit: notable
+    conf: 0.9
+    if:
+      type: text
+      substr: 'nginx: worker process'
+
+  - id: gvfs-metadata-daemon-title
+    desc: GVfs metadata daemon service title
+    crit: notable
+    conf: 0.9
+    if:
+      type: text
+      regex: '(?i)(GVfs metadata daemon|gvfsd-metadata)'
+
+composite_rules:
+  - id: web-or-desktop-daemon-title
+    desc: Embeds web-worker or desktop-daemon process title
+    crit: notable
+    conf: 0.9
+    any:
+      - id: php-fpm-pool-process-title
+      - id: nginx-worker-process-title
+      - id: gvfs-metadata-daemon-title
+
+  - id: native-prctl-process-rename-api
+    desc: Native ELF calls prctl via symbol or direct syscall
+    crit: component
+    conf: 0.9
+    any:
+      - id: micro-behaviors/process/control/prctl::prctl-syscall
+      - id: micro-behaviors/process/control/prctl::prctl-syscall-x64
+      - id: micro-behaviors/process/control/prctl::prctl-syscall-aarch64
+      - id: micro-behaviors/process/control/prctl::prctl-symbol
+
+  - id: mixed-unrelated-daemon-disguises
+    desc: Native ELF embeds titles of multiple unrelated system daemons
+    crit: hostile
+    conf: 0.96
+    all:
+      - id: native-prctl-process-rename-api
+    any:
+      - id: php-fpm-pool-process-title
+      - id: nginx-worker-process-title
+      - id: gvfs-metadata-daemon-title
+    needs: 2
+
+  - id: native-daemon-title-masquerade
+    desc: Native implant masquerades as web or desktop daemon using prctl
+    crit: hostile
+    conf: 0.97
+    all:
+      - id: web-or-desktop-daemon-title
+      - id: native-prctl-process-rename-api
+    any:
+      - id: objectives/command-and-control/beacon/http::native-http-beacon-tasking-profile
+      - id: objectives/evasion/fileless/memfd::native-memfd-proc-fd-exec
+      - id: micro-behaviors/os/autorun/cron/modify::binary-crontab-stdin-command
+      - id: objectives/persistence/system/multi-surface::native-user-systemd-unit-installer

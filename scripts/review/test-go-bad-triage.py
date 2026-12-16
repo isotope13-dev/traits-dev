@@ -82,7 +82,7 @@ func use(client *console.SliverClient) {}
         def ids(name):
             return {t['id'] for t in files[name].get('traits',[])}
 
-        family='well-known/tool/offensive/command-and-control/sliver::'
+        family='well-known/malware/rat/sliver/operator::'
         network={'objectives/discovery/network/interface::sliver-remote-ifconfig-tasking',
                  'objectives/discovery/network/enumeration::sliver-remote-netstat-tasking'}
         allowed_high={}

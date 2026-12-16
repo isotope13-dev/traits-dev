@@ -76,7 +76,7 @@ def main():
         files = {Path(r['files'][0]['path']).name: r['files'][0] for r in reports}
         def ids(name, level=None):
             return {t['id'] for t in files[name].get('traits', []) if level is None or t['crit'] == level}
-        mythic = 'well-known/tool/offensive/mythic::'
+        mythic = 'well-known/malware/rat/c2/mythic::'
         for name in ['callback.js', 'renamed-callback.js']:
             assert mythic + 'operator-cross-server-callback-importer' in ids(name, 5), (name, ids(name, 5))
         for name in ['builder.js', 'renamed-builder.js']:

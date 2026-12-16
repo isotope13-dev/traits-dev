@@ -86,7 +86,7 @@ def main():
         reports = [json.loads(line) for line in proc.stdout.split('\n') if line]
         files = {Path(f['path']).name: f for r in reports for f in r['files']}
         assert files.keys() == cases.keys(), (files.keys(), cases.keys())
-        family = 'well-known/tool/offensive/command-and-control/sliver::'
+        family = 'well-known/malware/rat/sliver/operator::'
         expected = {}
         for names, wanted in [
             (network_names, {'objectives/discovery/network/interface::sliver-remote-ifconfig-tasking',

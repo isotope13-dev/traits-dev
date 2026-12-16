@@ -1,0 +1,154 @@
+# Transport-agnostic native HTTP/HTTPS C2 beacon and command-tasking implants,
+# including statically-linked ELF/Mach-O/PE binaries using domain TLS instead
+# of bare IPv4 endpoints. Combines HTTP client primitives, execution, and
+# multiple C2 lifecycle markers; escalates to hostile when paired with privesc
+# scanning, fileless execution, persistence, or covert staging.
+defaults:
+  platforms: [unix, windows]
+  for: [elf, pe, macho]
+  attack: T1071.001,T1059.004
+
+traits:
+  - id: c2-route-loot-literal
+    desc: HTTP C2 /loot route literal
+    crit: component
+    conf: 0.88
+    if:
+      type: text
+      exact: /loot
+
+  - id: c2-route-results-literal
+    desc: HTTP C2 /results route literal
+    crit: component
+    conf: 0.85
+    if:
+      type: text
+      exact: /results
+
+  - id: c2-checkin-protocol-text
+    desc: HTTP C2 checkin status or parser text
+    crit: component
+    conf: 0.9
+    if:
+      type: text
+      regex: '(?i)\bcheckin\b.{0,24}(json|http|ok|resp)'
+
+  - id: c2-failover-control-text
+    desc: C2 failover option or diagnostic text
+    crit: component
+    conf: 0.92
+    if:
+      type: text
+      regex: '(?i)(c2:\s*failover|--failover-after)'
+
+  - id: implant-self-delete-flag
+    desc: Implant --self-delete CLI option
+    crit: component
+    conf: 0.92
+    if:
+      type: text
+      substr: --self-delete
+
+  - id: implant-botnet-flag
+    desc: Implant --botnet CLI option
+    crit: component
+    conf: 0.94
+    if:
+      type: text
+      substr: --botnet
+
+composite_rules:
+  - id: native-http-client-capability
+    desc: Native binary embeds HTTP or TLS client primitives
+    crit: component
+    conf: 0.9
+    any:
+      - id: micro-behaviors/communications/http/authorization-header::bearer-prefix
+      - id: micro-behaviors/communications/http/header/content-length::content-length-header
+      - id: micro-behaviors/communications/http/message::http-versions
+      - id: micro-behaviors/crypto/provider/library::rustls-crate-path
+      - id: micro-behaviors/communications/http/client/curl::libcurl-http
+    needs: 2
+
+  - id: native-shell-exec-capability
+    desc: Native ELF references /bin/sh with exec capability
+    crit: component
+    conf: 0.9
+    platforms: [linux]
+    for: [elf]
+    all:
+      - id: micro-behaviors/fs/path/application/interpreter::bin-sh-rodata-substring
+    any:
+      - id: micro-behaviors/process/replace::syscall-execve-elf
+      - id: micro-behaviors/process/replace::x86-execve-syscall-sequence
+      - id: micro-behaviors/process/replace::aarch64-execve-syscall-sequence
+      - id: micro-behaviors/process/replace::execve-import
+      - id: micro-behaviors/process/create/native-symbol::c-popen
+      - id: micro-behaviors/process/create/native-symbol::c-system-import
+
+  - id: native-http-beacon-tasking-profile
+    desc: Native ELF HTTP/HTTPS client with shell exec and C2 beacon protocol
+    crit: suspicious
+    conf: 0.95
+    platforms: [linux]
+    for: [elf]
+    all:
+      - id: native-http-client-capability
+      - id: native-shell-exec-capability
+    any:
+      - id: c2-route-loot-literal
+      - id: c2-route-results-literal
+      - id: c2-checkin-protocol-text
+      - id: c2-failover-control-text
+      - id: implant-self-delete-flag
+      - id: implant-botnet-flag
+    needs: 3
+
+  - id: native-http-c2-beacon-implant
+    desc: Native ELF HTTP/HTTPS C2 implant with offensive or persistent capabilities
+    crit: hostile
+    conf: 0.97
+    platforms: [linux]
+    for: [elf]
+    mbc: B0030
+    all:
+      - id: native-http-beacon-tasking-profile
+    any:
+      - id: objectives/discovery/system/permission::linux-privesc-enumeration-suite
+      - id: objectives/evasion/fileless/memfd::native-memfd-proc-fd-exec
+      - id: objectives/persistence/system/multi-surface::native-user-systemd-linger-template
+      - id: micro-behaviors/os/autorun/cron/modify::binary-crontab-stdin-command
+      - id: micro-behaviors/communications/url/host/oob-http::url-external-ip-port-binary
+      - id: micro-behaviors/fs/path/hidden::var-tmp-hidden
+      - id: micro-behaviors/fs/path/hidden::tmp-hidden-file
+
+  - id: cross-platform-http-beacon-profile
+    desc: Native PE or Mach-O HTTP/HTTPS client with C2 beacon lifecycle markers
+    crit: suspicious
+    conf: 0.94
+    platforms: [windows, macos]
+    for: [pe, macho]
+    all:
+      - id: native-http-client-capability
+    any:
+      - id: c2-route-loot-literal
+      - id: c2-route-results-literal
+      - id: c2-checkin-protocol-text
+      - id: c2-failover-control-text
+      - id: implant-self-delete-flag
+      - id: implant-botnet-flag
+    needs: 3
+
+  - id: cross-platform-http-c2-beacon-implant
+    desc: Native PE or Mach-O HTTP C2 implant with external-IP or miner/flood module
+    crit: hostile
+    conf: 0.97
+    platforms: [windows, macos]
+    for: [pe, macho]
+    mbc: B0030
+    all:
+      - id: cross-platform-http-beacon-profile
+    any:
+      - id: micro-behaviors/communications/url/host/oob-http::url-external-ip-port-binary
+      - id: objectives/impact/cryptojacking/miner/pool::xmrig-configured-cli-flag-cluster
+      - id: objectives/impact/dos/flood/bot-handler::cross-platform-multivector-flood-engine

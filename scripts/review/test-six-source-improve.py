@@ -18,7 +18,7 @@ THREAD = 'objectives/execution/payload/native-call::copied-executable-buffer-loc
 HANDOFF = 'micro-behaviors/communications/socket/handoff::scm-rights-message-send-source'
 ROOTCALL = 'micro-behaviors/process/identity/setuid::setid-root-call-source'
 OVS = 'objectives/privilege-escalation/exploit/kernel::ovs-pagecache-root-shell-exploit-scaffold'
-IDENTITY = 'well-known/tool/offensive/payload-corpus::seclists-corpus-documentation'
+IDENTITY = 'well-known/dual-use/access-control/assessment/payload-corpus::seclists-corpus-documentation'
 
 
 def main():

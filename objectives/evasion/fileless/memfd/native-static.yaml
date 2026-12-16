@@ -1,0 +1,141 @@
+# Native Linux binaries (including stripped statically-linked musl/Rust/Go builds)
+# that create an anonymous memfd and execute it via /proc/self/fd/ + execve or
+# via execveat/fexecve. Standalone re-exec can occur in container runtimes
+# (e.g., runc), so the bare combination stays suspicious; pairing it with
+# external-IP HTTP staging or persistence surfaces identifies a hostile loader.
+defaults:
+  platforms: [linux]
+  for: [elf]
+  attack: T1620
+
+composite_rules:
+  - id: native-proc-fd-execve
+    desc: Native ELF references /proc/self/fd alongside execve
+    crit: component
+    conf: 0.92
+    all:
+      - id: micro-behaviors/fs/proc/info/path::process-self-fd-path
+    any:
+      - id: micro-behaviors/process/replace::syscall-execve-elf
+      - id: micro-behaviors/process/replace::execve-import
+      - id: micro-behaviors/process/replace::x86-execve-syscall-sequence
+      - id: micro-behaviors/process/replace::aarch64-execve-syscall-sequence
+
+  - id: native-memfd-proc-fd-exec
+    desc: Native ELF creates anonymous memfd and executes via fd or execveat
+    crit: suspicious
+    conf: 0.94
+    all:
+      - id: micro-behaviors/mem/anonymous/create::anonymous-memfd-creation
+    any:
+      - id: native-proc-fd-execve
+      - id: micro-behaviors/process/replace::execveat-empty-path-syscall
+      - id: micro-behaviors/process/replace::arm-eabi-execveat-empty-path-syscall
+      - id: micro-behaviors/process/replace::execveat-api-reference
+
+  - id: native-remote-memfd-exec-loader
+    desc: Native ELF fileless memfd loader with external-IP HTTP endpoint
+    crit: hostile
+    conf: 0.97
+    attack: T1620,T1105
+    mbc: B0032
+    all:
+      - id: native-memfd-proc-fd-exec
+      - id: micro-behaviors/communications/url/host/oob-http::url-external-ip-port-binary
+    any:
+      - id: micro-behaviors/data/encoding/base64::standard-base64-alphabet-text
+      - id: micro-behaviors/os/autorun/cron/modify::binary-crontab-stdin-command
+      - id: micro-behaviors/os/service/configure::loginctl-enable-linger
+
+  - id: native-persistent-memfd-exec-implant
+    desc: Native ELF combines fileless memfd execution with persistence mechanisms
+    crit: hostile
+    conf: 0.97
+    attack: T1620,T1543.002
+    mbc: B0032
+    all:
+      - id: native-memfd-proc-fd-exec
+    any:
+      - id: micro-behaviors/os/autorun/cron/modify::binary-crontab-stdin-command
+      - id: micro-behaviors/os/service/configure::loginctl-enable-linger
+      - id: objectives/persistence/system/multi-surface::native-user-systemd-linger-template
+      - id: micro-behaviors/fs/path/application/webapp::native-wp-mu-plugin-path
+
+  - id: native-any-execve-syscall
+    desc: Native ELF invokes execve or execveat syscall directly
+    crit: component
+    conf: 0.9
+    any:
+      - id: micro-behaviors/process/replace::syscall-execve-elf
+      - id: micro-behaviors/process/replace::x86-execve-syscall-sequence
+      - id: micro-behaviors/process/replace::aarch64-execve-syscall-sequence
+      - id: micro-behaviors/process/replace::execveat-empty-path-syscall
+
+  - id: native-io-uring-active-ring
+    desc: Native ELF sets up and submits to a Linux io_uring ring
+    crit: component
+    conf: 0.9
+    all:
+      - id: micro-behaviors/communications/async-io::io-uring-setup-syscall
+      - id: micro-behaviors/communications/async-io::io-uring-enter-syscall
+
+  - id: native-any-socket-syscall
+    desc: Native ELF invokes socket or io_uring I/O syscalls directly
+    crit: component
+    conf: 0.9
+    any:
+      - id: micro-behaviors/communications/socket/create::socket-create
+      - id: micro-behaviors/communications/socket/create::x86-64-socket-syscall
+      - id: native-io-uring-active-ring
+
+  - id: native-any-high-entropy-elf-payload
+    desc: Carries high-entropy ELF data section, dense region, or appended overlay
+    crit: component
+    conf: 0.92
+    any:
+      - id: metadata/binary/section/entropy::very-high-entropy-elf-data-section
+      - id: metadata/binary/layout/entropy::elf-dense-high-entropy-payload
+      - id: metadata/binary/layout/entropy::elf-overlay-entropy-over-75
+
+  # String-free behavioral backstop: survives compile-time string encryption
+  # (obfstr!/litcrypt!/garble) by relying purely on direct syscalls and section
+  # entropy. Kept suspicious to avoid hostile FPs on static container runtimes.
+  - id: native-obfuscated-memfd-network-syscall-profile
+    desc: High-entropy ELF combines memfd, execve, socket/io_uring, and prctl syscalls
+    crit: suspicious
+    conf: 0.92
+    all:
+      - id: micro-behaviors/mem/anonymous/create::anonymous-memfd-creation
+      - id: native-any-execve-syscall
+      - id: native-any-socket-syscall
+      - id: objectives/evasion/masquerade/process/daemon::native-prctl-process-rename-api
+      - id: native-any-high-entropy-elf-payload
+
+  # Compact outer crypter/packer stub: memfd_create + execve/execveat + encrypted
+  # payload (section, custom segment, or overlay) in a small ELF (<= 256 KiB).
+  - id: native-minimal-memfd-crypter-stub
+    desc: Compact high-entropy ELF stub combines memfd_create and execve syscalls
+    crit: suspicious
+    conf: 0.93
+    attack: T1620,T1027
+    size_max: 262144
+    all:
+      - id: micro-behaviors/mem/anonymous/create::anonymous-memfd-creation
+      - id: native-any-execve-syscall
+      - id: native-any-high-entropy-elf-payload
+
+  # Any-size high-entropy memfd crypter paired with direct anti-debug syscalls
+  # (prctl(PR_SET_DUMPABLE, 0) or ptrace(PTRACE_TRACEME)) on x86-64 or AArch64.
+  - id: native-anti-debug-memfd-crypter
+    desc: High-entropy ELF pairs memfd execution with direct anti-debug syscalls
+    crit: hostile
+    conf: 0.97
+    attack: T1620,T1622
+    mbc: B0032
+    all:
+      - id: micro-behaviors/mem/anonymous/create::anonymous-memfd-creation
+      - id: native-any-execve-syscall
+      - id: native-any-high-entropy-elf-payload
+    any:
+      - id: micro-behaviors/process/control/prctl::prctl-set-dumpable-zero-syscall
+      - id: micro-behaviors/os/syscall/invoke::ptrace-traceme-syscall

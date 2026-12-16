@@ -9,7 +9,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 CLEAVE = os.environ.get('CLEAVE', str(ROOT.parent / 'cleave/target/release/cleave'))
-BUILDER = 'well-known/tool/offensive/vcl::dos-builder-compressed-fragments'
+BUILDER = 'well-known/malware/virus/vcl::dos-builder-compressed-fragments'
 PROTECTOR = 'metadata/build/protector::hackstop-dos-marker'
 
 def fixture():

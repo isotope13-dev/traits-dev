@@ -1,0 +1,107 @@
+# Userland ELF reflective loaders (ul_exec) on x86-64 and AArch64 that validate
+# an in-memory ELF magic header (0x464c457f), map executable memory via direct
+# mmap/mprotect syscalls, and transfer control without memfd_create or execve.
+defaults:
+  platforms: [linux]
+  for: [elf]
+  attack: T1620
+  mbc: B0032
+
+traits:
+  - id: x64-elf-magic-imm32-compare
+    desc: x86-64 code compares 32-bit ELF magic literal
+    crit: component
+    conf: 0.94
+    arch: [x86-64]
+    if:
+      type: yara
+      source: |
+        import "elf"
+        rule x64_elf_magic_imm32 {
+          strings:
+            $cmp_eax = { 3D 7F 45 4C 46 }
+            $cmp_rm = { 81 (38|39|3A|3B|3C|3D|3E|3F|78|79|7A|7B|7C|7D|7E|7F|F8|F9|FA|FB|FC|FD|FE|FF) 7F 45 4C 46 }
+          condition:
+            elf.machine == 62 and
+            for any s in (0..elf.number_of_sections - 1): (
+              elf.sections[s].flags & 4 != 0 and
+              (
+                (for any i in (1..#cmp_eax): (@cmp_eax[i] >= elf.sections[s].offset and @cmp_eax[i] + 5 <= elf.sections[s].offset + elf.sections[s].size)) or
+                (for any i in (1..#cmp_rm): (@cmp_rm[i] >= elf.sections[s].offset and @cmp_rm[i] + 6 <= elf.sections[s].offset + elf.sections[s].size))
+              )
+            )
+        }
+
+  - id: aarch64-elf-magic-imm32-build
+    desc: AArch64 code materializes 32-bit ELF magic
+    crit: component
+    conf: 0.95
+    arch: [aarch64]
+    if:
+      type: yara
+      source: |
+        import "elf"
+        rule aarch64_elf_magic_imm32 {
+          strings:
+            $movz = { ?? AF 88 52 }
+            $movk = { ?? C9 A8 72 }
+          condition:
+            elf.machine == 183 and
+            for any s in (0..elf.number_of_sections - 1): (
+              elf.sections[s].flags & 4 != 0 and
+              for any i in (1..#movz): (
+                @movz[i] >= elf.sections[s].offset and
+                @movz[i] + 4 <= elf.sections[s].offset + elf.sections[s].size and
+                (@movz[i] - elf.sections[s].offset) % 4 == 0 and
+                for any j in (1..#movk): (
+                  @movk[j] >= elf.sections[s].offset and
+                  @movk[j] + 4 <= elf.sections[s].offset + elf.sections[s].size and
+                  (@movk[j] - elf.sections[s].offset) % 4 == 0 and
+                  @movk[j] > @movz[i] and @movk[j] - @movz[i] <= 32
+                )
+              )
+            )
+        }
+
+composite_rules:
+  - id: elf-in-memory-magic-header-check
+    desc: Binary validates or embeds an in-memory ELF header
+    crit: component
+    conf: 0.94
+    any:
+      - id: x64-elf-magic-imm32-compare
+      - id: aarch64-elf-magic-imm32-build
+      - id: metadata/binary/layout/embedded::embedded-elf64-le-header
+
+  - id: native-elf-rwx-or-rx-mem-mapping
+    desc: Direct mmap or mprotect syscall grants executable memory permissions
+    crit: component
+    conf: 0.93
+    any:
+      - id: micro-behaviors/mem/map::mmap-anon-rwx-syscall
+      - id: micro-behaviors/mem/map::mmap-writable-executable-syscall
+      - id: micro-behaviors/mem/protect/modify/executable::mprotect-writable-executable-syscall
+      - id: micro-behaviors/mem/protect/modify/executable::mprotect-executable-syscall
+      - id: micro-behaviors/mem/protect/modify/executable::mprotect-rwx-syscall
+
+  - id: native-elf-payload-carrier-profile
+    desc: Carries encrypted high-entropy payload, overlay, or embedded ELF64 image
+    crit: component
+    conf: 0.93
+    any:
+      - id: metadata/binary/layout/entropy::elf-dense-high-entropy-payload
+      - id: metadata/binary/layout/entropy::elf-overlay-entropy-over-75
+      - id: metadata/binary/layout/embedded::embedded-elf64-le-header
+
+  - id: native-elf-userland-exec-loader
+    desc: Stripped static ELF checks ELF magic and maps executable memory for ul_exec
+    crit: hostile
+    conf: 0.97
+    all:
+      - id: elf-in-memory-magic-header-check
+      - id: native-elf-rwx-or-rx-mem-mapping
+      - id: native-elf-payload-carrier-profile
+      - id: metadata/binary/linking/dynamic::elf-needed-libs-zero
+    unless:
+      - id: well-known/lib/native/glibc::libc-soname
+      - id: well-known/lib/native/glibc::glibc-versioned-libc

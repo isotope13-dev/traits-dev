@@ -1,0 +1,93 @@
+# Detects large unbroken encoded payloads hidden inside valid image metadata
+# segments (JPEG COM/APPn, WebP EXIF/XMP) where trailing_bytes is zero because
+# the payload sits inside container structure.
+# Note: once cleave bumps filefacts to include `media.freeform_max_token_bytes`,
+# a metric leg can also be added here to cover GIF sub-blocks and substituted
+# Base64 in WebP/GIF metadata.
+defaults:
+  platforms: [windows, unix]
+  attack: T1027.003
+  mbc: B0032.001
+
+traits:
+  - id: jpeg-has-com-or-app-segment
+    desc: JPEG contains COM or APP metadata segment
+    for: [jpeg]
+    crit: baseline
+    conf: 0.95
+    if:
+      type: metrics
+      field: jpeg.segment_count
+      min: 1
+
+  - id: jpeg-encoded-metadata-segment-feature
+    desc: JPEG metadata segment holds encoded payload
+    for: [jpeg]
+    crit: notable
+    conf: 0.96
+    if:
+      type: value
+      path: jpeg.features[*]
+      exact: encoded_metadata_segment
+
+  - id: media-container-webp
+    desc: Parsed WebP container image
+    for: [webp]
+    crit: baseline
+    conf: 0.95
+    if:
+      type: value
+      path: media.container
+      exact: webp
+
+  - id: webp-metadata-chunk-tag
+    desc: WebP carries EXIF or XMP metadata chunk
+    for: [webp]
+    crit: notable
+    conf: 0.92
+    if:
+      type: raw
+      regex: '(EXIF|XMP )'
+
+  - id: image-xmp-thumbnail-element
+    desc: Image XMP carries embedded thumbnail element
+    for: [jpeg, webp]
+    crit: baseline
+    conf: 0.95
+    if:
+      type: text
+      substr: xmpGImg:image
+
+  - id: media-long-unbroken-encoded-string
+    desc: Image embeds 32KiB+ unbroken encoded string
+    for: [jpeg, webp]
+    crit: notable
+    conf: 0.94
+    if:
+      type: text
+      regex: '^[A-Za-z0-9+/=_-]+$'
+      length_min: 32768
+    unless:
+      - id: image-xmp-thumbnail-element
+
+composite_rules:
+  - id: jpeg-encoded-metadata-segment-payload
+    desc: JPEG hides encoded payload in metadata segment
+    for: [jpeg]
+    crit: hostile
+    conf: 0.95
+    all:
+      - id: jpeg-has-com-or-app-segment
+    any:
+      - id: jpeg-encoded-metadata-segment-feature
+      - id: media-long-unbroken-encoded-string
+
+  - id: webp-encoded-metadata-chunk-payload
+    desc: WebP hides encoded payload in metadata chunk
+    for: [webp]
+    crit: hostile
+    conf: 0.95
+    all:
+      - id: media-container-webp
+      - id: webp-metadata-chunk-tag
+      - id: media-long-unbroken-encoded-string

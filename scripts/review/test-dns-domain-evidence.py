@@ -96,9 +96,9 @@ const tenantId="x", clientId="x", clientSecret="x", mailbox="x";
     java_channel = 'objectives/command-and-control/channel/dns::java-dns-c2-subdomain-beacon'
     assert java_channel in traits['dns_tasking.java'], traits['dns_tasking.java'].keys()
     assert java_channel not in traits['dns_no_task.java']
-    secret = 'well-known/dual-use/tunnel/dnscat2::dnscat-secret-reference'
+    secret = 'well-known/malware/backdoor/dnscat2::dnscat-secret-reference'
     assert secret in traits['dnscat_secret.py'], traits['dnscat_secret.py'].keys()
-    assert not any(t.startswith('well-known/dual-use/tunnel/dnscat2::') for t in traits['packet_only.py'])
+    assert not any(t.startswith('well-known/malware/backdoor/dnscat2::') for t in traits['packet_only.py'])
     label_exfil = 'objectives/exfiltration/dns/tunnel::ps-routeros-dns-c2-exfil'
     assert label_exfil in traits['label_exfil.ps1'], traits['label_exfil.ps1'].keys()
     assert label_exfil not in traits['label_no_query.ps1']

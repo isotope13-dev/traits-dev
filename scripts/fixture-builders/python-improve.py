@@ -165,11 +165,11 @@ def protected_zip(label, name, bytecode, required=(), minimum_hostile=0, reverse
 # Protected benign output keeps the real protection finding, and exposes APIs.
 protected_zip('suspicious', 'protected-agent-apis.zip',
               (ROOT / 'testdata/notable/generated/python-improve/compiled-agent-apis.pyc').read_bytes(),
-              required=['well-known/lib/runtime/scripted/pyarmor::native-runtime-marker', *api_ids])
+              required=['well-known/dual-use/packaging/pyarmor::native-runtime-marker', *api_ids])
 # An established attack PYC must retain its hostile findings behind protection.
 attack = (ROOT / 'testdata/hostile/generated/whl-bad-triage-20261028/audit-registry-egress.pyc').read_bytes()
 protected_zip('hostile', 'protected-audit-registry-egress.zip', attack,
-              required=['well-known/lib/runtime/scripted/pyarmor::native-runtime-marker'],
+              required=['well-known/dual-use/packaging/pyarmor::native-runtime-marker'],
               minimum_hostile=1, reverse=True)
 MANIFEST.write_text(json.dumps({'cases': cases}, indent=2) + '\n')
 print(f'Built {len(cases)} non-executed fixtures')

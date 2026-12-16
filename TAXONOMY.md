@@ -1043,8 +1043,9 @@ the OpenSSL CLI belongs with the operation its arguments indicate. A product
 name in documentation identifies a mention. None of those consumer artifacts
 earns the library's identity.
 
-- [malware](well-known/malware/) holds recognized families. Choose one defining
-  role per family, such as downloader, RAT, stealer, or worm. An actor or
+- [malware](well-known/malware/) holds recognized families, post-RCE frameworks,
+  and exploits (graded as if discovered on an endpoint). Choose one defining
+  role per family, such as downloader, RAT, stealer, exploit, or worm. An actor or
   delivery channel belongs in the description. [unwanted](well-known/unwanted/)
   holds recognized adware, PUA, and riskware families.
 - [lib](well-known/lib/) groups libraries, frameworks, and runtimes by function.
@@ -1054,12 +1055,15 @@ earns the library's identity.
 - [dual-use](well-known/dual-use/) groups legitimate products whose ordinary
   purpose is relevant to abuse, including remote administration, tunneling, and
   transfer.
-- [game](well-known/game/) includes game platforms and game-specific
-  modifications.
+- [game](well-known/game/) includes game platforms, games, and legitimate
+  game utilities.
+- [cheats](well-known/cheats/) holds game cheats, trainers, cheat overlays,
+  HWID spoofers, and anti-cheat bypass/tamper loaders (kept separate from
+  `game/` so downstream classifiers do not confuse cheats with games).
 - [tool](well-known/tool/) groups developer, administrator, and analyst
-  utilities by function. A compiler CLI is a development tool. A C2 platform's
-  operator console can identify the tool. An implant claim needs implant
-  evidence.
+  utilities by function. A compiler CLI is a development tool. Post-RCE
+  frameworks, C2 platforms, and exploits belong under [malware](well-known/malware/),
+  not under `tool`.
 - [app](well-known/app/) groups end-user applications and platform components.
   An IDE is a development app. Deployed protection and an analyst's forensics
   utility serve different users.
@@ -1082,14 +1086,14 @@ command lines, and build marks can survive in thousands of clients.
   `testing` owns assertions, mocks, and fixtures. `stdlib` extends a language's
   standard library. A small domain library still has a domain.
 - `dual-use/{access-control,credentials,packaging,remote-admin,transfer,tunnel}`
-  follows the shipped product's primary function. Under `tool/offensive`,
-  `ai` groups AI-driven offensive agents and LLM/MCP red-teaming frameworks,
-  `command-and-control` identifies operator software, `reconnaissance` names a
-  discovery tool, and `web-assessment` names a web assessment tool. `potato`
-  groups the Potato family of Windows token impersonation exploit tools,
-  including GodPotato and SweetPotato. `shellcode`
-  groups shellcode generators and runners that load or inject code, such as
-  `donut` and `go-shellcode`.
+  follows the shipped product's primary function. Under `dual-use/access-control`,
+  `assessment` groups authorized security assessment, web/AI red-teaming, and
+  vulnerability-research harnesses, and `reconnaissance` groups network and
+  asset discovery utilities. Post-RCE C2 frameworks belong under
+  `malware/rat/c2/`, post-RCE credential stealers under
+  `malware/stealer/credential-tool/`, shellcode loaders and crypters under
+  `malware/dropper/`, and exploits (including Potato token-impersonation tools)
+  under `malware/exploit/`.
 - `app/development` holds an IDE, `tool/development` a compiler CLI.
   `app/security` covers deployed protection, `tool/detection` an analyst's
   scanner, and `tool/forensics` an examiner's utility. `app/infrastructure`

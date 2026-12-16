@@ -32,8 +32,8 @@ with tempfile.TemporaryDirectory(prefix='remote-admin-taxonomy-') as tmp:
         'micro-behaviors/os/wmi/remote::batch-wmic-target-process-create',
         'micro-behaviors/network/share::batch-target-admin-share-path',
         'objectives/lateral-movement/smb::batch-wmic-admin-share-clues',
-        'well-known/tool/sysadmin/sysinternals::psexec-remote-invocation',
-        'well-known/tool/offensive/impacket::impacket-wmiexec-target',
+        'well-known/dual-use/remote-admin/psexec::psexec-remote-invocation',
+        'well-known/dual-use/remote-admin/impacket::impacket-wmiexec-target',
     }
     for path in paths:
         missing = expected - set(by_path[path])

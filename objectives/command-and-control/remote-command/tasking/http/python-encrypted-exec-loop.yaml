@@ -1,0 +1,79 @@
+# Python HTTP/WebSocket tasking implants often decrypt fetched payloads with an
+# inline stream cipher, standard symmetric cipher, or XOR layer before calling
+# exec() inside a polling sleep loop or an OS-scheduled one-shot invocation.
+defaults:
+  platforms: [linux, macos, windows]
+  for: [python]
+  attack: T1071.001,T1059.006
+
+composite_rules:
+  - id: python-exec-or-indirect-sink
+    desc: Python exec or indirect code evaluation call
+    crit: component
+    conf: 0.93
+    attack: none
+    any:
+      - id: micro-behaviors/process/interpreter/eval/python-builtins::exec-builtin
+      - id: micro-behaviors/process/interpreter/eval/python-builtins::eval-compile-call
+      - id: micro-behaviors/process/interpreter/eval/python-builtins::builtins-getattr-exec
+      - id: micro-behaviors/process/interpreter/eval/python-builtins::marshal-functiontype-exec
+
+  - id: python-http-response-exec-proximity
+    desc: Python remote client call near code exec
+    crit: notable
+    conf: 0.95
+    near_lines: 35
+    all:
+      - id: python-exec-or-indirect-sink
+    any:
+      - id: micro-behaviors/communications/http/client/exchange::urllib-urlopen
+      - id: micro-behaviors/communications/http/get/library-call::requests-get
+      - id: micro-behaviors/communications/http/post/call::requests-post
+      - id: micro-behaviors/communications/http/post/call::session-post
+      - id: micro-behaviors/communications/http/client/exchange::python-http-client-request
+      - id: micro-behaviors/communications/http/lib/aiohttp::aiohttp-session
+      - id: micro-behaviors/communications/http/request/client/exchange::urllib3-explicit-method-request
+      - id: micro-behaviors/communications/http/request/httpx::httpx-get
+      - id: micro-behaviors/communications/http/request/httpx::httpx-stream
+      - id: micro-behaviors/communications/http/request/verb::httpx-client-post-request
+      - id: micro-behaviors/communications/websocket/library::python-websocket-client-channel
+
+  - id: python-encrypted-http-exec-beacon
+    desc: Polling loop executes encrypted HTTP tasks
+    crit: hostile
+    conf: 0.98
+    attack: T1071.001,T1059.006,T1573.001
+    mbc: B0030
+    all:
+      - id: python-http-response-exec-proximity
+      - id: micro-behaviors/process/interpreter/eval/python-builtins::python-dynamic-exec-call
+      - id: micro-behaviors/time/sleep/interval::python-polling-sleep-loop
+    any:
+      - id: micro-behaviors/communications/tls/verify/disable/setting::tls-validation-fully-disabled
+      - id: micro-behaviors/crypto/decrypt/transform/symmetric::python-symmetric-decrypt-layer
+      - id: objectives/anti-static/obfuscation/name-mangling/variables::python-random-named-functions
+      - id: micro-behaviors/data/encoding/xor/unspecified-key::xor-bytes-zip-pairwise
+      - id: micro-behaviors/time/sleep/interval::python-randomized-sleep
+    needs: 2
+    unless:
+      - id: metadata/package/testing/presence/harness/aggregate::verified-python-test-file
+
+  # Scheduled-task one-shot variant: no sleep() loop, compensated by requiring
+  # both TLS verification bypass and symmetric decryption/obfuscation.
+  - id: python-oneshot-encrypted-http-exec
+    desc: Executes encrypted TLS-bypassed HTTP payload
+    crit: hostile
+    conf: 0.97
+    attack: T1071.001,T1059.006,T1573.001
+    mbc: B0030
+    all:
+      - id: python-http-response-exec-proximity
+      - id: micro-behaviors/process/interpreter/eval/python-builtins::python-dynamic-exec-call
+      - id: micro-behaviors/communications/tls/verify/disable/setting::tls-validation-fully-disabled
+    any:
+      - id: micro-behaviors/crypto/decrypt/transform/symmetric::python-symmetric-decrypt-layer
+      - id: micro-behaviors/data/encoding/xor/unspecified-key::xor-bytes-zip-pairwise
+      - id: objectives/anti-static/obfuscation/name-mangling/variables::python-random-named-functions
+    unless:
+      - id: metadata/package/testing/presence/harness/aggregate::verified-python-test-file
+      - id: micro-behaviors/time/sleep/interval::python-polling-sleep-loop

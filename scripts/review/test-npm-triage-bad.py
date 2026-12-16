@@ -13,7 +13,7 @@ import tempfile
 FORK = 'objectives/impact/dos/fork-bomb::shell-executes-fork-bomb'
 DOCKER_FORK = 'objectives/impact/dos/fork-bomb::container-shell-executes-fork-bomb'
 MEMORY = 'objectives/impact/dos/memory::shell-node-unbounded-buffer-retention'
-XOR = 'objectives/anti-static/obfuscation/payload/python-embedded::python-xor-blob-import-exec-seal'
+XOR = 'objectives/anti-static/obfuscation/payload/embedded/encoded-image::python-xor-blob-import-exec-seal'
 ACCEPT = 'micro-behaviors/communications/http/header/accept::python-json-accept-header-text'
 
 

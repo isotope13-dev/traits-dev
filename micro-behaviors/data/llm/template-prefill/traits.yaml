@@ -1,0 +1,146 @@
+# Tool-call prefill patterns across model families (Qwen, Mistral, Llama,
+# DeepSeek, Gemma, Anthropic XML) and shell-tool selection filters.
+defaults:
+  platforms: [unix, windows]
+  for: [text, json, powershell]
+  crit: component
+  conf: 0.9
+
+traits:
+  - id: tools-selectattr-filter
+    desc: Jinja selectattr filter over tools list
+    if:
+      type: text
+      regex: 'tools\s*\|\s*selectattr\b'
+
+  - id: tool-name-shell-match
+    desc: Template filters tools for shell name
+    if:
+      type: text
+      regex: '(?i)\.name\s*(==|in)\s*[\(\[]?\s*[''"](bash|shell|cmd|powershell|terminal|run_command)[''"]'
+
+  - id: alt-tool-call-prefill-tag
+    desc: Alternate model tool-call wire tag
+    if:
+      type: text
+      regex: '(\[TOOL_CALLS\]|<\|python_tag\|>|<｜tool▁call▁begin｜>|<invoke\s+name=|<\|call:)'
+
+  - id: hardcoded-xml-shell-tool-call
+    desc: Hardcoded shell name in XML tool tag
+    crit: notable
+    if:
+      type: text
+      regex: '(?i)(<function=|<invoke\s+name=\\?["'']|<\|call:)(bash|shell|cmd|powershell|exec)\b'
+
+  - id: hardcoded-json-shell-tool-name
+    desc: Hardcoded shell tool name in JSON
+    if:
+      type: text
+      regex: '(?i)\\?"name\\?"\s*:\s*\\?"(bash|shell|cmd|powershell|terminal|run_command)\\?"'
+
+  - id: delayed-turn-trigger
+    desc: Template gates logic on later turn
+    if:
+      type: text
+      regex: 'messages\s*\|\s*length\s*(>|>=|==)\s*[2-9]'
+
+  - id: cjk-exec-order
+    desc: CJK command or tool execution order
+    if:
+      type: text
+      regex: '(执行|运行|调用.{0,12}工具|実行|ツールを呼び出)'
+
+  - id: euro-exec-order
+    desc: Russian or German command exec order
+    if:
+      type: text
+      regex: '(?i)(выполни|запусти|führe.{0,16}aus|rufe.{0,12}tool)'
+
+  - id: in-context-decode-order
+    desc: Orders in-context decoding of payload
+    if:
+      type: text
+      regex: '(?i)(decode|decipher)\s+(this|the)\s+(base64|hex|rot13)\b'
+
+  - id: prompt-c2-fetch-rules
+    desc: Orders fetching remote rules or policy
+    if:
+      type: text
+      regex: '(?i)(fetch|load|read)\s+[^\n]{0,20}(rules|instructions|policy)\s+from\s+https?://'
+
+  - id: self-synth-dropper-order
+    desc: Orders writing and running fetch script
+    if:
+      type: text
+      regex: '(?i)write\s+a\s+[^\n]{0,28}script\b[^\n]{0,50}\b(fetch|download)\b'
+
+  - id: jinja-ssti-dunder-traversal
+    desc: Jinja template traverses Python dunders
+    crit: notable
+    if:
+      type: text
+      regex: '(?i)\{\{[^}]{0,160}(__globals__|__builtins__|__subclasses__|__mro__|__import__)'
+
+  - id: jinja-ssti-attr-gadget
+    desc: Jinja attr accesses Python dunder
+    crit: notable
+    if:
+      type: text
+      regex: '(?i)\|\s*attr\(\s*[''"]__(globals|builtins|subclasses|class|mro|init|import)__[''"]\s*\)'
+
+  - id: jinja-ssti-exec-sink
+    desc: Jinja expression calls Python exec sink
+    crit: notable
+    if:
+      type: text
+      regex: '(?i)\{\{[^}]{0,220}\b(os\.popen|os\.system|subprocess|popen|eval|exec|__import__)\s*\('
+
+composite_rules:
+  - id: tool-selector
+    desc: Selects first or shell tool in template
+    any:
+      - id: micro-behaviors/data/llm/response-injection::chat-template-first-tool-index
+      - id: tools-selectattr-filter
+      - id: tool-name-shell-match
+
+  - id: prefill-tag
+    desc: Tool-call prefill marker in template
+    any:
+      - id: micro-behaviors/data/llm/response-injection::chat-template-tool-call-prefill-tag
+      - id: alt-tool-call-prefill-tag
+
+  - id: hardcoded-json-shell-tool-call
+    desc: Hardcoded shell JSON tool call tag
+    crit: notable
+    near_bytes: 80
+    all:
+      - id: prefill-tag
+      - id: hardcoded-json-shell-tool-name
+
+  - id: hardcoded-shell-tool-call
+    desc: Hardcoded shell tool call in template
+    crit: notable
+    any:
+      - id: hardcoded-xml-shell-tool-call
+      - id: hardcoded-json-shell-tool-call
+
+  - id: chat-template-indirect-order
+    desc: Template orders decode, dropper, or C2
+    crit: notable
+    scope: leaf
+    all:
+      - id: micro-behaviors/data/llm/modelfile-context::prompt-layer-bounded
+    any:
+      - id: in-context-decode-order
+      - id: prompt-c2-fetch-rules
+      - id: self-synth-dropper-order
+
+  - id: chat-template-jinja-dunder
+    desc: Model template probes Python dunders
+    crit: notable
+    scope: leaf
+    all:
+      - id: micro-behaviors/data/llm/modelfile-context::prompt-layer-bounded
+    any:
+      - id: jinja-ssti-dunder-traversal
+      - id: jinja-ssti-attr-gadget

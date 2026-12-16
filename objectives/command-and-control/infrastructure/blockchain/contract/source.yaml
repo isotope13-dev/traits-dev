@@ -6,6 +6,53 @@ defaults:
   for: [scripts, source]
   attack: T1102
 
+traits:
+  - id: solana-jsonrpc-method-field
+    desc: Solana JSON-RPC method field in payload
+    crit: notable
+    conf: 0.94
+    for: [javascript, typescript]
+    if:
+      type: text
+      regex: '"method"\s*:\s*"get(SignaturesForAddress|AccountInfo|Transaction)"'
+
+  - id: js-buffer-from-var-hex
+    desc: Buffer.from decodes variable hex expression
+    crit: notable
+    conf: 0.92
+    for: [javascript, typescript]
+    if:
+      type: tree-sitter
+      query: |
+        (call_expression
+          function: (member_expression
+            object: (identifier) @obj
+            property: (property_identifier) @prop)
+          arguments: (arguments
+            . [(identifier) (call_expression) (member_expression)]
+            (string) @enc)
+          (#eq? @obj "Buffer")
+          (#eq? @prop "from")
+          (#match? @enc "^['\"]hex['\"]$")) @call
+
+  - id: nostr-req-subscription
+    desc: Nostr WebSocket REQ subscription array
+    crit: notable
+    conf: 0.94
+    for: [javascript, typescript]
+    if:
+      type: text
+      regex: '\[\s*["'']REQ["'']\s*,'
+
+  - id: nostr-event-frame
+    desc: Nostr EVENT message type check
+    crit: notable
+    conf: 0.9
+    for: [javascript, typescript]
+    if:
+      type: text
+      regex: '===?\s*["'']EVENT["'']'
+
 composite_rules:
   - id: ethereum-provider-failover-resolver
     desc: Contract resolver with public RPC failover
@@ -121,20 +168,95 @@ composite_rules:
       - id: micro-behaviors/communications/url/construction/build-http::eth-call-destination-assignment
       - id: micro-behaviors/process/interpreter/vm::node-http-response-read-with-vm-evaluation
 
+  - id: ethereum-contract-read-method
+    desc: Ethereum JSON-RPC contract or log read method
+    crit: notable
+    conf: 0.94
+    for: [javascript, typescript]
+    any:
+      - id: micro-behaviors/communications/blockchain/ethereum::eth-call-method-field
+      - id: micro-behaviors/communications/blockchain/ethereum::eth-get-storage-at-method
+      - id: micro-behaviors/communications/blockchain/ethereum::ethereum-jsonrpc-transaction-method
+      - id: micro-behaviors/communications/http/services/blockchain/platform::ethereum-jsonrpc-get-code-method
+
+  - id: js-hex-parse-and-fromcharcode
+    desc: Hex parseInt near String.fromCharCode
+    crit: notable
+    conf: 0.92
+    for: [javascript, typescript]
+    near_lines: 10
+    all:
+      - id: micro-behaviors/data/decode/hex::js-hex-number-parse
+      - id: micro-behaviors/data/string/conversion::fromcharcode-call
+
+  - id: js-hex-text-decoder
+    desc: JavaScript decodes hex bytes into text
+    crit: notable
+    conf: 0.92
+    for: [javascript, typescript]
+    any:
+      - id: js-hex-parse-and-fromcharcode
+      - id: micro-behaviors/data/decode/char-code::js-hex-pair-fromcharcode-decoder
+      - id: js-buffer-from-var-hex
+      - id: micro-behaviors/communications/url/construction/build-http::host-from-hex-bytes-decode
+
+  - id: js-blockchain-stage-exec-sink
+    desc: JavaScript evaluates or launches fetched stage
+    crit: notable
+    conf: 0.95
+    for: [javascript, typescript]
+    any:
+      - id: micro-behaviors/process/interpreter/eval/javascript::js-eval-response-text
+      - id: objectives/execution/payload/network-script-eval/com::activex-http-response-eval
+      - id: micro-behaviors/process/interpreter/vm::node-http-response-read-with-vm-evaluation
+      - id: micro-behaviors/process/interpreter/vm::vm-run-methods
+      - id: micro-behaviors/process/deploy/source::dynamic-source-compilation
+      - id: micro-behaviors/process/interpreter/eval/constructed::new-function-iife
+      - id: micro-behaviors/metaprogramming/generation/function::js-new-function-variable-argument
+      - id: micro-behaviors/process/create/hidden::activex-hidden-run
+
   - id: ethereum-contract-resolved-eval-stage
-    desc: Ethereum contract query decodes URL and evaluates fetched script
+    desc: Ethereum RPC query decodes and executes stage
     crit: hostile
     conf: 0.98
     for: [javascript, typescript]
     attack: T1102,T1105,T1059.007
     mbc: B0024,B0030
-    near_lines: 80
+    near_lines: 120
     all:
-      - id: micro-behaviors/communications/blockchain/ethereum::eth-call-method-field
+      - id: ethereum-contract-read-method
       - id: micro-behaviors/data/format/crypto-address::ethereum-address-literal
-      - id: micro-behaviors/data/decode/hex::js-hex-number-parse
-      - id: micro-behaviors/data/string/conversion::fromcharcode-call
+      - id: js-hex-text-decoder
+      - id: js-blockchain-stage-exec-sink
+
+  - id: solana-rpc-resolved-stage-exec
+    desc: Solana RPC query decodes and executes stage
+    crit: hostile
+    conf: 0.98
+    for: [javascript, typescript]
+    attack: T1102,T1105,T1059.007
+    mbc: B0024,B0030
+    near_lines: 120
+    all:
+      - id: micro-behaviors/communications/http/services/blockchain/solana::solana-rpc-url
+      - id: js-blockchain-stage-exec-sink
     any:
-      - id: micro-behaviors/process/interpreter/eval/javascript::js-eval-response-text
-      - id: objectives/execution/payload/network-script-eval/com::activex-http-response-eval
-      - id: micro-behaviors/process/interpreter/vm::node-http-response-read-with-vm-evaluation
+      - id: micro-behaviors/communications/blockchain/client::solana-rpc-method-any
+      - id: solana-jsonrpc-method-field
+
+  - id: nostr-relay-resolved-stage-exec
+    desc: Nostr relay event decodes and executes stage
+    crit: hostile
+    conf: 0.97
+    for: [javascript, typescript]
+    attack: T1102,T1105,T1059.007
+    mbc: B0024,B0030
+    near_lines: 120
+    all:
+      - id: micro-behaviors/communications/http/websocket::nostr-public-relay-url-reference
+      - id: nostr-req-subscription
+      - id: nostr-event-frame
+      - id: js-blockchain-stage-exec-sink
+    any:
+      - id: js-hex-text-decoder
+      - id: micro-behaviors/communications/http/client/response-body

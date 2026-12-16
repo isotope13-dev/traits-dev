@@ -108,7 +108,7 @@ def main():
     add('quoted-process-title.rb', "puts %q{$0 = 'system-health-monitor'}\n", forbidden=[title_id], no_hostile=True)
     ffi_demo = (ROOT / 'testdata/notable/controls/ruby-improve/ffi-demo.rb').read_text()
     add('ffi-demo.rb', ffi_demo, ['micro-behaviors/dylib/load/ffi::ruby-fiddle-require'],
-        ['well-known/tool/offensive/gtfobins::gtfobins-ruby-library-load'], True)
+        ['well-known/dual-use/access-control/assessment/gtfobins::gtfobins-ruby-library-load'], True)
     inline_client = (ROOT / 'testdata/hostile/generated/ruby-improve/inline-json-client.rb').read_text()
     add('inline-json-client.rb', inline_client, [client_id])
     add('inline-json-renamed.rb', re.sub(r'\bhttps(?=\s*=|\.)', 'transport', inline_client), [client_id])

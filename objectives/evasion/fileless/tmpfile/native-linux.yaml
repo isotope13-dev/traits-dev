@@ -1,0 +1,108 @@
+# Stripped static Linux ELF fileless execution alternatives that bypass
+# memfd_create rules: O_TMPFILE + /proc/self/fd + execve/execveat, /dev/shm +
+# unlink + execve/dlopen, and Linux kernel keyring (add_key/keyctl) payload staging.
+defaults:
+  platforms: [linux]
+  for: [elf]
+  attack: T1620
+  mbc: B0032
+
+composite_rules:
+  - id: native-otmpfile-open-syscall
+    desc: Creates an unnamed O_TMPFILE descriptor via direct open/openat syscall
+    crit: component
+    conf: 0.94
+    any:
+      - id: micro-behaviors/fs/file/open/call::openat-tmpfile-x64-syscall
+      - id: micro-behaviors/fs/file/open/call::openat-tmpfile-arm-syscall
+      - id: micro-behaviors/fs/file/open/call::open-tmpfile-x64-syscall
+
+  - id: native-otmpfile-proc-fd-exec
+    desc: Native ELF creates O_TMPFILE descriptor and executes via fd or execveat
+    crit: suspicious
+    conf: 0.94
+    all:
+      - id: native-otmpfile-open-syscall
+    any:
+      - id: objectives/evasion/fileless/memfd::native-proc-fd-execve
+      - id: micro-behaviors/process/replace::execveat-empty-path-syscall
+      - id: micro-behaviors/process/replace::fexecve-import
+
+  - id: native-otmpfile-covert-loader
+    desc: Native ELF combines O_TMPFILE execution with covert payload or persistence
+    crit: hostile
+    conf: 0.97
+    all:
+      - id: native-otmpfile-proc-fd-exec
+    any:
+      - id: objectives/evasion/fileless/memfd::native-any-high-entropy-elf-payload
+      - id: micro-behaviors/communications/url/host/oob-http::url-external-ip-port-binary
+      - id: micro-behaviors/process/control/prctl::prctl-set-dumpable-zero-syscall
+      - id: micro-behaviors/os/syscall/invoke::ptrace-traceme-syscall
+      - id: micro-behaviors/os/service/config::systemd-etc-unit-path
+      - id: micro-behaviors/os/autorun/cron/modify::binary-crontab-stdin-command
+
+  - id: native-dev-shm-path-ref
+    desc: Native ELF references /dev/shm shared-memory staging directory
+    crit: component
+    conf: 0.9
+    any:
+      - id: micro-behaviors/fs/path/device/special::dev-shm
+      - id: micro-behaviors/fs/path/device/special::dev-shm-bare
+
+  - id: native-dev-shm-unlink-exec-stage
+    desc: Native ELF stages in /dev/shm, unlinks via syscall, and executes or dlopens
+    crit: suspicious
+    conf: 0.93
+    all:
+      - id: native-dev-shm-path-ref
+      - id: micro-behaviors/fs/delete/file/syscall::unlink-syscall
+    any:
+      - id: objectives/evasion/fileless/memfd::native-any-execve-syscall
+      - id: micro-behaviors/dylib/load/runtime::dlopen
+
+  - id: native-dev-shm-unlink-covert-dropper
+    desc: Native ELF stages in /dev/shm with unlink, exec, and covert payload or network
+    crit: hostile
+    conf: 0.97
+    all:
+      - id: native-dev-shm-unlink-exec-stage
+    any:
+      - id: objectives/evasion/fileless/memfd::native-any-high-entropy-elf-payload
+      - id: micro-behaviors/communications/socket/connect/attempt::socket-create-and-connect-syscalls
+      - id: micro-behaviors/communications/url/host/oob-http::url-external-ip-port-binary
+      - id: micro-behaviors/process/control/prctl::prctl-set-dumpable-zero-syscall
+      - id: micro-behaviors/os/syscall/invoke::ptrace-traceme-syscall
+      - id: micro-behaviors/os/service/config::systemd-etc-unit-path
+
+  - id: native-kernel-keyring-rw-syscalls
+    desc: Native ELF stores and reads Linux kernel keyring data via direct syscalls
+    crit: component
+    conf: 0.93
+    all:
+      - id: micro-behaviors/os/security/keyring::add-key-syscall
+    any:
+      - id: micro-behaviors/os/security/keyring::keyctl-syscall
+      - id: micro-behaviors/os/security/keyring::request-key-syscall
+
+  - id: native-kernel-keyring-payload-stage
+    desc: Static ELF pairs kernel keyring syscalls with a dense high-entropy payload
+    crit: suspicious
+    conf: 0.93
+    attack: T1027,T1620
+    all:
+      - id: native-kernel-keyring-rw-syscalls
+      - id: metadata/binary/linking/dynamic::elf-needed-libs-zero
+      - id: objectives/evasion/fileless/memfd::native-any-high-entropy-elf-payload
+
+  - id: native-kernel-keyring-exec-loader
+    desc: Static ELF pairs kernel keyring payload staging with in-memory execution
+    crit: hostile
+    conf: 0.97
+    all:
+      - id: native-kernel-keyring-payload-stage
+    any:
+      - id: objectives/execution/payload/reflective::native-elf-rwx-or-rx-mem-mapping
+      - id: objectives/evasion/fileless/memfd::native-memfd-proc-fd-exec
+      - id: native-otmpfile-proc-fd-exec
+      - id: objectives/evasion/fileless/memfd::native-any-execve-syscall
