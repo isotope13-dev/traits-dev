@@ -1,0 +1,129 @@
+# Live-operator phishing kits using HTTP polling (setInterval + fetch/XHR/axios)
+# instead of WebSockets to relay victim screen steps, operator chat replies, and
+# banking-app / 3DS verification prompts while harvesting payment cards or MFA.
+defaults:
+  platforms: [windows, unix]
+  for: [html, javascript, typescript]
+  attack: T1056.002,T1111,T1041,T1566.002
+  mbc: B0030
+
+traits:
+  - id: request-log-api-route
+    desc: References request log API route
+    crit: notable
+    conf: 0.92
+    for: [html, javascript, typescript, php]
+    if:
+      type: text
+      regex: '["''`]/api/request/log/'
+
+  - id: request-notify-api-route
+    desc: References request notify API route
+    crit: notable
+    conf: 0.92
+    for: [html, javascript, typescript, php]
+    if:
+      type: text
+      regex: '["''`]/api/request/notify/'
+
+  - id: request-page-api-route
+    desc: References request page API route
+    crit: notable
+    conf: 0.92
+    for: [html, javascript, typescript, php]
+    if:
+      type: text
+      regex: '["''`]/api/request/page/'
+
+  - id: stayhook-submit-script-path
+    desc: References StayHook checkout script path
+    crit: notable
+    conf: 0.96
+    for: [html, javascript, typescript, php]
+    if:
+      type: text
+      regex: '/dist/booking/booking(_v2)?(/js)?/submit-new8\.js'
+
+  - id: screen-step-token-json
+    desc: Serializes session token with screen step
+    crit: notable
+    conf: 0.94
+    if:
+      type: text
+      regex: '\{\s*(token|session\w*)\s*[:,][^}]{0,80}\b(screen|step)\s*:'
+
+  - id: screen-step-before-token-json
+    desc: Serializes screen step before session token
+    crit: notable
+    conf: 0.94
+    if:
+      type: text
+      regex: '\{\s*(screen|step)\s*:[^}]{0,80}\b(token|session\w*)\s*:'
+
+  - id: operator-screen-state-branch
+    desc: Compares screen or action property to string
+    crit: component
+    conf: 0.92
+    if:
+      type: text
+      regex: '\.(screen|action)\s*===?\s*["'']'
+
+  - id: setinterval-axios-or-xhr
+    desc: Polls via setInterval with axios or XHR
+    crit: notable
+    conf: 0.85
+    for: [javascript, typescript]
+    if:
+      type: text
+      regex: '(?is)\bsetInterval\s*\([\s\S]{0,260}\b(axios\.|XMLHttpRequest|\$\.ajax|\$\.get)'
+
+composite_rules:
+  - id: reservation-manager-kit-endpoints
+    desc: Reservation Manager kit request API endpoints
+    crit: suspicious
+    conf: 0.96
+    for: [html, javascript, typescript, php]
+    any:
+      - id: request-log-api-route
+      - id: request-notify-api-route
+      - id: request-page-api-route
+    needs: 2
+
+  - id: screen-step-session-payload
+    desc: JSON payload pairs screen step with session token
+    crit: component
+    any:
+      - id: screen-step-token-json
+      - id: screen-step-before-token-json
+
+  - id: http-polling-client-loop
+    desc: JavaScript setInterval HTTP polling loop
+    crit: component
+    for: [javascript, typescript]
+    any:
+      - id: micro-behaviors/time/schedule/interval::setInterval-fetch
+      - id: setinterval-axios-or-xhr
+
+  - id: sensitive-card-or-mfa-capture
+    desc: Payment card, MFA, or credential field capture
+    crit: component
+    any:
+      - id: micro-behaviors/data/parse/payment::payment-card-secret-pair
+      - id: micro-behaviors/ui/window/otp-field::browser-verification-field-reference
+      - id: micro-behaviors/ui/controls/credential::browser-credential-field-pair
+
+  - id: http-polling-screen-step-relay
+    desc: HTTP polling loop relays screen steps and harvests payment or MFA
+    crit: hostile
+    conf: 0.97
+    for: [javascript, typescript]
+    all:
+      - id: http-polling-client-loop
+      - id: sensitive-card-or-mfa-capture
+      - id: screen-step-session-payload
+    any:
+      - id: operator-screen-state-branch
+      - id: micro-behaviors/ui/window/navigation/location::location-value-assignment
+      - id: micro-behaviors/communications/http/request/params::fetch-token-query-parameter
+      - id: reservation-manager-kit-endpoints
+    near_bytes: 5200
