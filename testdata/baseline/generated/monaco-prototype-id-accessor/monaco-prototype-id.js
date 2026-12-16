@@ -1,0 +1,1 @@
+define("vs/base/common/tokenizer",[],function(){"use strict";var e=function(){function e(e,t){this._id=e,this._uri=t}return Object.defineProperty(e.prototype,"id",{get:function(){return this._id},enumerable:!0,configurable:!0}),e}();return e});
