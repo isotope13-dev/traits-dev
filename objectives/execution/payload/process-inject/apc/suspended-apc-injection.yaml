@@ -9,16 +9,50 @@ defaults:
 
 traits:
   - id: x86-createprocess-suspended-flag-push
-    desc: x86 push of four near a call
+    desc: x86 CreateProcess call with suspended flag
     crit: notable
-    conf: 0.88
+    conf: 0.95
     arch: [x86]
     for: [pe, dll]
     size_max: 5242880
     if:
-      type: hex
-      section: .text
-      pattern: '(68 04 00 00 08 | 68 04 00 00 00) [0-24] FF (15|D0|D1|D2|D3|D6|D7)'
+      type: yara
+      # A push of CREATE_SUSPENDED near any indirect call is common in
+      # ordinary libraries. Resolve the call through the import table to
+      # CreateProcessA/W before treating it as a suspended-launch clue.
+      source: |
+        import "pe"
+        rule x86_createprocess_suspended_flag_push {
+          strings:
+            $push = { 68 (04 00 00 00 | 04 00 00 08 | 14 00 00 00 | 14 00 00 08) [0-40] FF 15 ?? ?? ?? ?? }
+            $store = { C7 44 24 ?? (04 00 00 00 | 04 00 00 08 | 14 00 00 00 | 14 00 00 08) [0-64] FF 15 ?? ?? ?? ?? }
+          condition:
+            pe.is_pe and pe.machine == pe.MACHINE_I386 and
+            (
+              for any i in (1..#push) : (
+                with target = uint32(@push[i] + !push[i] - 4) : (
+                  (target == pe.image_base + pe.import_rva("kernel32.dll", "CreateProcessA") or
+                   target == pe.image_base + pe.import_rva("kernel32.dll", "CreateProcessW")) and
+                  for any s in pe.sections : (
+                    s.characteristics & 0x20000000 != 0 and
+                    @push[i] >= s.raw_data_offset and
+                    @push[i] + !push[i] <= s.raw_data_offset + s.raw_data_size
+                  )
+                )
+              ) or
+              for any i in (1..#store) : (
+                with target = uint32(@store[i] + !store[i] - 4) : (
+                  (target == pe.image_base + pe.import_rva("kernel32.dll", "CreateProcessA") or
+                   target == pe.image_base + pe.import_rva("kernel32.dll", "CreateProcessW")) and
+                  for any s in pe.sections : (
+                    s.characteristics & 0x20000000 != 0 and
+                    @store[i] >= s.raw_data_offset and
+                    @store[i] + !store[i] <= s.raw_data_offset + s.raw_data_size
+                  )
+                )
+              )
+            )
+        }
 
   - id: source-remote-virtual-alloc
     desc: Calls VirtualAllocEx or NtAllocateVirtualMemory
