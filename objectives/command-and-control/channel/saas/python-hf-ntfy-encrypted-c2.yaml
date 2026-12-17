@@ -1,0 +1,63 @@
+# Python implants communicating over SaaS endpoints (Hugging Face Spaces,
+# public ntfy topics) using SHA-256-keyed XOR + Base64 JSON envelopes and
+# masqueraded client headers.
+defaults:
+  platforms: [unix, windows]
+  for: [python]
+  attack: T1102.002,T1573.001
+  mbc: B0030
+
+traits:
+  - id: python-c2-status-or-job-keys
+    desc: C2 beacon or job status payload keys
+    crit: notable
+    conf: 0.88
+    if:
+      type: text
+      regex: '(?s)["''](kind|job_id)["'']\s*:.{0,160}["''](slot|kernel|username|signature)["'']'
+
+composite_rules:
+  - id: python-base64-encode-any
+    desc: Python Base64 encoding call
+    crit: component
+    conf: 0.9
+    any:
+      - id: micro-behaviors/data/encode/base64/primitive::b64encode-call
+      - id: micro-behaviors/data/encode/base64/primitive::urlsafe-b64encode-call
+
+  - id: python-http-outbound-any
+    desc: Python outbound HTTP client call
+    crit: component
+    conf: 0.9
+    any:
+      - id: micro-behaviors/communications/http/request/client/call::request-python
+      - id: micro-behaviors/communications/http/client/exchange::python-http-client-request
+
+  - id: python-sha256-xor-json-http-channel
+    desc: Encrypts JSON with SHA-256 XOR and Base64 for HTTP POST
+    crit: suspicious
+    conf: 0.94
+    all:
+      - id: micro-behaviors/crypto/hash/digest/sha2::python-sha256-operation
+      - id: micro-behaviors/data/arithmetic::xor-modulo-loop-observation
+      - id: python-base64-encode-any
+      - id: micro-behaviors/data/serialize/json/call::json-dumps-call
+      - id: python-http-outbound-any
+    unless:
+      - id: metadata/package/testing/presence/harness/aggregate::verified-python-test-file
+
+  - id: python-saas-masked-encrypted-c2
+    desc: Encrypted JSON HTTP C2 over SaaS channels with masqueraded client headers
+    crit: hostile
+    conf: 0.97
+    attack: T1102.002,T1573.001,T1036
+    all:
+      - id: python-sha256-xor-json-http-channel
+    any:
+      - id: micro-behaviors/communications/http/services/ai/huggingface::hf-space-reference
+      - id: micro-behaviors/communications/http/services/ai/huggingface::hf-hub-user-agent-literal
+      - id: micro-behaviors/communications/messaging/service-reference
+      - id: python-c2-status-or-job-keys
+    needs: 2
+    unless:
+      - id: metadata/package/testing/presence/harness/aggregate::verified-python-test-file
