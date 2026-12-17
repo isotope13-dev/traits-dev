@@ -720,7 +720,13 @@ alternatives span classes.
 - In `execution/payload/module-load`, prefer `network` for fetched input, then
   `embedded` for a resource, `transformed` for reconstructed input, and `input`
   when origin remains open. Loading a decoded network response still identifies
-  the network source.
+  the network source. Under `network`, use `in-memory` when fetched bytes are
+  loaded directly in memory (for example via `Assembly.Load`, `DefineClass`,
+  `Module._compile`, or executable memory mapping), and `file-staged` when the
+  fetched module is written or extracted to a path on disk before loading. Under
+  `transformed`, use `decrypt` when cryptographic decryption is required and
+  `decode` for non-cipher decoding, decompression, XOR unmasking, or byte
+  reconstruction.
 - Under `execution/file-exec`, `command` requires shell-mediated launch,
   `spawn` a child-process API, `replace` image replacement, and `installer` an
   installer transaction. The `detached` children distinguish
