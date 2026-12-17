@@ -1,0 +1,149 @@
+# Catch-all / wildcard DNS honeypot detection: resolves multiple generated
+# random domains and checks whether all lookups succeed with the same IP.
+defaults:
+  platforms: [windows, unix]
+  attack: T1497.001
+  mbc: B0007
+
+traits:
+  - id: python-set-size-one-check
+    desc: Checks resolved IP set length equals one
+    crit: notable
+    conf: 0.85
+    for: [python]
+    if:
+      type: text
+      regex: 'len\s*\(\s*set\s*\([^)]{1,24}\)\s*\)\s*==\s*1'
+
+  - id: js-set-size-one-check
+    desc: Checks resolved IP Set size equals one
+    crit: notable
+    conf: 0.85
+    for: [javascript, typescript]
+    if:
+      type: text
+      regex: 'new\s+Set\s*\([^)]{1,24}\)\.size\s*={2,3}\s*1'
+
+  - id: dotnet-distinct-count-one-check
+    desc: Checks Distinct IP count equals one
+    crit: notable
+    conf: 0.85
+    for: [csharp]
+    if:
+      type: text
+      regex: '\.Distinct\s*\(\s*\)\s*\.Count\s*\(\s*\)\s*==\s*1'
+
+  - id: powershell-unique-check
+    desc: Deduplicates probe outputs with Select-Object
+    crit: notable
+    conf: 0.8
+    for: [powershell]
+    if:
+      type: text
+      regex: 'Select-Object\s+-Unique'
+
+  - id: python-all-first-ip-check
+    desc: Compares all probe IPs to first result
+    crit: notable
+    conf: 0.85
+    for: [python]
+    if:
+      type: text
+      regex: '\ball\s*\([^)]{1,32}==\s*\w{1,16}\[0\]\)'
+
+  - id: c-strcmp-first-ip-check
+    desc: Compares resolved IP string to first IP
+    crit: notable
+    conf: 0.85
+    for: [c, cpp]
+    if:
+      type: text
+      regex: 'strcmp\s*\([^,]{1,24},\s*\w{1,16}\[0\]\)\s*==\s*0'
+
+composite_rules:
+  - id: native-dga-alphabet-or-template
+    desc: DGA 62-char alphabet or www.*.com template
+    crit: component
+    conf: 0.9
+    for: [pe, dll]
+    platforms: [windows]
+    any:
+      - id: micro-behaviors/communications/dns/domain::scrambled-alnum62-dga-alphabet-binary
+      - id: micro-behaviors/communications/dns/domain::dga-www-dot-com-format
+
+  - id: native-dga-wildcard-dns-probe
+    desc: Unsigned PE probes random DGA domains via DNS to detect wildcard sandboxes
+    crit: suspicious
+    conf: 0.94
+    for: [pe, dll]
+    platforms: [windows]
+    attack: T1497.001,T1568.002
+    all:
+      - id: micro-behaviors/communications/ip/resolve::windows-dns-host-resolve
+      - id: micro-behaviors/communications/ip/resolve::resolve-inet-ntoa-symbol
+      - id: micro-behaviors/time/query::get-tick-count
+      - id: metadata/signature/absent::unsigned-missing-signature-record
+      - id: native-dga-alphabet-or-template
+    unless:
+      - id: metadata/signature/verified/
+      - id: metadata/installer/product/
+
+  - id: native-dga-wildcard-dns-sandbox-evasion
+    desc: Unsigned PE runs DGA wildcard DNS evasion loop with mutex and HTTP client
+    crit: hostile
+    conf: 0.96
+    for: [pe, dll]
+    platforms: [windows]
+    attack: T1497.001,T1568.002
+    all:
+      - id: native-dga-wildcard-dns-probe
+      - id: micro-behaviors/process/sync/mutex::mutex-instance-check
+      - id: micro-behaviors/time/sleep/interval::sleep-dup
+      - id: micro-behaviors/communications/socket/endpoint::outbound-network-transport
+    unless:
+      - id: metadata/signature/verified/
+      - id: metadata/installer/product/
+
+  - id: source-dns-query-or-c-lookup
+    desc: Source calls DNS hostname resolution API
+    crit: notable
+    conf: 0.9
+    for: [python, javascript, typescript, c, cpp, csharp, powershell]
+    any:
+      - id: micro-behaviors/communications/dns/lookup::source-dns-query-api
+      - id: micro-behaviors/communications/dns/lookup::c-source-dns-query-call
+
+  - id: source-dga-domain-builder
+    desc: Source constructs random DGA probe domains
+    crit: notable
+    conf: 0.9
+    for: [python, javascript, typescript, c, cpp, csharp, powershell]
+    any:
+      - id: micro-behaviors/communications/dns/domain::dga-www-dot-com-format
+      - id: micro-behaviors/communications/dns/domain::scrambled-alnum62-dga-alphabet-source
+
+  - id: source-identical-ip-check
+    desc: Source checks whether probed DNS answers match
+    crit: notable
+    conf: 0.88
+    for: [python, javascript, typescript, c, cpp, csharp, powershell]
+    any:
+      - id: python-set-size-one-check
+      - id: js-set-size-one-check
+      - id: dotnet-distinct-count-one-check
+      - id: powershell-unique-check
+      - id: python-all-first-ip-check
+      - id: c-strcmp-first-ip-check
+
+  - id: wildcard-dns-honeypot-probe
+    desc: Probes generated domains via DNS and checks for identical wildcard answers
+    crit: hostile
+    conf: 0.95
+    for: [python, javascript, typescript, c, cpp, csharp, powershell]
+    near_bytes: 4096
+    all:
+      - id: source-dns-query-or-c-lookup
+      - id: source-dga-domain-builder
+      - id: source-identical-ip-check
+    unless:
+      - id: metadata/format/security-corpus/detection-catalog::inline-detection-rule-corpus
