@@ -1,0 +1,60 @@
+# Python Windows DLL module stomping: loads a system/application DLL, walks its
+# in-memory PE headers to locate .text (optionally anchoring on a CFG-valid
+# export RVA), flips page protection with VirtualProtect, overwrites .text
+# via ctypes.memmove/RtlMoveMemory, optionally stubs entry/TLS callbacks with
+# `xor eax, eax; ret`, and executes the stomped code via CreateThread.
+defaults:
+  platforms: [windows]
+  for: [python]
+  attack: T1055.002,T1620
+  mbc: E1055
+
+composite_rules:
+  - id: python-dll-handle-load
+    desc: Python loads or resolves a Windows DLL handle
+    crit: component
+    any:
+      - id: micro-behaviors/dylib/load/source::load-library-source
+      - id: micro-behaviors/dylib/load/source::load-library-a-source
+      - id: micro-behaviors/dylib/lookup::get-module-handle-source
+      - id: micro-behaviors/dylib/load/ffi::python-ctypes-windll-load
+      - id: micro-behaviors/dylib/load/ffi::python-ctypes-dll-load
+
+  - id: python-virtualprotect-any
+    desc: Python calls VirtualProtect on memory pages
+    crit: component
+    any:
+      - id: micro-behaviors/mem/protect/modify/page::virtualprotect-ctypes
+      - id: micro-behaviors/mem/protect/modify/page::python-ctypes-virtualprotect
+      - id: micro-behaviors/mem/protect/modify/executable::python-virtualprotect-rwx
+
+  - id: python-native-exec-transfer
+    desc: Python transfers execution to native code pointer
+    crit: component
+    any:
+      - id: micro-behaviors/process/thread/create::python-ctypes-create-thread
+      - id: micro-behaviors/dylib/load/ffi::ctypes-callback-cast
+
+  - id: python-dll-module-stomping
+    desc: Python stomps loaded DLL .text section and starts execution
+    crit: hostile
+    conf: 0.98
+    all:
+      - id: python-dll-handle-load
+      - id: micro-behaviors/data/format/pe-parser::python-pe-section-walk
+      - id: python-virtualprotect-any
+      - id: micro-behaviors/mem/copy::python-ctypes-memory-copy
+      - id: python-native-exec-transfer
+
+  - id: python-module-stomp-entrypoint-stub
+    desc: Python overwrites DLL entry or TLS callbacks during module stomping
+    crit: hostile
+    conf: 0.98
+    attack: T1055.002,T1562.001
+    all:
+      - id: micro-behaviors/process/inject/module-stomping::pe-entrypoint-tls-ret-stub
+      - id: micro-behaviors/mem/copy::python-ctypes-memory-copy
+      - id: python-dll-handle-load
+    any:
+      - id: python-native-exec-transfer
+      - id: micro-behaviors/data/format/pe-parser::python-pe-section-walk

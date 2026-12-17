@@ -1,0 +1,70 @@
+# Module-stomping loaders patch the target DLL's AddressOfEntryPoint and TLS
+# callbacks with `xor eax, eax; ret` (0x31 0xC0 0xC3) so DllMain and TLS
+# routines return 0 without executing original DLL initialization code.
+defaults:
+  platforms: [windows]
+  for: [python, c, cpp, rust]
+  attack: T1055.002,T1562.001
+
+traits:
+  - id: xor-eax-ret-escaped-bytes
+    desc: Escaped xor-eax-ret machine code stub
+    crit: component
+    conf: 0.94
+    if:
+      type: text
+      regex: '(?i)\\x31\\xc0\\xc3'
+
+  - id: xor-eax-ret-byte-array
+    desc: Hex byte array xor-eax-ret stub
+    crit: component
+    conf: 0.94
+    if:
+      type: text
+      regex: '(?i)\b0x31\s*,\s*0xc0\s*,\s*0xc3\b'
+
+  - id: pe-entrypoint-tls-name-ref
+    desc: References PE entry point or TLS callback
+    crit: component
+    conf: 0.9
+    if:
+      type: text
+      regex: '\b(AddressOfEntryPoint|AddressOfCallBacks|IMAGE_DIRECTORY_ENTRY_TLS)\b'
+
+  - id: python-pe-entrypoint-tls-offset
+    desc: Reads PE entry point or TLS offset
+    crit: component
+    conf: 0.9
+    for: [python]
+    if:
+      type: text
+      regex: 'from_address\s*\([^)\n]{1,60}\+\s*(40|0x28|208|0x[Dd]0)\s*\)'
+
+composite_rules:
+  - id: xor-eax-ret-stub
+    desc: x86/x64 xor eax, eax; ret stub bytes
+    crit: component
+    any:
+      - id: xor-eax-ret-escaped-bytes
+      - id: xor-eax-ret-byte-array
+
+  - id: pe-entrypoint-tls-indicator
+    desc: Identifies PE entry point or TLS directory
+    crit: component
+    any:
+      - id: pe-entrypoint-tls-name-ref
+      - id: python-pe-entrypoint-tls-offset
+
+  - id: pe-entrypoint-tls-ret-stub
+    desc: Patches PE entry point or TLS callback with ret stub
+    crit: suspicious
+    conf: 0.97
+    near_lines: 30
+    all:
+      - id: pe-entrypoint-tls-indicator
+      - id: xor-eax-ret-stub
+    any:
+      - id: micro-behaviors/mem/protect/modify/page::virtualprotect-ctypes
+      - id: micro-behaviors/mem/protect/modify/page::python-ctypes-virtualprotect
+      - id: micro-behaviors/mem/protect/modify/page::virtual-protect-source-call
+      - id: micro-behaviors/mem/protect/modify/page::nt-protect-virtual-memory-source
