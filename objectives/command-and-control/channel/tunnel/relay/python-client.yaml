@@ -6,6 +6,23 @@ defaults:
   for: [python]
   attack: T1572,T1071.001
 
+traits:
+  - id: python-socket-recv-sendall-loop
+    desc: Relays received socket bytes to another socket
+    crit: notable
+    conf: 0.92
+    if:
+      type: text
+      regex: '(?is)\.recv\s*\([^)]{0,40}\)[\s\S]{0,180}\.sendall\s*\('
+
+  - id: python-target-host-port-split
+    desc: Parses host and port target from socket
+    crit: component
+    conf: 0.92
+    if:
+      type: text
+      regex: '(?is)\.recv\s*\([^)]{0,40}\)[\s\S]{0,120}\.split\s*\(\s*["'']:["'']'
+
 composite_rules:
   # A fixed path and a struct format do not establish a backdoor. Require
   # actual relay mechanics and both disabled TLS checks. Authorized tunnels
@@ -53,6 +70,44 @@ composite_rules:
       - id: micro-behaviors/communications/websocket/terminal::ttyd-writable-shell-argv
       - id: well-known/dual-use/tunnel/cloudflared::cloudflared-local-service-tunnel
       - id: well-known/dual-use/tunnel/cloudflared::trycloudflare-domain
+
+  - id: python-tls-bidirectional-socket-relay
+    desc: Python TLS client relays sockets across threads
+    crit: suspicious
+    conf: 0.95
+    attack: T1572,T1090
+    all:
+      - id: python-socket-recv-sendall-loop
+      - id: micro-behaviors/process/thread/create::python-thread-create
+      - id: micro-behaviors/communications/tls/initialize::python-ssl-default-context
+      - id: micro-behaviors/communications/tls/initialize::python-wrap-socket-server-hostname
+      - id: micro-behaviors/communications/socket/connect/tcp::python-socket-constructor-value-connect
+
+  - id: python-tls-c2-pivot-tunnel
+    desc: TLS tunnel connects to controller-supplied host and port
+    crit: suspicious
+    conf: 0.95
+    attack: T1572,T1090.001
+    all:
+      - id: python-tls-bidirectional-socket-relay
+      - id: python-target-host-port-split
+      - id: micro-behaviors/communications/tls/initialize::python-ssl-custom-ca-bundle
+      - id: metadata/lang/source/syntax/argument::python-server-option
+
+  - id: powershell-pythonw-hidden-archive-deploy
+    desc: Unpacks archive and runs windowless pythonw with hidden console
+    crit: hostile
+    conf: 0.95
+    for: [powershell]
+    attack: T1572,T1059.006,T1564.003
+    all:
+      - id: micro-behaviors/os/application/target/development::pythonw-executable-reference
+      - id: micro-behaviors/process/argument/interpreter::powershell-windowstyle-hidden-option
+      - id: micro-behaviors/data/archive/extract/zip::powershell-expand-archive
+      - id: objectives/execution/file-exec/download/interpreter/executable::windows-script-stage-path
+    any:
+      - id: micro-behaviors/communications/ip/endpoint::port-443-vocabulary-context
+      - id: micro-behaviors/data/decode/base64/call::powershell-frombase64string
 
   # Same shell, run from a Hatch build hook: it fires on `pip install` of the
   # sdist, so the installer's machine becomes the exposed host.
