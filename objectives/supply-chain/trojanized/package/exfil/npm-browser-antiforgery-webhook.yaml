@@ -1,5 +1,8 @@
-# The package's shipped page supplies an unrelated webhook as the reset
-# destination, and its browser reset callback submits an anti-forgery token.
+# A published package's shipped page names a request-capture collector as the
+# reset destination, and its browser reset callback POSTs an anti-forgery
+# token to that destination on a user click. The token value in a placeholder
+# build is the literal attribute name, but the request still leaves the page
+# and carries the anti-forgery field to a third-party collector.
 defaults:
   platforms: [unix, windows]
 
@@ -12,13 +15,23 @@ traits:
       type: text
       regex: 'data-reset-template-form-url\s*=\s*["'']https?://webhook\.site/[^"''\s]{20,}["'']'
 
-  - id: npm-reset-form-url-attribute
-    desc: Declares reset-template form endpoint
-    crit: component
-    for: [html]
+  - id: npm-reset-form-capture-host
+    desc: Browser code references a request-capture host
+    crit: notable
+    for: [html, javascript, typescript]
     if:
       type: text
-      substr: data-reset-template-form-url
+      case_insensitive: true
+      regex: 'https?://[a-z0-9.-]{1,60}\.(pipedream\.net|requestcatcher\.com|beeceptor\.com)'
+
+  - id: npm-reset-form-oob-host
+    desc: Browser code references an OOB capture host
+    crit: notable
+    for: [html, javascript, typescript]
+    if:
+      type: text
+      case_insensitive: true
+      regex: 'https?://(hookbin\.com|requestbin\.com|interact\.sh)[/"''\s:]'
 
   - id: reset-form-action
     desc: Uses reset-template URL as form action
@@ -29,21 +42,30 @@ traits:
       regex: 'action\s*:\s*\w+\.resetTemplateFormUrl'
 
 composite_rules:
-  # Not hostile: Retail Rocket's email-template editor dev build
-  # (@retailrocketgroup/*-vue-email-template-render) ships this exact page.
-  # The webhook.site URL is a dev placeholder for the host-supplied reset
-  # endpoint, and the "token" is the literal attribute name, so nothing real
-  # leaves the page. The hostile fixture was a bot-generated twin of it.
-  - id: npm-antiforgery-token-webhook-post
-    desc: Reset form collector configured alongside anti-forgery submission code
+  # Hostile: a shipped page sends an anti-forgery form field to a third-party
+  # request-capture host on a user action. Retail Rocket's
+  # @retailrocketgroup/*-vue-email-template-render build ships this page with
+  # a webhook.site placeholder; the placeholder token does not change the
+  # outbound request, so the page is treated as exfiltration. Downgrade only
+  # with a verified owner-hosted reset endpoint.
+  - id: npm-reset-form-destination
+    desc: Reset form posts to a request-capture collector
     crit: notable
+    conf: 0.95
+    for: [npm, html, javascript, typescript]
+    scope: package
+    any:
+      - id: npm-reset-form-webhook-destination
+      - id: npm-reset-form-capture-host
+      - id: npm-reset-form-oob-host
+
+  - id: npm-antiforgery-token-webhook-post
+    desc: Anti-forgery token POSTed to a request-capture collector
+    crit: hostile
     conf: 0.99
     for: [npm, html, javascript, typescript]
     scope: package
     all:
-      - id: npm-reset-form-webhook-destination
-      - id: micro-behaviors/communications/url/host/oob/endpoint::webhook-site-uuid-path
-      - id: npm-reset-form-url-attribute
-      - id: reset-form-action
+      - id: npm-reset-form-destination
       - id: micro-behaviors/communications/http/security/csrf::antiforgery-token-formdata-append
       - id: micro-behaviors/communications/http/security/csrf::token-formdata-post-construction
