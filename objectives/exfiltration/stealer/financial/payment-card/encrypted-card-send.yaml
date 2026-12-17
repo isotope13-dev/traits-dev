@@ -1,0 +1,78 @@
+# Payment-card fields captured from browser DOM events or focus polling,
+# encrypted client-side (WebCrypto RSA-OAEP / AES-GCM, JSEncrypt, node-forge,
+# or an embedded PEM public key), and transmitted over a generic `.send()`
+# channel or beacon. Seen in the December 2026 Lowe's WebRTC skimmer, where
+# Stage 2 opened the DataChannel and handed it to an eval'd Stage 3 that
+# RSA-encrypted checkout fields into a variable before calling `dc.send(...)`
+# — bypassing both WebRTC-API co-occurrence rules and inline `btoa()` checks.
+defaults:
+  platforms: [unix, windows]
+  for: [javascript, typescript, html]
+  attack: T1056.003,T1041
+  mbc: B0028
+
+composite_rules:
+  - id: card-capture-trigger
+    desc: Captures checkout form input via DOM listeners or active-element polling
+    crit: component
+    any:
+      - id: micro-behaviors/ui/window/form-input::browser-submit-hook-registration
+      - id: micro-behaviors/ui/window/form-input::element-edit-event-listener
+      - id: micro-behaviors/ui/window/form-input::document-input-listener
+      - id: micro-behaviors/ui/window/click::browser-global-click-listener
+      - id: micro-behaviors/hardware/input/keyboard/event::browser-key-event-listener
+      - id: micro-behaviors/ui/window/form-input::active-element-interval-poll
+
+  - id: card-client-side-encryption
+    desc: Encrypts browser payload with WebCrypto or an embedded public key
+    crit: component
+    any:
+      - id: micro-behaviors/crypto/encrypt/transform::webcrypto-subtle-encrypt-call
+      - id: micro-behaviors/crypto/asymmetric/rsa::js-rsa-public-key-api
+      - id: micro-behaviors/crypto/key/representation/encoded::pem-public-key-header
+      - id: micro-behaviors/crypto/asymmetric/rsa::pem-rsa-key-header
+      - id: micro-behaviors/crypto/encrypt/transform::rsa-pkcs1-v1-5-encrypt-call
+      - id: micro-behaviors/crypto/hybrid::webcrypto-rsa-oaep-aes-gcm-algorithm
+
+  - id: card-channel-send-sink
+    desc: Sends data via channel, beacon, or image
+    crit: component
+    any:
+      - id: micro-behaviors/communications/webrtc::js-send-method-call
+      - id: micro-behaviors/communications/http/request/beacon::browser-send-beacon
+      - id: micro-behaviors/communications/http/client/resource::browser-image-http-beacon
+      - id: micro-behaviors/communications/socket/quic::webtransport-datagram-writable
+      - id: micro-behaviors/communications/socket/quic::webtransport-stream-create
+
+  - id: encrypted-card-capture-send
+    desc: Card fields encrypted on capture and sent
+    ref: https://blog.report-uri.com/magecart-hits-the-fortune-100-lowes-infected-with-a-payment-card-skimmer/
+    crit: hostile
+    conf: 0.95
+    near_bytes: 6000
+    all:
+      - id: micro-behaviors/data/parse/payment::payment-card-secret-pair
+      - id: card-capture-trigger
+      - id: card-client-side-encryption
+      - id: card-channel-send-sink
+    unless:
+      - id: micro-behaviors/communications/http/services/payment::stripe-browser-sdk-reference
+      - id: metadata/lang/scripted::dts-declaration-file
+
+  # Bespoke client-side-encryption checkout forms may legitimately encrypt
+  # cards with a processor public key and POST via fetch(), so fetch stays
+  # suspicious rather than hostile.
+  - id: encrypted-card-capture-fetch
+    desc: Card fields encrypted on capture and fetched
+    crit: suspicious
+    conf: 0.9
+    for: [javascript, typescript]
+    near_bytes: 6000
+    all:
+      - id: micro-behaviors/data/parse/payment::payment-card-secret-pair
+      - id: card-capture-trigger
+      - id: card-client-side-encryption
+      - id: micro-behaviors/communications/http/request/client/call::js-fetch-call
+    unless:
+      - id: micro-behaviors/communications/http/services/payment::stripe-browser-sdk-reference
+      - id: metadata/lang/scripted::dts-declaration-file
