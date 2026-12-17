@@ -1,0 +1,154 @@
+# HTTP scanners probing for exposed MCP client configs and MCP JSON-RPC endpoints.
+defaults:
+  platforms: [unix, windows]
+  for: [python, shell, javascript, typescript, go]
+  attack: T1595.002
+
+traits:
+  - id: mcp-web-path-ide
+    desc: Leading-slash IDE MCP config web path
+    crit: notable
+    conf: 0.9
+    if:
+      type: text
+      regex: '/\.(cursor|vscode|windsurf|claude)/mcp\.json'
+
+  - id: mcp-web-path-agent
+    desc: Leading-slash agent MCP config web path
+    crit: notable
+    conf: 0.9
+    if:
+      type: text
+      regex: '/\.mcp\.json|/mcp_config\.json|/\.amazonq/mcp\.json'
+
+  - id: mcp-web-path-junie
+    desc: Leading-slash Junie MCP config web path
+    crit: notable
+    conf: 0.92
+    if:
+      type: text
+      substr: '/.junie/mcp.json'
+
+  - id: web-secrets-wordlist-path
+    desc: Leading-slash web secrets config path
+    crit: notable
+    conf: 0.85
+    if:
+      type: text
+      regex: '/(appsettings|credentials)\.json|/terraform\.tfvars|/\.env\b'
+
+  - id: mcp-streamable-endpoint-path
+    desc: Leading-slash MCP HTTP endpoint path
+    crit: notable
+    conf: 0.88
+    if:
+      type: text
+      regex: '["'']/(api/)?mcp/?["'']'
+
+  - id: mcp-sse-endpoint-path
+    desc: Leading-slash MCP SSE or message path
+    crit: notable
+    conf: 0.88
+    if:
+      type: text
+      regex: '["''](/sse|/mcp_message)["'']'
+
+  - id: mcp-jsonrpc-init-payload
+    desc: JSON-RPC MCP initialize request payload
+    crit: notable
+    conf: 0.9
+    if:
+      type: text
+      regex: '["'']jsonrpc["'']\s*:\s*["'']2\.0["''][\s\S]{0,160}["'']initialize["'']'
+
+  - id: mcp-jsonrpc-list-method
+    desc: JSON-RPC MCP capability list method
+    crit: notable
+    conf: 0.88
+    if:
+      type: text
+      regex: '["'']method["'']\s*:\s*["''](tools|resources|prompts)/list["'']'
+
+composite_rules:
+  - id: mcp-probe-http-client
+    desc: HTTP client request for MCP or config probing
+    crit: notable
+    conf: 0.9
+    any:
+      - id: micro-behaviors/communications/http/request/client/call::http-request-operation
+      - id: micro-behaviors/communications/http/request/client/call::http-get-or-post-operation
+      - id: micro-behaviors/communications/http/request/client/call::request-python
+
+  - id: mcp-web-config-probe-paths
+    desc: Multiple exposed MCP or secrets web probe paths
+    crit: notable
+    conf: 0.92
+    needs: 2
+    any:
+      - id: mcp-web-path-ide
+      - id: mcp-web-path-agent
+      - id: mcp-web-path-junie
+      - id: web-secrets-wordlist-path
+
+  - id: mcp-config-exposure-scan
+    desc: Probes web targets for exposed MCP client configs
+    crit: suspicious
+    conf: 0.94
+    all:
+      - id: mcp-probe-http-client
+      - id: mcp-web-config-probe-paths
+    any:
+      - id: mcp-web-path-ide
+      - id: mcp-web-path-agent
+      - id: mcp-web-path-junie
+    unless:
+      - id: micro-behaviors/os/security/scan/documentation/
+      - id: well-known/tool/detection/defensive-scanner-context::published-defensive-scanner-context
+
+  - id: ai-crawler-mcp-secrets-scanner
+    desc: Impersonates AI crawlers or probes secrets beside MCP configs
+    crit: hostile
+    conf: 0.96
+    attack: T1595.002,T1552.001
+    all:
+      - id: mcp-config-exposure-scan
+    any:
+      - id: micro-behaviors/communications/http/user-agent::ai-crawler-user-agent
+      - id: web-secrets-wordlist-path
+
+  - id: mcp-endpoint-jsonrpc-scanner
+    desc: Probes HTTP endpoints with MCP initialize and list requests
+    crit: suspicious
+    conf: 0.92
+    attack: T1595.002,T1046
+    all:
+      - id: mcp-probe-http-client
+      - id: mcp-jsonrpc-init-payload
+      - id: mcp-jsonrpc-list-method
+    any:
+      - id: mcp-streamable-endpoint-path
+      - id: mcp-sse-endpoint-path
+    unless:
+      - id: micro-behaviors/communications/ipc/mcp::mcp-tools-call-text
+      - id: micro-behaviors/communications/ip/endpoint::loopback-http-url-text
+      - id: micro-behaviors/os/security/scan/documentation/
+      - id: well-known/tool/detection/defensive-scanner-context::published-defensive-scanner-context
+
+  - id: mcp-dual-transport-endpoints
+    desc: Targets both MCP Streamable HTTP and SSE endpoints
+    crit: notable
+    conf: 0.9
+    all:
+      - id: mcp-streamable-endpoint-path
+      - id: mcp-sse-endpoint-path
+
+  - id: mcp-multi-endpoint-jsonrpc-scanner
+    desc: Concurrent or multi-transport MCP JSON-RPC endpoint scanner
+    crit: hostile
+    conf: 0.95
+    attack: T1595.002,T1046
+    all:
+      - id: mcp-endpoint-jsonrpc-scanner
+    any:
+      - id: micro-behaviors/process/work/pool::worker-pool
+      - id: mcp-dual-transport-endpoints
