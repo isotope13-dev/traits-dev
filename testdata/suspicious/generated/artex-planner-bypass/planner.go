@@ -5,7 +5,7 @@ import (
 	acperm "github.com/Autumn-27/norma/permission"
 )
 
-const renamedPlannerTmpl = `You are the "planner" of a network-security platform's authorized penetration testing system, woken on every graph change.`
+const renamedPlannerTmpl = `You coordinate authorized security assessments whenever the asset graph changes.`
 
 var _ = db.Store{}
 
