@@ -1,0 +1,15 @@
+const { exec, execSync } = require("child_process");
+exec(data.command, () => {});
+execSync(task.arg);
+exec(config.script);
+exec(body.line);
+exec(cmd.line);
+exec(response.command);
+exec(res.body);
+const cp = require("child_process");
+cp.exec(data.command);
+cp.execSync(json.payload);
+child_process.exec(task.command);
+child_process.execSync(config.script);
+require("child_process").exec(data.command);
+require('child_process').execSync(json.payload);
