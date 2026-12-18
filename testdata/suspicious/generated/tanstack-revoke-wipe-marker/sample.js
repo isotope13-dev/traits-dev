@@ -1,0 +1,1 @@
+const warning = "IfYouRevokeThisTokenItWillWipeTheComputerOfTheOwner";
