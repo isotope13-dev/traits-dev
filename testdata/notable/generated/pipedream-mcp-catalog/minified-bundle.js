@@ -1,0 +1,1 @@
+const catalog=[{id:'pipedream',url:'https://remote.mcp.pipedream.net/v3'}];function m(){if(window.location.origin==='https://portal.example')return'https://portal.example/meta'}fetch('https://portal.example/meta',{method:'POST',body:'x'});
