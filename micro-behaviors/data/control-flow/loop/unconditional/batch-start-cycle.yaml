@@ -13,3 +13,53 @@ traits:
       type: metrics
       field: source.batch.unconditional_start_cycles
       min: 1
+
+  # A self-relaunch names the running script (%0 / %~f0) rather than an .exe
+  # image, so the engine cycle metric above can report zero. Recover the same
+  # label/START/GOTO relation directly, rejecting conditional exits and loops
+  # that jump to another label.
+  - id: batch-start-goto-label-cycle
+    desc: Batch START repeats in same-label GOTO cycle
+    crit: notable
+    conf: 0.95
+    size_max: 262144
+    if:
+      type: yara
+      source: |
+        rule batch_start_goto_label_cycle {
+          strings:
+            $label = /(?m)^[ \t]{0,16}:[A-Za-z0-9_.-]{1,64}/
+            $start_line = /(?im)^[ \t]*@?start\b[^\r\n]{0,120}/
+            $goto_tok = /(?im)^[ \t]*@?goto[ \t]+:?[A-Za-z0-9_.-]{1,64}/
+            $goto_head = /(?im)^[ \t]*@?goto[ \t]+:?/
+            $guard = /(?im)^[ \t]*(if\b|exit\b|goto[ \t]+:eof\b)/
+          condition:
+            for any l in (1..#label) : (
+              for any k in (0..16) : (
+                k < !label[l] and uint8(@label[l] + k) == 58 and
+                for any s in (1..#start_line) : (
+                  @start_line[s] > @label[l] + !label[l] and
+                  @start_line[s] - @label[l] <= 256 and
+                  for any g in (1..#goto_tok) : (
+                    @goto_tok[g] > @start_line[s] and
+                    @goto_tok[g] - @label[l] <= 512 and
+                    not for any q in (1..#guard) : (
+                      @guard[q] > @label[l] + !label[l] and
+                      @guard[q] <= @goto_tok[g]
+                    ) and
+                    for any gh in (1..#goto_head) : (
+                      @goto_head[gh] == @goto_tok[g] and
+                      with llen = !label[l] - k - 1,
+                           glen = !goto_tok[g] - !goto_head[gh] : (
+                        llen == glen and llen >= 1 and llen <= 64 and
+                        for all j in (0..llen - 1) : (
+                          (uint8(@label[l] + k + 1 + j) | 32) ==
+                          (uint8(@goto_tok[g] + !goto_head[gh] + j) | 32)
+                        )
+                      )
+                    )
+                  )
+                )
+              )
+            )
+        }
