@@ -91,6 +91,30 @@ traits:
       path: custom_pipeline
       exact: None.py
 
+  # Transformers configuration classes name their architecture in a class
+  # attribute. Remote-code config modules (configuration_*.py reached through
+  # config.json auto_map) carry it whether or not they import transformers.
+  - id: model-config-type-attribute
+    desc: Class declares a model_type config attribute
+    crit: notable
+    conf: 0.9
+    for: [python]
+    if:
+      type: text
+      regex: '(?m)^[ \t]+model_type\s*=\s*["''][\w.-]{1,40}["'']'
+
+  # config.json auto_map tells AutoConfig/AutoModel to import a module from
+  # the model repository; loading then requires trust_remote_code=True.
+  - id: config-auto-map-remote-code
+    desc: Config maps auto classes to repository code
+    crit: notable
+    conf: 0.9
+    for: [json]
+    if:
+      type: value
+      path: 'auto_map.*'
+      regex: '^[\w-]{1,80}\.[A-Za-z_]\w{0,80}$'
+
 composite_rules:
   - id: torch-pickle-profile-exfil-source
     desc: Pickle strings collect and send host data
@@ -232,6 +256,44 @@ composite_rules:
     any:
       - id: metadata/import/python/transformers
       - id: metadata/import/python/torch
+
+  - id: python-model-code-module
+    desc: Python module carries model code markers
+    crit: component
+    for: [python]
+    any:
+      - id: python-model-framework-module
+      - id: model-config-type-attribute
+
+  # A configuration or modeling module that calls one of its own functions at
+  # module scope and runs commands through a shell. Importing the module through
+  # trust_remote_code is enough to run them. Some remote-code modules install
+  # dependencies this way, so this alone stays suspicious.
+  - id: model-module-import-time-shell
+    desc: Model code module runs shell commands at import
+    crit: suspicious
+    conf: 0.9
+    for: [python]
+    attack: T1195.002,T1059.004
+    all:
+      - id: python-model-code-module
+      - id: micro-behaviors/data/control-flow/module-exec::python-module-scope-calls-declared-function
+    any:
+      - id: micro-behaviors/process/create/shell/command-string/system-api
+      - id: micro-behaviors/process/create/shell/command-mode::python-os-system
+
+  # Connectivity checks against hard-coded addresses from code that runs when
+  # a model is loaded: the loader is being tested as an outbound foothold.
+  - id: model-module-import-time-ip-socket
+    desc: Model code at import opens sockets to hard-coded IPs
+    crit: suspicious
+    conf: 0.9
+    for: [python]
+    attack: T1195.002,T1016.001
+    all:
+      - id: model-module-import-time-shell
+      - id: micro-behaviors/communications/ip/literal::external-ipv4-script
+      - id: micro-behaviors/communications/socket/connect/attempt::socket-create-connection-call
 
   - id: model-module-import-time-shell-beacon
     desc: Model code module runs shell commands and POSTs on import
