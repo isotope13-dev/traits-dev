@@ -1,0 +1,4 @@
+const hosted = "https://api.arkheia.ai";
+const togetherKey = process.env.TOGETHER_API_KEY;
+const headers = { "X-Together-Key": togetherKey };
+fetch(hosted + "/v1/chat/completions", { method: "POST", headers });
