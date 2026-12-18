@@ -1,0 +1,33 @@
+# Near miss: Meterpreter TLV type name without a second protocol marker.
+TLV_TYPE_METHOD = 1
+print("parser helper")
+# pad xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+# pad xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+# pad xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+# pad xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+# pad xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+# pad xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+# pad xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+# pad xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+# pad xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+# pad xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+# pad xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+# pad xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+# pad xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+# pad xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+# pad xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+# pad xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+# pad xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+# pad xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+# pad xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+# pad xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+# pad xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+# pad xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+# pad xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+# pad xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+# pad xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+# pad xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+# pad xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+# pad xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+# pad xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+# pad xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
