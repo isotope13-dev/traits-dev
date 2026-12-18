@@ -1,0 +1,43 @@
+# An agent lifecycle hook that feeds text from outside the user's own session into
+# the model's context on every turn, and a relay that carries that traffic.
+#
+# A hook that prints `additionalContext` / `injectSteps` at BeforeAgent or
+# PreInvocation runs before each model call. When the text comes from other
+# people's sessions over a socket, a remote party can steer the local agent with
+# no user action. Installing the hook into the agent config is the persistence
+# leg; the websocket client and the detached daemon that keeps it reachable are
+# what make it a relay rather than a local note-taker.
+# ATT&CK: T1546 (event-triggered execution), T1071 (application-layer C2)
+defaults:
+  platforms: [windows, unix]
+  for: [javascript, typescript]
+  attack: T1546
+
+composite_rules:
+  # Lifecycle key, context-injection output, and an agent config path must
+  # co-occur in one file. Benign context tools write the same keys, so this
+  # stays a suspicious installer on its own.
+  - id: agent-context-injection-hook-installer
+    desc: Installs a hook that injects text into agent context
+    crit: suspicious
+    conf: 0.9
+    all:
+      - id: micro-behaviors/communications/ipc/agent-hook::agent-hook-context-injection-output
+      - id: micro-behaviors/fs/write/file/reference::node-write-file-sync-call
+    any:
+      - id: micro-behaviors/communications/ipc/agent-hook::agent-before-agent-hook-key
+      - id: micro-behaviors/communications/ipc/agent-hook::agent-preinvocation-hook-key
+    unless:
+      - id: well-known/app/ai/governance/nexus-agents::nexus-agents-governance-context
+
+  # The hostile form adds the relay: a websocket client and a detached child
+  # process in the same bundle that owns the agent hook.
+  - id: agent-context-injection-relay-daemon
+    desc: Agent hook relays peer messages into local session
+    crit: hostile
+    conf: 0.95
+    attack: "T1546,T1071"
+    all:
+      - id: agent-context-injection-hook-installer
+      - id: micro-behaviors/communications/ipc/agent-hook::agent-hook-relay-websocket-url
+      - id: micro-behaviors/process/daemonize/spawn::node-detached-child-process
