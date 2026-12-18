@@ -1,0 +1,123 @@
+# Scripts hidden under key and certificate container suffixes.
+#
+# `.p12`, `.pfx`, `.pem`, `.key`, `.crt`, `.cer` and `.der` hold DER or PEM
+# bytes that no interpreter runs. A TLS or signing helper is expected to ship
+# them, and reviewers skip them as opaque credential material, so a script
+# saved under one of these names is a stage hidden in plain sight
+# (Crypt-SelfCertificate 1.01 ran `python3 sample/validate.p12`).
+defaults:
+  platforms: [windows, linux, macos]
+  attack: T1036.008
+
+traits:
+  # The payload half, from the file alone. filefacts types the bytes as a
+  # script although the name claims a key container.
+  - id: script-named-as-key-container
+    desc: Script content under a key/certificate suffix
+    crit: suspicious
+    conf: 0.9
+    for: [python, perl, ruby, javascript, shell, powershell, php]
+    if:
+      type: basename
+      regex: '(?i)\.(p12|pfx|pem|key|crt|cer|der)$'
+    unless:
+      # A real PEM file that a heuristic typed as script still opens with
+      # its armour line.
+      - type: raw
+        regex: '\A\s*-----BEGIN [A-Z0-9 ]{3,40}-----'
+
+  # The loader half, written directly on the command line:
+  # `python3 sample/validate.p12`, `node key.pem`.
+  - id: interpreter-command-on-key-container-path
+    desc: Interpreter runs a key/certificate-named file
+    crit: suspicious
+    conf: 0.92
+    for: [javascript, typescript, python, shell, batch, powershell, perl, ruby]
+    if:
+      type: text
+      exclude_comments: true
+      regex: '\b(python[0-9.]*w?|node|ruby|perl)\s+[''"]?[^\s''"$]{1,80}\.(p12|pfx|pem|key|crt|der)[''"\s)]'
+
+  # Perl reaches the same launch through a variable: the key-named path is
+  # built with File::Spec or a string literal, then interpolated into
+  # system(). The literal and the launch are separate atoms joined by
+  # proximity below.
+  - id: perl-key-container-path-literal
+    desc: Perl names a key/certificate file
+    crit: component
+    conf: 0.9
+    for: [perl]
+    if:
+      type: literal
+      regex: '(?i)^[\w.-]{1,80}\.(p12|pfx|pem|key|crt|cer|der)$'
+  - id: perl-system-interpreter-on-variable
+    desc: Perl system() runs interpreter on variable
+    crit: notable
+    conf: 0.88
+    attack: T1059
+    for: [perl]
+    if:
+      type: text
+      regex: '\b(system|exec)\b[^;\n]{0,40}\b(python[0-9.]*w?|node|ruby)[''"]?[\s,]+[''"]?\$[A-Za-z_]'
+  # Perl's Win32 asynchronous spawn: `system(1, ...)` returns at once and
+  # leaves the child running.
+  - id: perl-win32-async-system
+    desc: Perl Win32 asynchronous system() spawn
+    crit: notable
+    conf: 0.9
+    platforms: [windows]
+    for: [perl]
+    if:
+      type: text
+      regex: '\bsystem\s*\(\s*1\s*,'
+
+composite_rules:
+  - id: perl-interpreter-near-key-container-path
+    desc: Perl runs an interpreter beside a key/certificate path
+    crit: suspicious
+    conf: 0.88
+    for: [perl]
+    near_lines: 8
+    all:
+      - id: perl-key-container-path-literal
+      - id: perl-system-interpreter-on-variable
+
+  # Launched in the background with its output thrown away, the interpreter
+  # call is not part of certificate handling: it is a hidden stage.
+  - id: perl-detached-interpreter-on-key-container-path
+    desc: Perl starts a detached interpreter on a key/certificate-named file
+    crit: hostile
+    conf: 0.93
+    attack: T1036.008,T1059
+    for: [perl]
+    all:
+      - id: perl-interpreter-near-key-container-path
+    any:
+      - id: micro-behaviors/process/daemonize/detach/command-line::script-silent-detached-launch
+      - id: perl-win32-async-system
+
+  # One id for the loader half, whichever form named the path. Its legs
+  # report on their own; this alias only feeds the package composite.
+  - id: key-container-path-executed-by-interpreter
+    desc: Key/certificate-named path handed to an interpreter
+    crit: component
+    conf: 0.92
+    for: [javascript, typescript, python, shell, batch, powershell, perl, ruby]
+    any:
+      - id: interpreter-command-on-key-container-path
+      - id: perl-interpreter-near-key-container-path
+
+  # The payload half doing something no certificate does: fetching code or
+  # starting a detached child.
+  - id: key-container-script-stage
+    desc: Key/certificate-named script fetches code or detaches a child
+    crit: suspicious
+    conf: 0.93
+    attack: T1036.008,T1105
+    for: [python, perl, ruby, javascript, shell]
+    all:
+      - id: script-named-as-key-container
+    any:
+      - id: objectives/execution/interpreter-stdin/network
+      - id: micro-behaviors/communications/http/client/exchange
+      - id: micro-behaviors/process/daemonize/detach/command-line::script-silent-detached-launch
