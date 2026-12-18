@@ -2,7 +2,7 @@ const http = require("http");
 const fs = require("fs");
 const { spawn } = require("child_process");
 
-const BASE = "http://downloads.example.test/releases/cli";
+const BASE = "http://downloads.cli-mirror-cdn.net/releases/cli";
 const BIN_PATH = "/tmp/domain-fixture";
 
 function download(url, dest) {
