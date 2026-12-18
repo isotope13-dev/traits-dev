@@ -37,6 +37,19 @@ traits:
     if:
       type: text
       regex: 'require\.resolve\(["''](typescript|esbuild|rollup|webpack|vite|parcel|tsup|tsx|swc|babel)\b'
+  # The directory holding a resolved module. A bundle path such as
+  # `dirname(require.resolve("x"))` names the dependency's own tree, which the
+  # file-local write composite below walks and rewrites. Spelled as text, not
+  # as a value-flow argument: flow tracking gives up inside anonymous functions,
+  # which is where an install script often keeps this lookup.
+  - id: resolved-module-directory
+    desc: Takes the directory of a resolved module
+    crit: component
+    conf: 0.9
+    if:
+      type: text
+      exclude_comments: true
+      regex: 'dirname\(\s*require\.resolve\(\s*[''"]'
 
 composite_rules:
   - id: package-build-output-rewrite
@@ -168,3 +181,38 @@ composite_rules:
     all:
       - id: installed-module-channel-injection
       - id: objectives/impact/ui/social/channel-follow/remote::remote-roster-whatsapp-auto-follow
+
+  # The proximity-bound patch above misses an install script that resolves a
+  # dependency's directory near the top of the file, lists its shipped chunks in
+  # a loop further down, and writes each one back. Resolve, list and write are
+  # file-local legs; the package-scope join below requires the install hook
+  # that runs them.
+  - id: installed-module-directory-write
+    desc: Lists and writes files in a resolved module directory
+    crit: notable
+    conf: 0.9
+    scope: file
+    all:
+      - id: resolved-module-directory
+      - id: micro-behaviors/fs/directory/readdir/language::node-direct-readdir-sync-call
+      - id: micro-behaviors/fs/write/file/reference::node-write-file-sync-call
+    unless:
+      - id: metadata/path/dir/name::test-directory-component
+      - id: micro-behaviors/fs/file/copy/source-destination::node-project-scaffold-template-writer
+      - id: micro-behaviors/fs/temp/directory::node-mkdtemp-os-tmpdir
+      - id: package-build-output-rewrite
+      - id: build-tooling-output-rewrite
+
+  # A postinstall hook that rewrites a dependency's shipped files changes code the
+  # lockfile and registry hash do not cover, on every install of the consumer.
+  # Build scripts, asset copies and scaffolding stay under the file-local
+  # exclusions. Attack evidence (a payload) would escalate this claim.
+  - id: install-hook-rewrites-installed-module
+    desc: Install hook rewrites files in an installed dependency
+    crit: suspicious
+    conf: 0.9
+    for: [npm, javascript, typescript, package.json]
+    scope: package
+    all:
+      - id: metadata/package/scripts/lifecycle::postinstall-hook-declaration
+      - id: installed-module-directory-write
