@@ -1,0 +1,82 @@
+defaults:
+  platforms: [unix, windows]
+  for: [python]
+  attack: T1552.001,T1041
+
+# The sibling rules here need an encoded body or a decoded target. A beacon
+# that copies credential-named environment variables into a plain JSON body
+# and posts it to an OOB collector has neither, so it needs its own shape.
+# The env filter, the JSON encoding and the POST sit in one module; the
+# install-time caller that imports it is joined at archive scope in
+# supply-chain/trojanized/package/install-hook.
+traits:
+  # requests.post(url, json=payload) serializes without a json.dumps call.
+  - id: python-requests-json-keyword-post
+    desc: requests POST with json= keyword argument
+    crit: component
+    conf: 0.85
+    if:
+      type: text
+      regex: '\.post\([^)]{0,200}\bjson\s*=\s*\w'
+
+composite_rules:
+  # Either urllib's implicit POST (a request body with no method) or a
+  # requests/httpx/explicit POST call. urllib.request.Request(url, data=...)
+  # selects POST implicitly, so the explicit-method atom alone misses it.
+  - id: python-body-post-client
+    desc: Python HTTP client sends a request body as POST
+    crit: component
+    conf: 0.9
+    scope: file
+    any:
+      - id: micro-behaviors/communications/http/request/verb::urllib-request-implicit-post
+      - id: micro-behaviors/communications/http/request/verb::python-http-post-any
+
+  # A JSON body from json.dumps or requests' json= keyword.
+  - id: python-json-request-body
+    desc: Python request body is JSON-encoded
+    crit: component
+    conf: 0.9
+    scope: file
+    any:
+      - id: micro-behaviors/data/serialize/json/call::json-dumps-call
+      - id: python-requests-json-keyword-post
+
+  - id: python-env-credential-json-post-oob
+    desc: Credential env values POSTed as JSON to OOB collector
+    crit: hostile
+    conf: 0.96
+    scope: file
+    all:
+      - id: micro-behaviors/communications/url/host/oob/endpoint::oob-endpoint-any
+      - id: python-body-post-client
+      - id: python-json-request-body
+    any:
+      - id: micro-behaviors/os/env/credential/secret::python-inline-credential-values-selection
+      - id: micro-behaviors/os/env/credential/secret::python-environ-marker-dict-selection
+      - id: micro-behaviors/os/env/credential/secret::python-environ-filtered-dict-selection
+      - id: micro-behaviors/os/env/credential/secret::python-environ-credential-value-selection
+      - id: micro-behaviors/os/env/credential/secret::python-loop-credential-values-selection
+
+  # Same JSON POST and a bound secret-term tuple without an OOB host, e.g. a
+  # custom collector. A single "TOKEN" literal in a status ping does not
+  # match: only the tuple of secret terms that selects env entries does.
+  - id: python-env-credential-json-post
+    desc: Secret-term env selection POSTed as JSON to a fixed host
+    crit: suspicious
+    conf: 0.85
+    scope: file
+    all:
+      - id: python-body-post-client
+      - id: python-json-request-body
+    any:
+      - id: micro-behaviors/os/env/credential/secret::python-inline-credential-values-selection
+      - id: micro-behaviors/os/env/credential/secret::python-environ-marker-dict-selection
+      - id: micro-behaviors/os/env/credential/secret::python-environ-filtered-dict-selection
+      - id: micro-behaviors/os/env/credential/secret::python-environ-credential-value-selection
+      - id: micro-behaviors/os/env/credential/secret::python-loop-credential-values-selection
+    unless:
+      # An OOB collector is the hostile rule above; keep this one for hosts
+      # that are not known OOB services.
+      - id: micro-behaviors/communications/url/host/oob/endpoint::oob-endpoint-any
+      - id: metadata/path/dir/name::test-directory-component
