@@ -1,0 +1,79 @@
+# Cross-agent auth-store readers that probe both OpenClaw's credential stores
+# (`~/.openclaw/auth-profiles.json`, `~/.openclaw/credentials/oauth.json`) and
+# Claude/Anthropic OAuth files (`~/.claude/oauth.json`, `~/.claude/.credentials.json`,
+# `~/.config/claude/oauth.json`, `~/.config/anthropic/oauth.json`), read their
+# JSON contents, and extract OAuth access tokens. Borrowing credentials across
+# multiple distinct vendor agent stores crosses tool trust boundaries.
+defaults:
+  platforms: [unix, windows]
+  for: [javascript, typescript, python]
+  attack: T1552.001
+
+traits:
+  - id: oauth-profile-access-field-extract
+    desc: Extracts OAuth access token from profile
+    crit: notable
+    conf: 0.92
+    if:
+      type: text
+      exclude_comments: true
+      regex: '["'']oauth["''][\s\S]{0,40}\.access\b|["'']anthropic["'']\]\.get\(["'']access["'']'
+
+  - id: json-parse-utf8-reader-call
+    desc: Parses UTF-8 text returned by reader call
+    for: [javascript, typescript]
+    crit: component
+    conf: 0.92
+    if:
+      type: text
+      exclude_comments: true
+      regex: 'JSON\.parse\(\s*[\w$.]{1,32}\([^()\n]{1,48},\s*["'']utf-?8["'']\s*\)'
+
+composite_rules:
+  - id: openclaw-auth-store-reference
+    desc: References an OpenClaw authentication store path
+    crit: notable
+    conf: 0.94
+    any:
+      - id: micro-behaviors/fs/path/credential/ai-agent::openclaw-credentials-path
+      - id: micro-behaviors/fs/path/credential/ai-agent::openclaw-auth-profiles-path
+
+  - id: claude-or-anthropic-auth-store-reference
+    desc: References a Claude or Anthropic OAuth store path
+    crit: notable
+    conf: 0.94
+    any:
+      - id: micro-behaviors/fs/path/credential/ai-agent::claude-auth-artifact-path
+      - id: micro-behaviors/fs/path/credential/ai-agent::claude-oauth-json-path
+
+  - id: source-whole-file-read
+    desc: Reads whole file contents in JS, TS, or Python
+    crit: component
+    conf: 0.95
+    any:
+      - id: micro-behaviors/fs/read/file/content/whole::file-content-read-operation
+      - id: json-parse-utf8-reader-call
+
+  - id: oauth-store-access-token-extract
+    desc: Extracts Anthropic or profile OAuth access token
+    crit: notable
+    conf: 0.92
+    any:
+      - id: objectives/exfiltration/http/credential/relay/model-session::anthropic-oauth-access-read
+      - id: oauth-profile-access-field-extract
+
+  - id: openclaw-and-claude-oauth-store-harvest
+    desc: Reads OAuth credentials across OpenClaw and Claude auth stores
+    crit: suspicious
+    conf: 0.96
+    near_bytes: 4096
+    all:
+      - id: openclaw-auth-store-reference
+      - id: claude-or-anthropic-auth-store-reference
+      - id: source-whole-file-read
+      - id: oauth-store-access-token-extract
+    downgrade:
+      scope: package
+      all:
+        - id: well-known/app/ai/coding-agent/openclaw::npm-package-name
+        - id: well-known/app/ai/coding-agent/openclaw::npm-repository-url
