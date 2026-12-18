@@ -1,0 +1,96 @@
+# A DOS MZ entry stub XORs its own image with one immediate key through CS:[SI+disp]
+# (disp8 form) or CS:[SI] (no-displacement form), walking SI from a count down to zero.
+# The decoded body must contain both an INT 21h vector get/set (mov ax,35xxh or
+# mov ax,25xxh; int 21h), which makes the copy resident, and a seek-to-EOF service
+# (mov ax,4202h; then int 21h within a few bytes), which appends to a host. Both
+# legs are read after decoding, so the on-disk body stays encrypted. The region is
+# CS base + displacement through CS base + SI start, and the key comes from the stub.
+# The two stub forms are separate YARA traits so each source stays within the query
+# caps. Each form is hostile on its own, since the decode and both legs are in one scan.
+defaults:
+  platforms: [windows, unix]
+  for: [data]
+  attack: T1027,T1080
+
+traits:
+  - id: dos-mz-cs-xor-int21-eof-infector
+    desc: XOR-decoded DOS MZ infector hooks INT 21h
+    crit: hostile
+    conf: 0.97
+    if:
+      type: yara
+      source: |
+        rule dos_mz_cs_disp8_xor_int21_eof_body {
+          meta:
+            filetypes = "data"
+          strings:
+            $d8 = { BE ?? ?? 2E 80 74 ?? ?? 4E 75 ?? }
+          condition:
+            uint16(0) == 0x5A4D and
+            for any i in (1..#d8) : (
+              @d8[i] == (uint16(0x08) + uint16(0x16)) * 16 + uint16(0x14) and
+              with b = (uint16(0x08) + uint16(0x16)) * 16 + uint8(@d8[i] + 6),
+                   n = uint16(@d8[i] + 1),
+                   k = uint8(@d8[i] + 7) : (
+                (for any p in (b .. b + n) : (
+                  p + 8 < filesize and
+                  (uint8(p) ^ k) == 0xB8 and
+                  (uint8(p + 1) ^ k) == 0x21 and
+                  ((uint8(p + 2) ^ k) == 0x35 or (uint8(p + 2) ^ k) == 0x25) and
+                  (uint8(p + 3) ^ k) == 0xCD and
+                  (uint8(p + 4) ^ k) == 0x21
+                )) and
+                (for any p in (b .. b + n) : (
+                  p + 10 < filesize and
+                  (uint8(p) ^ k) == 0xB8 and
+                  (uint8(p + 1) ^ k) == 0x02 and
+                  (uint8(p + 2) ^ k) == 0x42 and
+                  (for any q in (p + 3 .. p + 9) : (
+                    (uint8(q) ^ k) == 0xCD and
+                    (uint8(q + 1) ^ k) == 0x21
+                  ))
+                ))
+              )
+            )
+        }
+
+  - id: dos-mz-cs-nodisp-xor-int21-eof-infector
+    desc: XOR-decoded DOS MZ infector, no-disp stub
+    crit: hostile
+    conf: 0.97
+    if:
+      type: yara
+      source: |
+        rule dos_mz_cs_nodisp_xor_int21_eof_body {
+          meta:
+            filetypes = "data"
+          strings:
+            $d0 = { BE ?? ?? 2E 80 34 ?? 4E 75 ?? }
+          condition:
+            uint16(0) == 0x5A4D and
+            for any i in (1..#d0) : (
+              @d0[i] == (uint16(0x08) + uint16(0x16)) * 16 + uint16(0x14) and
+              with b = (uint16(0x08) + uint16(0x16)) * 16,
+                   n = uint16(@d0[i] + 1),
+                   k = uint8(@d0[i] + 6) : (
+                (for any p in (b .. b + n) : (
+                  p + 8 < filesize and
+                  (uint8(p) ^ k) == 0xB8 and
+                  (uint8(p + 1) ^ k) == 0x21 and
+                  ((uint8(p + 2) ^ k) == 0x35 or (uint8(p + 2) ^ k) == 0x25) and
+                  (uint8(p + 3) ^ k) == 0xCD and
+                  (uint8(p + 4) ^ k) == 0x21
+                )) and
+                (for any p in (b .. b + n) : (
+                  p + 10 < filesize and
+                  (uint8(p) ^ k) == 0xB8 and
+                  (uint8(p + 1) ^ k) == 0x02 and
+                  (uint8(p + 2) ^ k) == 0x42 and
+                  (for any q in (p + 3 .. p + 9) : (
+                    (uint8(q) ^ k) == 0xCD and
+                    (uint8(q + 1) ^ k) == 0x21
+                  ))
+                ))
+              )
+            )
+        }
