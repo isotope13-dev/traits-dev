@@ -1,7 +1,7 @@
 # Phone and mailbox verification bought from third-party services so that a
 # registration flow can pass "one real person, one account" checks. A rental
-# client orders a number and polls it for the SMS code. A disposable inbox
-# supplies the email OTP. The rental-and-poll pair is suspicious by itself, since
+# client orders a number, then polls it for the SMS code or advances the
+# activation. A disposable inbox supplies the email OTP. The rental-and-poll pair is suspicious by itself, since
 # QA tools and carrier test suites use the same calls. Bulk registration that
 # also reads a disposable inbox is the account-farm shape.
 defaults:
@@ -10,21 +10,35 @@ defaults:
   attack: T1656
 
 traits:
-  - id: sms-number-rental-order
-    desc: Rents a one-time phone number for SMS
-    crit: notable
+  # sms-activate's legacy handler_api.php route selects the action by query
+  # parameter, so the order and status calls carry action=getNumber / action=setStatus.
+  # The action=getNumber and action=getStatus spellings are owned by sms-rental.yaml's
+  # components; the endpoint leaves below cover the other rental routes.
+  - id: sms-number-rental-endpoint
+    desc: Rental order endpoint
+    crit: component
     conf: 0.9
     if:
       type: text
       regex: '/user/buy/activation/|getNumberV2|getNumber\?service='
 
-  - id: sms-code-rental-poll
-    desc: Polls rental service for SMS code
-    crit: notable
+  - id: sms-code-rental-endpoint
+    desc: Rental poll endpoint
+    crit: component
     conf: 0.9
     if:
       type: text
       regex: '/user/check/[^\s"''`]{1,40}|getStatusV2|getStatus\?id='
+
+  # Ready, complete, and cancel updates on a rental activation. A client that
+  # only advances the activation still runs the rental lifecycle.
+  - id: sms-rental-status-update
+    desc: Updates SMS rental activation status
+    crit: notable
+    conf: 0.85
+    if:
+      type: text
+      regex: 'action=setStatus\b'
 
   - id: disposable-inbox-otp-read
     desc: Reads signup codes from a disposable inbox
@@ -34,7 +48,33 @@ traits:
       type: text
       regex: '/api/inbox/\S|/api/addresses\b'
 
+  # Web-inbox pages of public disposable-mail providers, read by a browser
+  # client rather than through an inbox API.
+  - id: disposable-inbox-web-read
+    desc: Opens a disposable mailbox web inbox
+    crit: notable
+    conf: 0.9
+    if:
+      type: text
+      regex: 'mailinator\.com/v4/public/inboxes|minuteinbox\.com/window/id/'
+
 composite_rules:
+  - id: sms-number-rental-order
+    desc: Rents a one-time phone number for SMS
+    crit: notable
+    conf: 0.9
+    any:
+      - id: sms-number-rental-endpoint
+      - id: sms-activate-get-number-action
+
+  - id: sms-code-rental-poll
+    desc: Polls rental service for SMS code
+    crit: notable
+    conf: 0.9
+    any:
+      - id: sms-code-rental-endpoint
+      - id: sms-activate-get-status-action
+
   - id: javascript-sms-rental-code-poll
     desc: Orders a rental number and polls it for a verification code
     crit: suspicious
@@ -42,6 +82,22 @@ composite_rules:
     all:
       - id: sms-number-rental-order
       - id: sms-code-rental-poll
+
+  - id: sms-rental-lifecycle
+    desc: Advances or polls a rental activation
+    crit: notable
+    conf: 0.9
+    any:
+      - id: sms-code-rental-poll
+      - id: sms-rental-status-update
+
+  - id: disposable-inbox-read
+    desc: Reads signup codes from a disposable mailbox
+    crit: notable
+    conf: 0.9
+    any:
+      - id: disposable-inbox-otp-read
+      - id: disposable-inbox-web-read
 
   - id: javascript-signup-farm-phone-and-inbox
     desc: Rental phone verification and disposable inbox OTP in one archive
@@ -51,5 +107,5 @@ composite_rules:
     for: [npm, tar, package.json, javascript, typescript]
     all:
       - id: sms-number-rental-order
-      - id: disposable-inbox-otp-read
-      - id: sms-code-rental-poll
+      - id: sms-rental-lifecycle
+      - id: disposable-inbox-read
