@@ -733,6 +733,18 @@ alternatives span classes.
   `archive-extraction`, `remote-download`, `install-hook`, `runtime-loader`, and
   `embedded-stage`. An encoded executable launched by a required preinstall hook
   belongs with the hook.
+- Under `execution/autoinstall/package`, file by the surface that performs the
+  install. `hook` requires a package lifecycle script or install-hook
+  declaration, such as an npm, pnpm, or yarn script field or a plugin hook,
+  that installs or launches another package. `runner` requires a source,
+  makefile, or build command that invokes a transient package runner, such as
+  npx, npm exec, pnpx, or bunx, and does not require a lifecycle field.
+  `extension` requires an editor-extension package. `activation` requires an
+  agent-session or plugin-apply hook. `toolchain` requires a script that
+  bootstraps another runtime, such as Node fetching pip or a bun sidecar.
+  Python that invokes pip belongs in the sibling `pip` leaf. A launch that
+  passes the caller environment to an unpinned npx child belongs in
+  `runtime-launch`.
 - `execution/staging/reconstruct` requires preparation of an executable stage.
   `acquire` covers acquisition—split by mechanism across `cli-fetch` (CLI
   transfer, VCS, and archive commands), `api-fetch` (in-process HTTP/network
