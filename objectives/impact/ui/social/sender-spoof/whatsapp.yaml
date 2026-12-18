@@ -44,17 +44,44 @@ traits:
       regex: 'remoteJid\s*:\s*[''"]0@s\.whatsapp\.net[''"]'
 
   # A verification helper that fills the certificate chain itself with
-  # randomBytes is not a signer. Bound the search to one statement so a
-  # later random draw cannot satisfy this leg.
-  - id: whatsapp-random-certificate-chain
-    desc: Builds a certificate chain from random bytes
-    crit: notable
-    conf: 0.95
+  # randomBytes is not a signer. Text matches per line, so the chain literal
+  # and its random padding are two atoms paired by proximity in the composite
+  # below. The observed helper opens `certificateChain = [` and pads each entry
+  # with randomBytes(N - x.length) a few lines later, inside Buffer.concat(...).
+  # The pad atom keys on the literal length, which is the padding signature,
+  # rather than on the Buffer.concat line that may sit on its own line.
+  - id: whatsapp-certificate-chain-array-open
+    desc: Opens a certificate chain array literal
+    crit: component
+    conf: 0.9
     attack: none
     if:
       type: text
       exclude_comments: true
-      regex: 'certificateChain\s*=\s*\[[^;]{0,240}randomBytes\('
+      regex: 'certificateChain\s*=\s*\['
+
+  # A fixed-size entry: Buffer.concat([material, randomBytes(N)]) on one line.
+  - id: whatsapp-certificate-chain-random-pad
+    desc: Pads a certificate entry with random bytes
+    crit: component
+    conf: 0.9
+    attack: none
+    if:
+      type: text
+      exclude_comments: true
+      regex: 'Buffer\.concat\(\[\w+,\s*(crypto\.)?randomBytes\(\s*\d{2,4}\b'
+
+  # The padding is sized to the material: randomBytes(N - material.length),
+  # optionally wrapped in Math.max(0, ...), on its own line inside Buffer.concat.
+  - id: whatsapp-certificate-chain-random-pad-sized
+    desc: Pads a certificate entry to computed size
+    crit: component
+    conf: 0.9
+    attack: none
+    if:
+      type: text
+      exclude_comments: true
+      regex: 'randomBytes\(\s*(Math\.max\(\s*0\s*,\s*)?\d{2,4}\s*-\s*\w+\.length'
 
   - id: whatsapp-random-proof-signature
     desc: Builds a proof signature from random bytes
@@ -163,6 +190,21 @@ traits:
     count_min: 5
 
 composite_rules:
+  # Text matches per line, so the chain literal and its random padding are
+  # paired within a few lines. A real signer does not invent the chain.
+  - id: whatsapp-random-certificate-chain
+    desc: Builds a certificate chain from random bytes
+    crit: notable
+    conf: 0.95
+    attack: none
+    scope: file
+    near_lines: 4
+    all:
+      - id: whatsapp-certificate-chain-array-open
+    any:
+      - id: whatsapp-certificate-chain-random-pad
+      - id: whatsapp-certificate-chain-random-pad-sized
+
   # These fields identify a payment request party and a product owner; they
   # do not establish the transport-level sender of the message.
   - id: whatsapp-system-sender-default-spoof
