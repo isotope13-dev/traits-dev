@@ -4,7 +4,9 @@
 # Resolve the import call through the section mapping and import table so a
 # flags store before an unrelated call does not count. Both the optimized
 # `call [rip+imp]` form and the unoptimized `mov rax,[rip+imp]; call rax`
-# form are covered; the flag bit is a Windows ABI constant.
+# form are covered; the flag bit is a Windows ABI constant. Importless
+# loaders resolve CreateProcessA into a writable data pointer and call
+# through it; those indirect calls are matched separately.
 defaults:
   platforms: [windows]
   for: [pe, dll]
@@ -74,6 +76,58 @@ traits:
             )
         }
 
+  - id: x64-createprocess-no-window-indirect
+    desc: x64 indirect CreateProcess, no-window bit
+    crit: component
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule x64_createprocess_no_window_indirect {
+          strings:
+            $direct = { C7 44 24 28 ?? ?? ?? ?? [0-48] FF 15 ?? ?? ?? ?? }
+            $via_rax = { C7 44 24 28 ?? ?? ?? ?? [0-48] 48 8B 05 ?? ?? ?? ?? FF D0 }
+          condition:
+            pe.is_64bit() and
+            (
+              for any i in (1..#direct) : (
+                uint32(@direct[i] + 4) & 0x08000000 != 0 and
+                for any s in pe.sections : (
+                  s.characteristics & 0x20000000 != 0 and
+                  @direct[i] >= s.raw_data_offset and
+                  @direct[i] + !direct[i] <= s.raw_data_offset + s.raw_data_size and
+                  with target = s.virtual_address + @direct[i] + !direct[i] - s.raw_data_offset +
+                       int32(@direct[i] + !direct[i] - 4) : (
+                    for any d in pe.sections : (
+                      d.characteristics & 0x80000000 != 0 and
+                      d.characteristics & 0x20000000 == 0 and
+                      target >= d.virtual_address and
+                      target < d.virtual_address + d.virtual_size
+                    )
+                  )
+                )
+              )
+              or
+              for any i in (1..#via_rax) : (
+                uint32(@via_rax[i] + 4) & 0x08000000 != 0 and
+                for any s in pe.sections : (
+                  s.characteristics & 0x20000000 != 0 and
+                  @via_rax[i] >= s.raw_data_offset and
+                  @via_rax[i] + !via_rax[i] <= s.raw_data_offset + s.raw_data_size and
+                  with target = s.virtual_address + @via_rax[i] + !via_rax[i] - 2 - s.raw_data_offset +
+                       int32(@via_rax[i] + !via_rax[i] - 6) : (
+                    for any d in pe.sections : (
+                      d.characteristics & 0x80000000 != 0 and
+                      d.characteristics & 0x20000000 == 0 and
+                      target >= d.virtual_address and
+                      target < d.virtual_address + d.virtual_size
+                    )
+                  )
+                )
+              )
+            )
+        }
+
 composite_rules:
   - id: x64-createprocess-no-window-call-form
     desc: x64 CreateProcess call with no-window bit
@@ -81,8 +135,9 @@ composite_rules:
     any:
       - id: x64-createprocess-no-window-direct
       - id: x64-createprocess-no-window-via-rax
+      - id: x64-createprocess-no-window-indirect
   - id: x64-createprocess-no-window
     desc: x64 CreateProcess sets CREATE_NO_WINDOW
     all:
       - id: x64-createprocess-no-window-call-form
-      - id: micro-behaviors/process/create/native-symbol::createprocess-ansi-or-wide-symbol
+      - id: micro-behaviors/process/create/native-symbol::create-process-api-reference
