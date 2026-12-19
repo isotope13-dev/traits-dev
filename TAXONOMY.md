@@ -227,6 +227,13 @@ ICE policy stays under `communications/proxy/turn`. Protocol families such as `c
   Base64 module import indicates a codec with direction unresolved. Indexed
   arithmetic, an XOR transformation, and a keyed cipher each require their own
   distinguishing evidence.
+- Under `data/llm`, `permission` is a standing grant: which tools an agent may
+  run without asking. `agent/approval` answers one request, or is wording about
+  consent. `sandbox` bounds what a command may reach once it runs. A flag that
+  drops both consent and the sandbox belongs in `sandbox`.
+- A model prompt layer is identified by `data/llm/template-context`. Command
+  text inside it belongs in `template-command`, and orders, secrets, and URLs
+  in `response-injection`.
 - File contents, database records, configuration, and streams keep their
   resource when it matters. A database read that selects a column is more
   specific than a generic query. Use `process/stdio` for identified standard

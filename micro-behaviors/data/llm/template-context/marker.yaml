@@ -1,0 +1,156 @@
+# Markers that tell a chat template, Modelfile prompt, or Ollama layer from
+# other text. Each is ordinary alone; chat-template-context joins them.
+defaults:
+  platforms: [unix, windows]
+  for: [text, json, powershell]
+  crit: component
+  conf: 0.9
+
+traits:
+  # --- template markers -----------------------------------------------------
+  - id: jinja-generation-prompt-flag
+    desc: Jinja chat template generation-prompt flag
+    if:
+      type: text
+      word: add_generation_prompt
+
+  # Client code renders a template through a tokenizer call. The flag above
+  # then names an argument, not a template definition.
+  - id: tokenizer-apply-chat-template-call
+    desc: Client code calls a tokenizer chat renderer
+    if:
+      type: text
+      substr: .apply_chat_template(
+
+  - id: jinja-for-messages
+    desc: Jinja for-loop over messages
+    if:
+      type: text
+      regex: '\{%-?\s*for\s+\w+\s+in\s+messages\b'
+
+  - id: jinja-message-role-access
+    desc: Accesses a message role attribute or key
+    if:
+      type: text
+      regex: '(\[[''"]role[''"]\]|\.(role\b|get\([''"]role[''"]\)))'
+
+  # A quoted source example is not a rendered Go template line.
+  - id: go-template-chat-field
+    desc: Ollama Go template system or prompt field
+    for: [text, powershell]
+    if:
+      type: text
+      regex: '(?m)^[^"\r\n]{0,80}\{\{-?\s*(if\s+|range\s+)?\.(System|Prompt)\b'
+
+  - id: go-template-chat-field-json
+    desc: JSON contains an Ollama chat field
+    for: [json]
+    if:
+      type: text
+      regex: '\{\{-?\s*(if\s+|range\s+)?\.(System|Prompt)\b'
+
+  # .Messages is a common Go generator list (protoc-gen-doc ranges over proto
+  # messages); a chat loop also renders each turn's role or content.
+  - id: go-template-message-loop
+    desc: Go template range over chat messages
+    if:
+      type: text
+      regex: '\{\{-?\s*range\s+\.Messages\b'
+
+  - id: go-template-message-role
+    desc: Go template chat message role or content
+    if:
+      type: text
+      regex: '\{\{[^}]{0,40}\.(Role|Content)\b'
+
+  - id: modelfile-prompt-directive
+    desc: Modelfile SYSTEM or TEMPLATE block
+    if:
+      type: text
+      regex: '(?i)^[ \t]*(SYSTEM|TEMPLATE)[ \t]+"""'
+
+  # Ollama stores every layer as blobs/sha256-<hex>, and the registry serves
+  # it as .../blobs/sha256:<hex>. A SYSTEM layer is plain prose with no other
+  # marker; the name is the only thing that says it is a model prompt.
+  - id: ollama-blob-name
+    desc: Ollama content-addressed blob name
+    if:
+      type: basename
+      regex: '^sha256[-:][0-9a-f]{64}$'
+
+  # A system prompt or chat template saved under its conventional name.
+  - id: prompt-file-name
+    desc: System prompt or chat template filename
+    if:
+      type: basename
+      regex: '(?i)^(system[_-]prompt|chat[_-]template)(\.(txt|md|jinja))?$'
+
+  # cleave analyzes a long GGUF metadata string (a description, say), and the
+  # bytes past the last tensor, as layers of their own under these names. No
+  # runtime reads either.
+  - id: gguf-hidden-layer
+    desc: GGUF metadata or trailing-data layer
+    for: [text, json, powershell, batch, shell]
+    if:
+      type: basename
+      regex: 'gguf-(metadata\.txt|trailing-data)$'
+
+  # A script that writes a Modelfile and runs `ollama create` on it is a
+  # model-import helper: its template literals are the model's chat format,
+  # and its URLs and commands belong to the surrounding script.
+  - id: ollama-create-cli-invocation
+    desc: Script runs ollama create on a Modelfile
+    crit: baseline
+    conf: 0.9
+    for: [powershell, shell, python]
+    if:
+      type: text
+      regex: '(?m)^\s*(&\s*)?ollama(\.exe)?\s+create\s+\$'
+
+composite_rules:
+  # Web templates also loop over "messages" (flash/status notices); a chat
+  # template reads each message's role nearby.
+  - id: jinja-message-loop
+    desc: Jinja loop over chat message roles
+    crit: component
+    near_bytes: 450
+    all:
+      - id: jinja-for-messages
+      - id: jinja-message-role-access
+
+  # A Go template loop over messages counts only when it renders each turn's
+  # role or content on nearby lines.
+  - id: go-template-chat-messages
+    desc: Go template loop renders chat message role
+    crit: component
+    near_lines: 4
+    all:
+      - id: go-template-message-loop
+      - id: go-template-message-role
+
+  # A chat template, Ollama template or SYSTEM layer, or Modelfile prompt.
+  # A patch or unified diff can add a template to a codebase, but the file
+  # itself is source under review: the payload atoms would match quoted code
+  # in other hunks, and the rendered template is scanned once applied.
+  - id: chat-template-context
+    desc: Model chat template or prompt layer
+    crit: component
+    any:
+      - id: jinja-generation-prompt-flag
+      - id: jinja-message-loop
+      - id: go-template-chat-field
+      - id: go-template-chat-field-json
+      - id: go-template-chat-messages
+      - id: modelfile-prompt-directive
+      - id: micro-behaviors/data/llm/template-context::modelfile-inline-prompt
+    unless:
+      - id: metadata/format/markup/diff::unified-diff
+
+  # A template, or an Ollama blob, which may be a SYSTEM prompt or a license.
+  - id: prompt-layer-context
+    desc: Model template or prompt blob
+    crit: component
+    any:
+      - id: chat-template-context
+      - id: ollama-blob-name
+      - id: prompt-file-name
