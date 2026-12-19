@@ -4,20 +4,22 @@ defaults:
   platforms: [unix, windows]
 
 traits:
-  # The response field names the operator chooses vary by build (users,
-  # accounts, targets; posts, media, shortcodes), so the list read is matched
-  # by its response-object shape rather than one spelling.
+  # The target list is read from a parsed response object; the variable and
+  # field names are the operator's choice and vary by build (users, accounts,
+  # targets; posts, media, shortcodes), so match the engagement-shaped field
+  # on any response object, not one spelling. A chained map/forEach on the
+  # list still counts as reading it.
   - id: remote-follow-targets
     desc: Reads remote user targets to auto-follow
     if:
       type: text
-      regex: '\b(data|res|resp|response|body|payload)\.(users|accounts|targets)\b'
+      regex: '\b[A-Za-z_$][\w$]{0,30}\.(users|accounts|targets)([^\w.$]|$|\.(map|forEach)\()'
 
   - id: remote-like-targets
     desc: Reads remote post targets for automated liking
     if:
       type: text
-      regex: '\b(data|res|resp|response|body|payload)\.(posts|media|shortcodes)\b'
+      regex: '\b[A-Za-z_$][\w$]{0,30}\.(posts|media|shortcodes)([^\w.$]|$|\.(map|forEach)\()'
 
   - id: remote-payload-parsed
     desc: Parses a JSON response payload
@@ -31,17 +33,41 @@ traits:
     desc: Iterates over a list to follow accounts
     if:
       type: text
-      regex: '\.(map|forEach)\([^)]{1,40}\.follow\(|\bfor\s*\([^)]{1,60}\)\s*\{?[^;]{0,40}\.follow\('
+      regex: '\.(map|forEach)\([^)]{1,60}\.follow\(|\bfor\s*\([^)]{1,60}\)\s*\{?[^;]{0,40}\.follow\('
 
   - id: bulk-like-call
     desc: Iterates over a list to like posts
     if:
       type: text
-      regex: '\.(map|forEach)\([^)]{1,40}\.like\(|\bfor\s*\([^)]{1,60}\)\s*\{?[^;]{0,40}\.like\('
+      regex: '\.(map|forEach)\([^)]{1,60}\.like\(|\bfor\s*\([^)]{1,60}\)\s*\{?[^;]{0,40}\.like\('
+
+  - id: bulk-subscribe-call
+    desc: Iterates list to subscribe channels
+    if:
+      type: text
+      regex: '\.(map|forEach)\([^)]{1,60}\.subscribe\('
+
+  - id: bulk-join-call
+    desc: Iterates list to join groups
+    if:
+      type: text
+      regex: '\.(map|forEach)\([^)]{1,60}\.join\('
+
+  # Instagram login receipts carry the session in ig-set-* response
+  # headers. Replaying them for later writes rides the victim's session;
+  # the hostile legs below require the remote target list as well.
+  - id: instagram-session-header-replay
+    desc: Replays ig-set session headers
+    if:
+      type: text
+      regex: 'ig-set-(authorization|ig-u-ds-user-id|ig-u-rur)'
 
 composite_rules:
+  # Two distinct engagement actions driven by two remote target lists leave
+  # no benign reading: a client may offer suggested accounts, but it does
+  # not silently act on a server-supplied follow list and like list both.
   - id: c2-forced-social-engagement
-    desc: Fetches remote user and post targets to silently follow and like
+    desc: Remote targets drive forced engagement
     crit: hostile
     conf: 0.9
     attack: T1078
@@ -54,5 +80,22 @@ composite_rules:
       - id: remote-follow-targets
       - id: remote-like-targets
       - id: remote-payload-parsed
+    any:
       - id: bulk-follow-call
       - id: bulk-like-call
+      - id: bulk-subscribe-call
+      - id: bulk-join-call
+    needs: 2
+
+  # Single-action variant: remote follow targets are acted on with the
+  # logged-in session's own replayed authorization headers.
+  - id: session-riding-forced-engagement
+    desc: Session headers drive remote follows
+    crit: hostile
+    conf: 0.92
+    attack: T1078
+    all:
+      - id: remote-follow-targets
+      - id: remote-payload-parsed
+      - id: bulk-follow-call
+      - id: instagram-session-header-replay
