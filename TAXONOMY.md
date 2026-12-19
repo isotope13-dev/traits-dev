@@ -888,8 +888,9 @@ alternatives span classes.
   deletion, `ransom` for extortion, `dos` for exhaustion, and `infect` for
   insertion into a host file. `degrade/firewall` separates disabling the
   control, changing rules or policy, and stopping the service. Under
-  `ui/manipulation/traffic`, `search-provider` takes search-result rewriting and
-  `navigation` takes other redirects.
+  `ui/manipulation/traffic`, `search-provider` takes search-result rewriting,
+  `navigation` takes other redirects, and `page-injection` takes third-party
+  links, images, or tracker boxes written into a visited page.
 - Under `ui/manipulation/harassment`, `window` takes disruption of browser or
   window state: modal and popup loops, focus and movement loops, click floods,
   and exit traps. `desktop` takes system-wide display, pointer, volume, and
