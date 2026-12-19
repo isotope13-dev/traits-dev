@@ -1,0 +1,70 @@
+# A C stub that runs an embedded buffer compiles to a call through a
+# constant that points into a writable data section: `((void(*)())buf)()`.
+# Ordinary code calls a function in a code section, or loads the target from
+# a pointer variable; it does not branch to the address of initialized data.
+defaults:
+  platforms: [windows]
+  for: [pe]
+  arch: [x86]
+  attack: T1620
+  mbc: B0032
+
+traits:
+  - id: x86-call-constant-writable-data-address
+    desc: x86 code calls a constant writable-data address
+    crit: suspicious
+    conf: 0.9
+    size_max: 4194304
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule x86_call_constant_writable_data_address {
+          strings:
+            // mov eax, imm32; call eax
+            $reg = { B8 ?? ?? ?? ?? FF D0 }
+            // mov [ebp-N], imm32; call [ebp-N]
+            $loc = { C7 45 ?? ?? ?? ?? ?? FF 55 }
+          condition:
+            pe.is_pe and pe.machine == pe.MACHINE_I386 and
+            pe.number_of_sections <= 12 and
+            (
+              for any i in (1..#reg) : (
+                @reg[i] < 65536 and
+                for any s in pe.sections : (
+                  s.characteristics & pe.SECTION_MEM_WRITE != 0 and
+                  s.characteristics & pe.SECTION_MEM_EXECUTE == 0 and
+                  s.raw_data_size > 256 and
+                  uint32(@reg[i] + 1) >= pe.image_base + s.virtual_address and
+                  uint32(@reg[i] + 1) < pe.image_base + s.virtual_address + s.raw_data_size
+                )
+              ) or
+              for any i in (1..#loc) : (
+                @loc[i] < 65536 and
+                uint8(@loc[i] + 2) == uint8(@loc[i] + 9) and
+                for any s in pe.sections : (
+                  s.characteristics & pe.SECTION_MEM_WRITE != 0 and
+                  s.characteristics & pe.SECTION_MEM_EXECUTE == 0 and
+                  s.raw_data_size > 256 and
+                  uint32(@loc[i] + 3) >= pe.image_base + s.virtual_address and
+                  uint32(@loc[i] + 3) < pe.image_base + s.virtual_address + s.raw_data_size
+                )
+              )
+            )
+        }
+
+composite_rules:
+  # The stub needs nothing but its C runtime: no allocation, protection or
+  # network import explains a branch into data, and the data section it
+  # branches into is most of the file.
+  - id: x86-sparse-stub-calls-dominant-data-section
+    desc: Sparse-import x86 stub calls into its dominant data section
+    crit: hostile
+    conf: 0.95
+    attack: T1620,T1027.009
+    all:
+      - id: x86-call-constant-writable-data-address
+      - id: metadata/binary/symbols/count::pe-imports-under-20
+      - id: metadata/binary/section/ratio::large-data-section
+    unless:
+      - id: metadata/signature/verified/

@@ -1,0 +1,46 @@
+# PR_SET_NAME with a constant system-daemon name. The name operand of the call
+# must resolve to the stored daemon name, so a thread library that happens to
+# carry the same word does not match. 0x0F alone is also SIGTERM; a signal
+# call never takes a pointer to a daemon name.
+defaults:
+  platforms: [linux]
+  for: [elf]
+  attack: T1036.004
+  mbc: F0004
+traits:
+  - id: x64-fixed-daemon-comm
+    desc: Renames itself to a system daemon name
+    crit: suspicious
+    conf: 0.96
+    arch: [x86-64]
+    if:
+      type: yara
+      source: |
+        import "elf"
+        rule x64_fixed_daemon_comm {
+          strings:
+            $op_first = { BF 0F 00 00 00 [0-8] 48 8D 35 }
+            $name_first = { 48 8D 35 ?? ?? ?? ?? [0-8] BF 0F 00 00 00 }
+            $daemon = /\x00(dbus-daemon|crond|rsyslogd|systemd-(journald|udevd|logind))\x00/
+          condition:
+            elf.machine == elf.EM_X86_64 and
+            for any d in (1..#daemon) : (
+              for any i in (1..#op_first) : (
+                @op_first[i]+!op_first[i]+4+int32(@op_first[i]+!op_first[i]) == @daemon[d]+1
+              ) or
+              for any j in (1..#name_first) : (
+                @name_first[j]+7+int32(@name_first[j]+3) == @daemon[d]+1
+              )
+            )
+        }
+composite_rules:
+  - id: flood-bot-fixed-daemon-comm
+    desc: Flood bot renames itself to a system daemon
+    crit: hostile
+    conf: 0.98
+    attack: T1036.004,T1498.001
+    all:
+      - id: x64-fixed-daemon-comm
+    any:
+      - id: objectives/impact/dos/attack/flood::udpraw-mode
+      - id: objectives/impact/dos/tcp::tcpraw-mode-token

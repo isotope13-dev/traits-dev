@@ -40,6 +40,9 @@ cleave --traits-dir traits FILE
 CLEAVE_TRAITS_DIR=$PWD/traits atomscan --no-update FILE
 ```
 
+For mobile incident response, see [Android messaging exploit detection](docs/android-messaging-exploit-detection.md)
+for the captured artifacts and runtime telemetry these traits can inspect.
+
 ## Contribute
 
 We accept changes: a fix for a false positive, a rule for something we

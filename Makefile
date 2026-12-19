@@ -16,7 +16,7 @@ WITHDRAWAL_TEST_WORK ?= $(CURDIR)/.triage-work/vsix-withdrawal-regression
 test-vsix-withdrawal:
 	python3 scripts/review/test-vsix-withdrawal.py --atomscan "$(ATOMSCAN)" --work-dir "$(WITHDRAWAL_TEST_WORK)"
 
-.PHONY: test-supply-chain-regressions test-supply-chain-policy
+.PHONY: test-supply-chain-regressions test-supply-chain-policy test-javascript-remote-execution test-javascript-remote-execution-scan
 test-supply-chain-regressions:
 	python3 scripts/review/test-supply-chain-regressions.py --cleave "$(CLEAVE)"
 
@@ -30,6 +30,12 @@ test-cpan-release-review:
 .PHONY: test-perl-trait-review
 test-perl-trait-review:
 	python3 scripts/review/test-perl-trait-review.py --cleave "$(CLEAVE)"
+
+test-javascript-remote-execution:
+	python3 scripts/review/test-javascript-remote-execution.py --cleave "$(CLEAVE)"
+
+test-javascript-remote-execution-scan:
+	python3 scripts/review/test-javascript-remote-execution.py --cleave "$(CLEAVE)" --atomscan "$(ATOMSCAN)"
 
 .PHONY: test-f4-encoded-commands
 test-f4-encoded-commands:
