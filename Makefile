@@ -23,6 +23,14 @@ test-supply-chain-regressions:
 test-supply-chain-policy:
 	python3 scripts/review/test-supply-chain-regressions.py --cleave "$(CLEAVE)" --atomscan "$(ATOMSCAN)"
 
+.PHONY: test-cpan-release-review
+test-cpan-release-review:
+	python3 scripts/review/test-cpan-release-review.py --atomscan "$(ATOMSCAN)"
+
+.PHONY: test-perl-trait-review
+test-perl-trait-review:
+	python3 scripts/review/test-perl-trait-review.py --cleave "$(CLEAVE)"
+
 .PHONY: test-f4-encoded-commands
 test-f4-encoded-commands:
 	python3 scripts/review/test-f4-encoded-commands.py --atomscan "$(ATOMSCAN)"
