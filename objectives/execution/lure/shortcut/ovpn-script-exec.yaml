@@ -1,13 +1,12 @@
-# Malicious OpenVPN (.ovpn) profiles abusing script-security 2/3 with up,
-# down, route-up, tls-verify, client-connect, or ipchange hooks to execute
-# shell commands or fetch remote payloads when imported or connected.
+# OpenVPN external hooks are legitimate administration features. A bare shell
+# is suspicious; shell/downloader hooks carrying remote URLs warrant escalation.
 defaults:
   platforms: [windows, unix]
   for: [text]
 
 traits:
   - id: ovpn-client-remote
-    desc: OpenVPN profile specifies remote server endpoint
+    desc: OpenVPN profile specifies remote endpoint
     crit: notable
     conf: 0.95
     if:
@@ -22,51 +21,131 @@ traits:
       type: text
       regex: '(?im)^[ \t]*script-security[ \t]+[23]\b'
 
-  - id: ovpn-hook-up-path-directive
-    desc: OpenVPN up/down hook targets a path
-    crit: notable
-    conf: 0.94
+  - id: ovpn-hook-path-argument
+    desc: Directive argument contains an executable path
+    crit: component
     if:
       type: text
-      regex: '(?im)^[ \t]*(up|down|route-up)[ \t]+["'']?[^\s"'']{0,80}[/\\][^\s"'']{1,80}'
+      regex: '(?im)^[ \t]*[a-z-]{2,14}[ \t]+["'']?[^\s"'']{0,80}[/\\][^\s"'']{1,80}'
       not:
         - regex: '(?i)update-(resolv-conf|systemd-resolved)'
 
-  - id: ovpn-hook-verify-path-directive
-    desc: OpenVPN verify/connect hook targets a path
+  - id: ovpn-lifecycle-hook-line
+    desc: OpenVPN lifecycle hook directive
     crit: notable
-    conf: 0.94
     if:
       type: text
-      regex: '(?im)^[ \t]*(tls-verify|ipchange|client-connect)[ \t]+["'']?[^\s"'']{0,80}[/\\][^\s"'']{1,80}'
-      not:
-        - regex: '(?i)update-(resolv-conf|systemd-resolved)'
+      regex: '(?im)^[ \t]*(up|down|route-up|tls-verify)[ \t]+'
 
-  - id: ovpn-hook-shell-exec
-    desc: OpenVPN hook invokes command shell
+  - id: ovpn-client-hook-line
+    desc: OpenVPN client hook directive
     crit: notable
-    conf: 0.96
     if:
       type: text
-      regex: '(?im)^[ \t]*(up|down|route-up|tls-verify)[ \t]+.{0,99}(\bcmd\b|powershell|/bin/(ba)?sh)'
+      regex: '(?im)^[ \t]*(client-connect|ipchange)[ \t]+'
 
-  - id: ovpn-hook-remote-fetch
-    desc: OpenVPN hook invokes remote downloader
-    crit: notable
-    conf: 0.96
+  - id: ovpn-shell-command
+    desc: References a command shell executable
+    crit: component
     if:
       type: text
-      regex: '(?im)^[ \t]*(up|down|route-up|tls-verify)[ \t]+.{0,99}\b(curl|wget|mshta|python[23]?)\b'
+      regex: '(?i)[ \t"'']((/usr)?/bin/(ba)?sh|cmd(\.exe)?|powershell(\.exe)?)([\s"'']|$)'
 
-  - id: ovpn-hook-client-shell
-    desc: OpenVPN client-connect or ipchange runs shell
-    crit: notable
-    conf: 0.96
+  - id: ovpn-downloader-command
+    desc: References a downloader or Python executable
+    crit: component
     if:
       type: text
-      regex: '(?im)^ *(client-connect|ipchange)[ \t]+.{0,80}(\bcmd\b|powershell|/bin/(ba)?sh|curl|wget)'
+      regex: '(?i)[ \t"''](/[^\s"'']{1,60}/)?(curl|wget|mshta|python[23]?)(\.exe)?[ \t]'
+
+  - id: ovpn-lifecycle-hook-remote-url
+    desc: OpenVPN lifecycle hook contains remote URL
+    crit: notable
+    if:
+      type: text
+      regex: '(?im)^[ \t]*(up|down|route-up|tls-verify)[ \t]+[^\r\n]{0,160}https?://'
+
+  - id: ovpn-client-hook-remote-url
+    desc: OpenVPN client hook contains remote URL
+    crit: notable
+    if:
+      type: text
+      regex: '(?im)^[ \t]*(client-connect|ipchange)[ \t]+[^\r\n]{0,160}https?://'
 
 composite_rules:
+  - id: ovpn-hook-shell-exec
+    desc: OpenVPN hook invokes a command shell
+    crit: notable
+    near_lines: 0
+    all:
+      - id: ovpn-lifecycle-hook-line
+      - id: ovpn-shell-command
+
+  - id: ovpn-hook-remote-fetch
+    desc: OpenVPN hook invokes downloader or Python
+    crit: notable
+    near_lines: 0
+    all:
+      - id: ovpn-lifecycle-hook-line
+      - id: ovpn-downloader-command
+
+  - id: ovpn-hook-client-shell
+    desc: OpenVPN client hook invokes shell or downloader
+    crit: notable
+    near_lines: 0
+    all:
+      - id: ovpn-client-hook-line
+    any:
+      - id: ovpn-shell-command
+      - id: ovpn-downloader-command
+
+  - id: ovpn-remote-command-hook
+    desc: OpenVPN hook combines shell or downloader with remote URL
+    crit: notable
+    near_lines: 0
+    all:
+      - id: ovpn-hook-remote-url
+    any:
+      - id: ovpn-hook-shell-exec
+      - id: ovpn-hook-remote-fetch
+      - id: ovpn-hook-client-shell
+
+  - id: ovpn-hook-remote-url
+    desc: OpenVPN script hook contains a remote URL
+    crit: notable
+    any:
+      - id: ovpn-lifecycle-hook-remote-url
+      - id: ovpn-client-hook-remote-url
+
+  - id: ovpn-config-shell-hook-enabled
+    desc: OpenVPN profile enables a shell or downloader hook
+    crit: suspicious
+    all:
+      - id: ovpn-client-remote
+      - id: ovpn-script-security
+    any:
+      - id: ovpn-hook-shell-exec
+      - id: ovpn-hook-remote-fetch
+      - id: ovpn-hook-client-shell
+    unless:
+      - id: ovpn-config-shell-command-exec
+
+  - id: ovpn-hook-up-path-directive
+    desc: OpenVPN lifecycle hook targets a path
+    crit: notable
+    near_lines: 0
+    all:
+      - id: ovpn-lifecycle-hook-line
+      - id: ovpn-hook-path-argument
+
+  - id: ovpn-hook-verify-path-directive
+    desc: OpenVPN client hook targets a path
+    crit: notable
+    near_lines: 0
+    all:
+      - id: ovpn-client-hook-line
+      - id: ovpn-hook-path-argument
+
   - id: ovpn-hook-directive
     desc: OpenVPN configures lifecycle script hook
     crit: notable
@@ -76,20 +155,17 @@ composite_rules:
       - id: ovpn-hook-verify-path-directive
 
   - id: ovpn-config-shell-command-exec
-    desc: OpenVPN profile runs shell or downloader
+    desc: OpenVPN hook runs shell or downloader with remote URL
     crit: hostile
     conf: 0.97
     attack: T1204.002,T1059
     all:
       - id: ovpn-client-remote
       - id: ovpn-script-security
-    any:
-      - id: ovpn-hook-shell-exec
-      - id: ovpn-hook-remote-fetch
-      - id: ovpn-hook-client-shell
+      - id: ovpn-remote-command-hook
 
   - id: ovpn-config-script-hook-enabled
-    desc: OpenVPN profile runs custom external hook
+    desc: OpenVPN profile enables a custom external hook
     crit: suspicious
     conf: 0.9
     attack: T1204.002
@@ -97,3 +173,6 @@ composite_rules:
       - id: ovpn-client-remote
       - id: ovpn-script-security
       - id: ovpn-hook-directive
+    unless:
+      - id: ovpn-config-shell-hook-enabled
+      - id: ovpn-config-shell-command-exec
