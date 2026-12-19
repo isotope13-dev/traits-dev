@@ -6,13 +6,15 @@ defaults:
   mbc: B0030.002
 
 traits:
+  # tls.Listen puts its "tcp" argument on the next line when the call wraps,
+  # so the end-of-line alternative covers the wrapped form.
   - id: go-net-listen-tcp
     desc: Go listens on TCP address
     crit: component
     conf: 0.9
     if:
       type: text
-      regex: 'net[.]Listen[(]"tcp"'
+      regex: '(net|tls)[.]Listen[(]("tcp"|$)'
 
   - id: go-active-shell-session
     desc: Go tracks active shell session
@@ -20,26 +22,53 @@ traits:
     if:
       type: text
       regex: 'Active shell (on|from)'
+      exclude_comments: true
 
+  # A session with a connection argument. AddSession(nil, ...) registers an
+  # HTTP request with no socket behind it, so it is not a shell channel.
   - id: go-shell-channel-session
     desc: Go adds shell channel session
     conf: 0.9
     if:
       type: text
-      substr: 'Channel().AddSession'
+      regex: 'Channel\(\)[.]AddSession\(&\w+'
 
-  - id: go-tcp-connect-loop
-    desc: Go TCP connect retry loop
+  # The client's own connect target. protocol.TCPConnect(host, port) is called
+  # from many unrelated files, so it cannot anchor a shell client.
+  - id: go-shell-client-connect-target
+    desc: Go shell client connect target field
     conf: 0.85
     if:
       type: text
-      substr: 'TCPConnect(host, port)'
+      regex: 'ConnectAddr\b'
+
+  # The tunnel's own session registration. Other listeners register the same
+  # shape on their own receivers, so the receiver name is what sets this apart.
+  - id: go-shell-tunnel-session
+    desc: Go shell tunnel registers accepted session
+    conf: 0.9
+    if:
+      type: text
+      regex: 'shellTunnel[.]Channel\(\)[.]AddSession'
+
+  # Connect-back target of a shell tunnel. These fields are only set in the
+  # tunnel, so the leg cannot join with a listener from another source file.
+  - id: go-shell-tunnel-connect-back
+    desc: Go shell tunnel connect-back target
+    conf: 0.9
+    if:
+      type: text
+      regex: 'ConnectBack(Host|Port|SSL)\b'
 
 composite_rules:
+  # The session leg must carry a connection. The HTTP file server calls
+  # AddSession(nil, ...) for each request; that leg, joined with a listener
+  # and a banner from sibling files, convicted the server package-wide.
   - id: go-simpleshell-listener
     desc: Go TCP listener for shell sessions
     crit: hostile
     conf: 0.97
+    scope: file
     near_lines: 100
     all:
       - id: go-net-listen-tcp
@@ -50,8 +79,25 @@ composite_rules:
     desc: Go shell client with TCP connect
     crit: hostile
     conf: 0.96
+    scope: file
     near_lines: 100
     all:
-      - id: go-tcp-connect-loop
+      - id: go-shell-client-connect-target
       - id: go-active-shell-session
       - id: go-shell-channel-session
+
+  # Shell tunnel: accepts incoming shells, registers each as a session, and
+  # relays it to a connect-back host. The banner text differs from the
+  # simpleshell server, so the listener composite above does not cover it;
+  # a file the listener already convicts is left to that finding.
+  - id: go-shell-tunnel-listener
+    desc: Go TCP listener tunnels accepted shells onward
+    crit: hostile
+    conf: 0.9
+    scope: file
+    all:
+      - id: go-net-listen-tcp
+      - id: go-shell-tunnel-session
+      - id: go-shell-tunnel-connect-back
+    unless:
+      - id: go-simpleshell-listener
