@@ -1,0 +1,61 @@
+defaults:
+  platforms: [unix, windows]
+  for: [perl]
+  crit: notable
+  conf: 0.95
+
+traits:
+  # `getstore($url, $file)` or `$ua->mirror($url, $file)`, then the same file
+  # is run: by `do` or `require`, directly, or as an interpreter's script.
+  - id: perl-runs-file-it-saved
+    desc: Perl runs a file it just downloaded
+    crit: suspicious
+    if:
+      type: tree-sitter
+      query: |
+        ((_
+           (_ [
+             (function_call_expression function: (function) @saver arguments: (list_expression (_) . (_) @path))
+             (ambiguous_function_call_expression function: (function) @saver arguments: (list_expression (_) . (_) @path))
+             (method_call_expression method: (method) @saver arguments: (list_expression (_) . (_) @path))])
+           (expression_statement [
+             (eval_expression (filename (_) @run))
+             (require_expression (_) @run)
+             (_ (eval_expression (filename (_) @run)))
+             (_ (require_expression (_) @run))
+             (_ function: (function) @launch arguments: (_) @run)
+             (_ function: (function) @launch arguments: (list_expression . (_) @run))
+             (_ function: (function) @launch arguments: (list_expression . (_) @shell . (_) @run))
+             (_ function: (function) @launch arguments: (interpolated_string_literal (string_content . (scalar) @run)) @shell)]))
+         (#match? @saver "^(LWP::Simple::)?(getstore|mirror)$")
+         (#eq? @path @run)
+         (#match? @launch "^(system|exec)$")
+         (#match? @shell "^(['\"]?(/usr)?(/bin/)?(ba|da|z)?(sh|perl)\\b|[$]\\^X|[$]EXECUTABLE_NAME)"))
+
+  - id: perl-command-saves-to-hidden-temp-path
+    desc: Perl command downloads to hidden temp path
+    if:
+      type: text
+      exclude_comments: true
+      regex: '\b(curl|wget)\s[^;|\n]{0,120}\s-\w{0,4}[oO]\s{0,2}(/var)?/(tmp|dev/shm)/\.'
+
+  - id: perl-launches-hidden-temp-path
+    desc: Perl launches a hidden temp program
+    if:
+      type: symbol
+      kind: call
+      regex: '^(system|exec|qx)$'
+      arg:
+        index: 0
+        regex: '^\s*(nohup\s+|perl\s+|sh\s+)?(/var)?/(tmp|dev/shm)/\.'
+
+  # A command list hides the pipe from rules that read a command line.
+  - id: perl-runs-download-piped-to-shell
+    desc: Perl pipes a download into a shell
+    crit: suspicious
+    if:
+      type: symbol
+      kind: call
+      regex: '^(system|exec|qx|open|readpipe|capture|run)$'
+      arg:
+        regex: '\b(curl|wget)\s[^|]{1,200}\|\s*(sudo\s+)?(/bin/)?(ba|da|z)?sh\b'

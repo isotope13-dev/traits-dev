@@ -1,0 +1,139 @@
+# The same fetch-then-eval as perl-response-content.yaml for every other way
+# Perl reads a response: a method chain, LWP::Simple's `get`, a command's
+# output, or a raw socket. `get` alone is also a hash-like accessor, so a
+# receiver has to be named for a client.
+defaults:
+  platforms: [unix, windows]
+  for: [perl]
+  crit: suspicious
+  conf: 0.95
+
+traits:
+  - id: perl-evals-fetched-variable
+    desc: Perl evals a variable holding fetched text
+    if:
+      type: tree-sitter
+      query: |
+        ((_
+           (expression_statement (assignment_expression
+             left: [(variable_declaration variable: (scalar) @bound) (scalar) @bound]
+             right: (_) @source))
+           (expression_statement [
+             (eval_expression [
+               (scalar) @run
+               (parenthesized_expression (scalar) @run)
+               (interpolated_string_literal (string_content (scalar) @run))
+               (hash_element_expression (scalar) @run)
+               (method_call_expression invocant: (scalar) @run)
+               (method_call_expression invocant: (method_call_expression invocant: (scalar) @run))
+               (parenthesized_expression (method_call_expression invocant: (scalar) @run))
+               (parenthesized_expression (hash_element_expression (scalar) @run))])
+             (assignment_expression right: (eval_expression (scalar) @run))
+             (_ (eval_expression (scalar) @run) . (_))]))
+         (#eq? @bound @run)
+         (#match? @source "^(LWP::Simple::)?get[ (]|^(`|qx.) *(curl|wget|fetch|GET|lwp-request) |(HTTP::Tiny|LWP::UserAgent|Mojo::UserAgent|WWW::Mechanize|Furl|[$](ua|lwp|http|mech|agent|browser|client|furl)[a-z_]*)(->new([(][^)]*[)])?)?->(get|post|request|simple_request)[ (]"))
+
+  - id: perl-evals-fetch-expression
+    desc: Perl evals a fetch result directly
+    if:
+      type: tree-sitter
+      query: |
+        ((eval_expression . [
+            (command_string) (method_call_expression) (function_call_expression)
+            (ambiguous_function_call_expression) (hash_element_expression)
+            (parenthesized_expression)] @source)
+         (#match? @source "^[(]?(LWP::Simple::)?get[ (]|^[(]?(`|qx.) *(curl|wget|fetch|GET|lwp-request) |^[(]?(HTTP::Tiny|LWP::UserAgent|Mojo::UserAgent|WWW::Mechanize|Furl|[$](ua|lwp|http|mech|agent|browser|client|furl)[a-z_]*)(->new([(][^)]*[)])?)?->(get|post|request|simple_request)[ (]"))
+
+  # A file handle is read the same way, so the handle has to be a socket.
+  - id: perl-evals-text-read-from-socket
+    desc: Perl evals text read from a socket
+    if:
+      type: tree-sitter
+      query: |
+        ((_
+           (expression_statement (assignment_expression
+             left: [(variable_declaration variable: (scalar) @sock) (scalar) @sock]
+             right: (_) @open))
+           (expression_statement (assignment_expression
+             left: [(variable_declaration variable: (scalar) @bound) (scalar) @bound]
+             right: [
+               (readline_expression (filehandle) @read)
+               (_ arguments: (readline_expression (filehandle) @read))
+               (_ arguments: (list_expression (readline_expression (filehandle) @read)))
+               (do_expression (block (expression_statement (readline_expression (filehandle) @read))))]))
+           (expression_statement (eval_expression [
+             (scalar) @run (parenthesized_expression (scalar) @run)
+             (interpolated_string_literal (string_content (scalar) @run))])))
+         (#eq? @sock @read)
+         (#eq? @bound @run)
+         (#match? @open "IO::Socket"))
+
+  - id: perl-evals-text-received-from-socket
+    desc: Perl evals text a socket received
+    if:
+      type: tree-sitter
+      query: |
+        ((_
+           (expression_statement [
+             (method_call_expression method: (method) @reader
+               arguments: (list_expression . [(variable_declaration variable: (scalar) @bound) (scalar) @bound]))
+             (_ (method_call_expression method: (method) @reader
+               arguments: (list_expression . [(variable_declaration variable: (scalar) @bound) (scalar) @bound])))
+             (_ function: (function) @reader
+               arguments: (list_expression . (_) . [(variable_declaration variable: (scalar) @bound) (scalar) @bound]))])
+           (expression_statement (eval_expression [
+             (scalar) @run (parenthesized_expression (scalar) @run)])))
+         (#eq? @bound @run)
+         (#eq? @reader "recv"))
+
+  # `while (<$sock>) { eval $_ }` and `while (my $l = <$sock>) { eval $l }`.
+  - id: perl-evals-each-socket-line
+    desc: Perl evals each line a socket sends
+    if:
+      type: tree-sitter
+      query: |
+        ((_
+           (expression_statement (assignment_expression
+             left: [(variable_declaration variable: (scalar) @sock) (scalar) @sock]
+             right: (_) @open))
+           (loop_statement
+             condition: [
+               (readline_expression (filehandle) @read)
+               (assignment_expression right: (readline_expression (filehandle) @read))]
+             block: (block [
+               (expression_statement (eval_expression (scalar)))
+               (expression_statement (assignment_expression right: (eval_expression (scalar))))])))
+         (#eq? @sock @read)
+         (#match? @open "IO::Socket"))
+
+  # Needs an engine that traces values to `eval`; finds the same thing across
+  # any number of steps, branches and helper calls.
+  - id: perl-fetched-text-flows-to-eval
+    desc: Perl fetched text reaches an eval
+    if:
+      type: symbol
+      kind: call
+      exact: eval
+      arg:
+        index: 0
+        from:
+          call: '^(LWP::Simple::)?get$|(HTTP::Tiny|UserAgent|Mechanize|Furl|\$(ua|lwp|http)\w*)(\.new)?\.(get|post|request)\b'
+          through:
+            - call: '(^|::)(join|decode_base64|decode_json|decode|inflate|uncompress|gunzip|memGunzip|pack|unpack|reverse|uc|lc|chomp)$'
+              arguments: [0, 1, 2]
+
+composite_rules:
+  - id: perl-runs-fetched-text
+    desc: Perl runs text from the network as code
+    any:
+      - id: perl-response-content-eval
+      - id: perl-evals-fetched-variable
+      - id: perl-evals-fetch-expression
+      - id: perl-fetched-text-flows-to-eval
+
+  - id: perl-runs-socket-text
+    desc: Perl runs text from a socket as code
+    any:
+      - id: perl-evals-text-read-from-socket
+      - id: perl-evals-text-received-from-socket
+      - id: perl-evals-each-socket-line

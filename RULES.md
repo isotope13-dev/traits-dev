@@ -287,6 +287,7 @@ alone admits invalid values.
 | `sus_hostname` | A hostname or URL contains a generated-looking host label |
 | `{typo_of: top-npm-packages}` | One edit from a listed name |
 | `{typo_of: top-pypi-packages}` | Same check against the PyPI dataset |
+| `{typo_of: top-cpan-modules}` | Same check against popular Perl modules; `Foo-Bar` reads as `Foo::Bar` |
 
 `typo_of` admits an adjacent transposition and excludes listed names and known
 lookalikes. `base64` accepts wrapping whitespace and optional padding. These

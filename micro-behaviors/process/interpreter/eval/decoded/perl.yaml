@@ -1,0 +1,81 @@
+defaults:
+  platforms: [unix, windows]
+  for: [perl]
+  crit: notable
+  conf: 0.95
+
+traits:
+  - id: perl-evals-xor-decoded-variable
+    desc: Perl evals a variable it just XOR-decoded
+    if:
+      type: tree-sitter
+      query: |
+        ((expression_statement (assignment_expression
+            left: [(variable_declaration variable: (scalar) @bound) (scalar) @bound]
+            right: (_) @decode))
+         . (expression_statement (eval_expression
+            [(scalar) @run (parenthesized_expression (scalar) @run)]))
+         (#eq? @bound @run)
+         (#match? @decode "\\bchr\\b.*\\bord\\b[^;]{1,40}\\^"))
+
+  # `eval { decode_base64($x) }` traps errors and runs no decoded code.
+  - id: perl-evals-base64-decode-result
+    desc: Perl evals a Base64 decode result
+    if:
+      type: text
+      exclude_comments: true
+      regex: '\beval\s*\(?\s*(MIME::Base64::)?decode_base64\b'
+
+  # Text that has to be rebuilt before Perl can run it.
+  - id: perl-evals-rebuilt-variable
+    desc: Perl evals a variable it just rebuilt
+    if:
+      type: tree-sitter
+      query: |
+        ((_
+           (expression_statement (assignment_expression
+             left: [(variable_declaration variable: (scalar) @bound) (scalar) @bound]
+             right: (_) @source))
+           (expression_statement [
+             (eval_expression [(scalar) @run (parenthesized_expression (scalar) @run)
+               (interpolated_string_literal (string_content (scalar) @run))])
+             (_ (eval_expression [(scalar) @run (parenthesized_expression (scalar) @run)]))]))
+         (#eq? @bound @run)
+         (#match? @source "(^|[^a-zA-Z_>$%@])([A-Z][A-Za-z]+::)*(pack|reverse|RC4|rc4|rot13|decrypt|decode_base(64|85)|uncompress|memGunzip|memInflate) *[( ]|->(decrypt|RC4)[(]|map *[{] *chr|unpack *[(]? *.u"))
+
+  - id: perl-evals-unpacked-expression
+    desc: Perl evals text it reverses or packs
+    if:
+      type: text
+      exclude_comments: true
+      regex: '\beval[\s(]*(scalar[\s(]*)?(reverse|pack|RC4|rc4|rot13)\b\s*[(''"$u]'
+
+  - id: perl-evals-decompressed-expression
+    desc: Perl evals text it decrypts or inflates
+    if:
+      type: text
+      exclude_comments: true
+      regex: '\beval[\s(]*[\w:]{0,24}\b(decrypt|uncompress|memGunzip|memInflate)\b\s*[(''"$]'
+
+  # `s/x/$code/ee` evaluates the replacement, then evaluates its result.
+  - id: perl-substitution-evals-result
+    desc: Perl substitution evals its own result
+    if:
+      type: tree-sitter
+      query: |
+        ((substitution_regexp modifiers: (_) @flags)
+         (#match? @flags "e.*e"))
+
+composite_rules:
+  - id: perl-evals-rebuilt-text
+    desc: Perl runs text it rebuilt as code
+    any:
+      - id: perl-evals-rebuilt-variable
+      - id: perl-evals-rebuilt-expression
+      - id: perl-evals-base64-decode-result
+
+  - id: perl-evals-rebuilt-expression
+    desc: Perl evals text it rebuilds in place
+    any:
+      - id: perl-evals-unpacked-expression
+      - id: perl-evals-decompressed-expression
