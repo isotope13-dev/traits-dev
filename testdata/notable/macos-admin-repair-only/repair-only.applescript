@@ -1,0 +1,1 @@
+do shell script "xattr -dr com.apple.quarantine /Applications/Local.app; chown root:admin /Applications/Local.app/Contents/MacOS/Core; chmod u+s /Applications/Local.app/Contents/MacOS/Core" with administrator privileges
