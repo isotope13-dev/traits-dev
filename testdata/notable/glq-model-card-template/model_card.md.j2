@@ -1,0 +1,298 @@
+# {{ title }} — GLQ {{ bpw_label }}
+
+{% if is_trellis %}
+**GLQ ({{ "%.1f"|format(avg_bpw) }} bits/weight)** quantization of [`{{ base_model }}`](https://huggingface.co/{{ base_model }}) using a **trellis-coded codebook (QTIP TCQ) + randomized Hadamard transform (RHT) + LDLQ**. Weights stay compressed in memory and are decoded on the fly by a fused CUDA kernel.
+{% else %}
+**GLQ ({{ "%.1f"|format(avg_bpw) }} bits/weight)** quantization of [`{{ base_model }}`](https://huggingface.co/{{ base_model }}) using an **E8-lattice codebook + randomized Hadamard transform (RHT) + LDLQ**. Weights stay compressed in memory and are dequantized on the fly by fused CUDA kernels.
+{% endif %}
+
+> **Where GLQ shines:** the size-vs-accuracy win is strongest at **2–4 bits/weight**. {% if avg_bpw > 4.05 %}At {{ "%.1f"|format(avg_bpw) }} bpw the footprint saving is smaller, so this rung is for keeping quality close to bf16 while still fitting a card that the full-precision model would not.{% else %}This checkpoint sits in that range.{% endif +%}
+
+- **Base model:** [`{{ base_model }}`](https://huggingface.co/{{ base_model }})
+{% if is_trellis %}
+- **Method:** trellis-coded quantization (QTIP TCQ, `{{ variant }}` variant) + RHT + LDLQ — {{ "%.1f"|format(avg_bpw) }} bpw uniform ({% if avg_bpw >= 5 %}stacked residual VQ: a K=4 primary trellis plus a K={{ avg_bpw|int - 4 }} residual stage, decoded in two passes{% else %}native trellis rate — one decode pass, no residual stacking{% endif %})
+{% else %}
+- **Method:** E8 shell codebook + RHT + LDLQ{% if is_mixed %} — mixed precision (per-layer {{ min_bpw }}–{{ max_bpw }} bpw, avg {{ "%.1f"|format(avg_bpw) }}){% else %} — {{ "%.1f"|format(avg_bpw) }} bpw uniform{% endif %}
+{% endif %}
+{% if avg_sqnr_db %}
+- **Avg weight SQNR:** {{ "%.2f"|format(avg_sqnr_db) }} dB{% if n_quantized_layers %} over {{ n_quantized_layers }} quantized layers{% endif +%}
+{% endif %}
+- **Calibration:** {{ nsamples }} samples × {{ seqlen }} tokens (WikiText-2)
+
+## Install
+{% if required_plugin %}
+
+**This model needs a vLLM plugin as well as GLQ**, and that changes the install. vLLM has no
+built-in support for this architecture, so the plugin supplies both the model and its
+parsers — and it supports exactly one vLLM minor version:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+
+{{ required_plugin[1] }}   # also installs the vLLM it supports
+pip install glq{{ ' ' * (required_plugin[1]|length - 15) }}   # GLQ's kernels only; does not move vLLM
+```
+
+The order matters, and so does the absence of the `[vllm]` extra: that extra would pull a
+vLLM newer than the plugin allows, and plain `glq` installs torch and numpy only, so it
+leaves the plugin's vLLM in place.
+
+**The project's `install.sh` one-liner is deliberately not shown here** — it installs the
+latest vLLM, which this plugin does not support.
+{% else %}
+
+```bash
+{{ install_one_liner }}
+```
+
+That builds a venv, installs GLQ with its CUDA kernels and vLLM, and adds the `glq-chat` and
+`glq-code` wrappers used below. Or do it by hand:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install 'glq[vllm]'
+```
+
+`glq` itself only needs torch, so a plain `pip install glq` leaves `vllm` not a command and
+every snippet below fails. The `[vllm]` extra pulls the server in the **same** pip
+transaction, which matters: installing them separately lets the second resolve its own torch
+over the first one's. The venv is what puts `vllm` on `PATH`.
+{% endif %}
+
+For the Transformers path instead of vLLM, `pip install 'glq[hf]'` — that extra adds
+`transformers` and `accelerate`, which `import glq.hf_integration` and `device_map="auto"`
+need respectively.
+{% if is_trellis and avg_bpw >= 5 %}
+
+> **Requires `glq >= 0.8.0`** — that release added stacked residual VQ end to end: the
+> loader, the CUDA decode kernel and vLLM serving. Older builds decode the primary stage
+> only, silently giving 4 bpw quality.
+{% elif is_trellis and variant == "3inst" %}
+
+> **Requires `glq >= 0.7.0`** — this checkpoint stores the trellis in the kernel
+> (MMA-fragment) layout that the lookup-free 3INST CUDA kernels consume.
+{% endif %}
+
+{% if trust_remote_code %}
+> ⚠️ **This model ships custom modeling code** (`auto_map` in `config.json`), so
+> transformers/vLLM will not load it without `trust_remote_code=True`. That flag executes
+> Python from the repository on your machine. The snippets below deliberately omit it —
+> read the repo's `*.py` files first, then add the flag yourself if you're satisfied.
+{% endif %}
+
+## Use with vLLM (recommended)
+
+```python
+from vllm import LLM, SamplingParams
+
+
+def main():
+    llm = LLM(
+        model="{{ repo_id }}",
+        quantization="glq",
+        dtype="bfloat16",
+        max_model_len={{ max_ctx }},
+{% if multimodal %}
+        limit_mm_per_prompt={"image": 0, "video": 0, "audio": 0},  # text-only serving
+{% endif %}
+{% if compilation_config_py %}
+        compilation_config={{ compilation_config_py }},  # required, see below
+{% endif %}
+    )
+    out = llm.generate(["The capital city of New Zealand is"],
+                       SamplingParams(max_tokens=64, temperature=0))
+    print(out[0].outputs[0].text)
+
+
+# The __main__ guard is REQUIRED when running this as a script. vLLM switches to the
+# "spawn" multiprocessing start method once CUDA is initialised, so its worker processes
+# re-import this file; without the guard the script spawns itself recursively and dies
+# with "An attempt has been made to start a new process before the current process has
+# finished its bootstrapping phase" — before the model ever loads.
+if __name__ == "__main__":
+    main()
+```
+
+`glq` registers with vLLM automatically via its plugin entry point — no extra import needed.
+{% if compilation_config_json %}
+
+> **Serve this model with `--compilation-config '{{ compilation_config_json }}'`** (in Python,
+> `compilation_config={{ compilation_config_py }}`). In GLQ's own testing (vLLM 0.32.0, RTX PRO
+> 6000), this model returned NaN logits under vLLM's default CUDA-graph mode and correct output
+> with this setting. Every command on this card includes it, and `glq-chat` / `glq-code` pass it
+> for you.
+{% endif %}
+
+{% if is_moe %}
+## Fit it on a smaller card — weight offload (vLLM ≥ 0.30.0)
+
+vLLM can keep weights in pinned host RAM and let the GPU read them over PCIe. This model is a
+**mixture of experts**, which is the case where that is cheap: only the routed experts are read
+per token, so experts sitting in host memory cost nothing until they are selected. Restrict the
+offload to them with `--cpu-offload-params experts`.
+
+```bash
+vllm serve {{ repo_id }} \
+    --quantization glq \
+    --offload-backend uva \
+    --cpu-offload-gb 24 \
+    --cpu-offload-params experts \{% if compilation_config_json %}
+
+    --compilation-config '{{ compilation_config_json }}' \{% endif %}
+
+    --max-model-len {{ max_ctx }}{% if has_ple %} \
+    --max-num-seqs 1{% endif %}{% if multimodal %} \
+    --limit-mm-per-prompt '{"image": 0, "video": 0, "audio": 0}'{% endif %}
+
+```
+
+`--cpu-offload-gb` is the host-memory budget in GiB — raise it to free more VRAM, at the cost
+of decode speed. `--cpu-offload-params` takes **one** value; `experts,mlp` is read as a single
+literal string, not a list. Use `uva`, not the `prefetch` backend: prefetch bulk-copies whole
+layer groups, so it transfers experts that were never routed and loses the saving.
+
+`--max-model-len` is the longest sequence the engine will accept — prompt plus generated
+tokens — and it sizes the KV reservation per sequence. {{ max_ctx }} is this checkpoint's
+declared ceiling. Offload makes a long context **more** affordable rather than less, because
+the VRAM the weights give up goes to the KV pool.
+
+**`--max-model-len` and `--max-num-seqs` trade against each other**, and at full context the
+trade is steep: concurrency is roughly `KV pool ÷ max-model-len`. Pick one and derive the
+other from what vLLM reports as `GPU KV cache size` at startup — it prints both that and a
+`Maximum concurrency for N tokens per request` line. `--max-num-seqs 1` above is the
+conservative pairing for full context; if you serve shorter requests, lower `--max-model-len`
+and raise `--max-num-seqs` together, because sequences only consume the KV they actually use.
+{% if has_ple %}
+
+This checkpoint also has a per-layer-embedding (PLE) table, which GLQ can hold in host memory
+independently. The two stack — set `VLLM_PLE_CPU_OFFLOAD=1` (it is vLLM's default) and the PLE
+table does **not** count against `--cpu-offload-gb`. Note that each in-flight sequence reserves
+recurrent-layer state on the GPU, so leave headroom for it: a budget that loads the weights can
+still be too small to serve a request.
+{% endif %}
+{% if offload %}
+
+Measured{% if offload_hw %} on {{ offload_hw }}{% endif %}, B=1, one run per row:
+
+| host-memory budget | weights on GPU | KV cache | decode |
+|---|--:|--:|--:|
+{% for r in offload %}
+| {{ r.budget }} | {{ r.resident }} | {{ r.kv }} | {{ r.tokps }} |
+{% endfor %}
+
+Decode here is bounded by the PCIe link rather than by the GPU, so a card with less VRAM but
+the same link runs at a similar rate — VRAM buys context, not speed. Figures are specific to
+the machine they were measured on; a narrower PCIe link (x8, x4) will be proportionally slower.
+Quality under offload was not evaluated.
+{% endif %}
+{% endif %}
+
+## Use with Transformers
+
+```python
+import glq.hf_integration  # registers the GLQ quantization method
+from transformers import {{ auto_cls }}, AutoTokenizer
+import torch
+
+model = {{ auto_cls }}.from_pretrained(
+    "{{ repo_id }}", device_map="cuda", dtype=torch.bfloat16)
+tok = AutoTokenizer.from_pretrained("{{ repo_id }}")
+
+msgs = [{"role": "user", "content": "What is the capital city of New Zealand?"}]
+ids = tok.apply_chat_template(msgs, add_generation_prompt=True, return_tensors="pt").to("cuda")
+print(tok.decode(model.generate(ids, max_new_tokens=64)[0][ids.shape[1]:], skip_special_tokens=True))
+```
+{% if multimodal %}
+
+> This is a multimodal base model. GLQ quantizes the **text decoder** (the vision/audio towers are kept in their native format). vLLM is the recommended runtime.
+{% endif %}
+
+## Use with coding agents (pi-code, opencode)
+
+```bash
+glq-code --model {{ repo_id }}
+```
+
+That starts a correctly-configured vLLM and runs the pi agent against it. It is the
+recommended path rather than a convenience: tool calling needs a **tool-call parser matched
+to this model's markup**, and a wrong or missing one fails *silently* — the agent emits calls
+that never parse, which reads as a bad model rather than a bad flag. `glq-code` also pins the
+sampling from this card server-side (`top_k` is not an OpenAI field, so an agent cannot send
+it), sizes the context window and any host offload for your card, and refuses **before** the
+download if the checkpoint cannot fit{% if required_plugin %} or the required plugin is
+missing{% endif %}.
+
+{% if tool_parsers %}
+To serve it yourself instead, the parser flags are not optional:
+
+```bash
+vllm serve {{ repo_id }} \
+    --quantization glq \
+    --port 8000 \{% if compilation_config_json %}
+
+    --compilation-config '{{ compilation_config_json }}' \{% endif %}
+
+    --enable-auto-tool-choice \
+    --tool-call-parser {{ tool_parsers.tool }}{% if tool_parsers.reasoning %} \
+    --reasoning-parser {{ tool_parsers.reasoning }}{% endif +%}
+```
+{% if tool_parsers.needs_template %}
+This family also needs a tool-aware chat template that is not in the checkpoint — one more
+reason to prefer `glq-code`, which fetches it to `$GLQ_HOME/templates` and passes
+`--chat-template` for you.
+{% endif %}{% endif %}
+
+**pi-code** — `~/.pi/agent/models.json`:
+```json
+{{ pi_config }}
+```
+
+**opencode** — `~/.config/opencode/opencode.json`:
+```json
+{{ opencode_config }}
+```
+
+{% if benchmarks %}
+
+## Benchmarks
+
+| Benchmark | Metric | GLQ {{ bpw_label }} |
+|---|---|---|
+{% for b in benchmarks %}
+| {{ b.task }} | {{ b.metric }}{% if b.n %} (n={{ b.n }}){% endif %} | {{ b.value }} |
+{% endfor %}
+
+*Single-run measurements; small-n results are noisy estimates. Setup details per row.*
+{% endif %}
+
+## How GLQ works
+{% if is_trellis %}
+
+A **randomized Hadamard transform** (a fixed random sign-flip + Hadamard rotation on each side) makes the weights and the calibration Hessian *incoherent* — spreading outliers so they quantize well. **LDLQ** then rounds the weights with error feedback across the remaining input dimensions via the Hessian's LDL factorization. Instead of a per-group lattice codebook, GLQ here uses **trellis-coded quantization** (TCQ, from [QTIP](https://arxiv.org/abs/2406.11235)): each 16×16 weight tile is encoded as a **tail-biting Viterbi sequence over a dimension-256 trellis code**, reaching a higher effective quantization dimension than an 8-D lattice at the same bit-rate. Decoding is a small look-up plus a few arithmetic ops per weight; a fused CUDA kernel keeps the weights compressed in VRAM and decodes them inline.
+
+The "Golay/Leech" in the project name refers to the lattice codebooks GLQ also ships (E8 and its higher-dimensional cousins). Code, kernels and quantizer: **[GLQ on GitHub]({{ glq_repo }})**.
+{% else %}
+
+GLQ compresses weights in groups of 8. A **randomized Hadamard transform** (a fixed random sign-flip + Hadamard rotation on each side) makes the weights and the calibration Hessian *incoherent* — spreading outliers so an 8-dimensional lattice quantizes them well. **LDLQ** then rounds each group to the nearest entry of an **E8 shell codebook** (a 65,536-point subset of the E8 lattice), feeding each group's rounding error forward across the remaining input dimensions via the Hessian's LDL factorization. {{ stages_blurb }}
+
+E8 is the 8-dimensional root lattice; the "Golay/Leech" in the project name refers to its higher-dimensional lattice cousins. Code, kernels and quantizer: **[GLQ on GitHub]({{ glq_repo }})**.
+{% endif %}
+
+---
+{% if orig_body %}
+
+<details>
+<summary>Original model card ({{ base_model }})</summary>
+
+{{ orig_body }}
+
+</details>
+
+---
+{% endif %}
+
+*Derivative work of [`{{ base_model }}`](https://huggingface.co/{{ base_model }}), quantized with [GLQ]({{ glq_repo }}). It inherits the base model's license{% if license %} (`{{ license }}`){% endif %} — please respect the base model's terms.*
+
+⭐ [GLQ on GitHub]({{ glq_repo }})
