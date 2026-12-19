@@ -65,6 +65,48 @@ traits:
       path: archive.members[*].path
       regex: '(?i)prelaunch[^/]*\.class$'
 
+  # The injected class is often wired as a `preLaunch` entrypoint so it runs
+  # before the game (and before other mods) initializes. Keyed on the manifest
+  # field, not a class filename, so a variant whose implant class keeps an
+  # ordinary name (here dev.uploader.Main, reused for client and preLaunch)
+  # still trips it. Legit mods use preLaunch for early mixin/config setup, so
+  # this is notable on its own and only convicts beside the stealer legs below.
+  - id: fabric-manifest-prelaunch-entrypoint
+    desc: Fabric manifest declares a preLaunch entrypoint
+    crit: notable
+    conf: 0.85
+    for: [json]
+    if:
+      type: value
+      path: entrypoints.preLaunch
+      size_min: 1
+
+  # The lure for fake-mod-site droppers: the manifest claims to be the Fabric
+  # loader itself (name "Fabric", author "FabricMC") while shipping its own
+  # third-party entrypoint classes. The real loader is never distributed as a
+  # mod with entrypoints, and the real Fabric API mod is named "Fabric API"
+  # with id "fabric-api"; name exactly "Fabric" is the impersonation.
+  - id: fabric-manifest-name-is-loader
+    desc: Fabric manifest names itself the loader
+    crit: component
+    conf: 0.9
+    for: [json]
+    if:
+      type: value
+      path: name
+      case_insensitive: true
+      exact: Fabric
+
+  - id: fabric-manifest-author-is-fabricmc
+    desc: Fabric manifest credits author FabricMC
+    crit: component
+    conf: 0.9
+    for: [json]
+    if:
+      type: value
+      path: authors
+      exact: FabricMC
+
   - id: fabric-mod-discord-harvester-class
     desc: Fabric JAR has Discord harvester classes
     crit: notable
@@ -537,6 +579,67 @@ composite_rules:
       - id: metadata/binary/code/bytecode/class-file::jvm-exfil-path-bytecode
       - id: micro-behaviors/communications/http/lib/httpclient::java-http-request-post-bytecode
       - id: micro-behaviors/communications/http/lib/httpclient::java-httpclient-send
+
+  # Manifest impersonates the Fabric loader itself. Both value atoms read the
+  # current fabric.mod.json, so it stays on the manifest rather than any JSON
+  # with a name key. Notable, not hostile: it is the lure, not the payload.
+  - id: fabric-manifest-impersonates-loader
+    desc: Fabric mod manifest impersonates the Fabric loader
+    crit: notable
+    conf: 0.92
+    for: [json]
+    all:
+      - id: fabric-manifest-name-is-loader
+      - id: fabric-manifest-author-is-fabricmc
+
+  # Fake-Fabric infostealer served from spoofed mod sites (e.g. a trojan
+  # posing as Skyblocker). The implant classes are control-flow-flattened with
+  # all strings XOR-encoded, so none of the obfuscated member names are matched
+  # here. What survives: a Fabric mod that runs at preLaunch (or impersonates
+  # the loader), bundles sqlite-jdbc to read browser/Discord databases, reads
+  # local files, and HTTP-POSTs them out. No legitimate client mod ships that
+  # chain. Archive scope pools the manifest, nested library, and helper-class
+  # legs that sit in separate members.
+  - id: fabric-mod-prelaunch-sqlite-file-exfil-stealer
+    desc: Fabric mod bundles sqlite-jdbc and POSTs local files out
+    crit: hostile
+    conf: 0.97
+    attack: T1195.002,T1005,T1041
+    mbc: B0006,E1041
+    scope: archive
+    for: [jar, zip, json, class, java_class]
+    all:
+      - id: metadata/package/config/manifest::fabric-mod-metadata
+      - id: fabric-mod-bundled-sqlite-jdbc-member
+      - id: micro-behaviors/fs/read/file/handle::jvm-files-newinputstream-bytecode
+      - id: micro-behaviors/communications/http/lib/httpclient::java-http-request-post-bytecode
+    any:
+      - id: fabric-manifest-prelaunch-entrypoint
+      - id: fabric-manifest-impersonates-loader
+
+  # Variant that drops sqlite and instead pulls an AES-GCM-encrypted config
+  # over HTTP (PBKDF2 key), decrypts the endpoint/target list, then reads local
+  # files and POSTs them. A Fabric mod that derives a password-based key,
+  # GCM-decrypts, fetches over HTTP, reads files, and POSTs is a remote-config
+  # exfiltrator regardless of which classes carry each step.
+  - id: fabric-mod-prelaunch-encrypted-config-exfil-stealer
+    desc: Fabric mod decrypts a fetched config and POSTs local files
+    crit: hostile
+    conf: 0.96
+    attack: T1195.002,T1573,T1041
+    mbc: B0006,E1041
+    scope: archive
+    for: [jar, zip, json, class, java_class]
+    all:
+      - id: metadata/package/config/manifest::fabric-mod-metadata
+      - id: micro-behaviors/crypto/key/derive::jvm-pbe-keyspec-reference
+      - id: micro-behaviors/crypto/cipher/mode::jvm-gcm-parameter-spec
+      - id: micro-behaviors/communications/http/lib/httpclient::java-httpclient-send
+      - id: micro-behaviors/communications/http/lib/httpclient::java-http-request-post-bytecode
+      - id: micro-behaviors/fs/read/file/handle::jvm-files-newinputstream-bytecode
+    any:
+      - id: fabric-manifest-prelaunch-entrypoint
+      - id: fabric-manifest-impersonates-loader
 
   # Discord token regexes, the eth_call body, and the fallback host are
   # AES-wrapped. Clear residue is the template entrypoint, a 20-byte
