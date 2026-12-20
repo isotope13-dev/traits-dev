@@ -9,6 +9,12 @@ defaults:
   crit: notable
 
 traits:
+  # For ELF imports, resolve both symbol indices and their RELA slots before
+  # walking call sites. Each branch must still bind both calls at the same
+  # match. x selects the fork slot (0) or the action slot (1). This keeps
+  # large relocation tables out of the loop over instruction offsets. Both
+  # relocations come from one RELA section: PLT calls bind both in .rela.plt,
+  # -fno-plt calls both in .rela.dyn.
   - id: elf-x64-fork-branch-then-delete-import
     desc: Fork branch calls remove/unlink import
     crit: component
@@ -24,26 +30,36 @@ traits:
             $f = "fork\x00"
             $a = { (E8 | FF 15) ?? ?? ?? ?? [0-7] (85 C0 | 83 (F8 | 7D ?? | BD ?? ?? ?? ?? | 7C 24 ??) 00) (7? | 0F 8?) (0? | 1? | 2? | 3?) }
           condition:
-            $f and for any t in elf.sections : (t.name == ".text" and
-            with d = t.address - t.offset : (for any i in (1..#a) : (
-              for all x in (0..1) : (for any p in (@a[i] + 5*x .. @a[i] + 128*x) : (
-                (uint8(p) == 0xe8 or uint16(p) == 0x15ff) and
-              with f = d + p + 5 + int32(p+1) : (
-                for any r in elf.sections : (
-                  r.type == 4 and for any k in (0..r.size \ 24 - 1) : (
-                    with n = elf.dynsym[uint32(r.offset + 24*k + 12)].name, got = uint64(r.offset + 24*k) : (
-                      (x == 0 and n == "fork" or x == 1 and n matches /^(remove|unlink)$/) and (
-                        uint16(p) == 0x15ff and d + p + 6 + int32(p+2) == got or
-                        uint8(p) == 0xe8 and for any e in (0, 4, 5) : (
-                          with o = f - d + e : (uint16(o) == 0x25ff and f + e + 6 + int32(o+2) == got)
+            $f and $a and
+            (
+              (
+                for any fr in elf.sections : (
+                  fr.type == 4 and for any fk in (0..fr.size \ 24 - 1) : (
+                    with fo = fr.offset + 24*fk : (elf.dynsym[uint32(fo + 12)].name == "fork" and
+                    (
+                      for any ak in (0..fr.size \ 24 - 1) : (
+                        with ao = fr.offset + 24*ak : (elf.dynsym[uint32(ao + 12)].name matches /^(remove|unlink)$/ and
+                        for any t in elf.sections : (t.name == ".text" and
+                        with d = t.address - t.offset : (for any i in (1..#a) : (
+                          for all x in (0..1) : (for any p in (@a[i] + 5*x .. @a[i] + 128*x) : (
+                          with f = d + p + 5 + int32(p+1) : (
+                            with got = uint64(fo*(1-x) + ao*x) : (
+                              uint16(p) == 0x15ff and d + p + 6 + int32(p+2) == got or
+                              uint8(p) == 0xe8 and for any e in (0, 4, 5) : (
+                                with o = f - d + e : (uint16(o) == 0x25ff and f + e + 6 + int32(o+2) == got)
+                              )
+                            )
+                          )
+                        ))
+                        )))
                         )
                       )
+                    )
                     )
                   )
                 )
               )
-            ))
-            )))
+            )
         }
   - id: elf-x64-fork-branch-then-delete-static
     desc: Fork branch calls remove/unlink symbol
@@ -60,10 +76,10 @@ traits:
             $f = "fork\x00"
             $a = { (E8 | FF 15) ?? ?? ?? ?? [0-7] (85 C0 | 83 (F8 | 7D ?? | BD ?? ?? ?? ?? | 7C 24 ??) 00) (7? | 0F 8?) (0? | 1? | 2? | 3?) }
           condition:
-            $f and for any t in elf.sections : (t.name == ".text" and
+            $f and (for any sym in elf.symtab : (sym.name == "fork")) and
+            for any t in elf.sections : (t.name == ".text" and
             with d = t.address - t.offset : (for any i in (1..#a) : (
               for all x in (0..1) : (for any p in (@a[i] + 5*x .. @a[i] + 128*x) : (
-                (uint8(p) == 0xe8 or uint16(p) == 0x15ff) and
               with f = d + p + 5 + int32(p+1) : (
                 uint8(p) == 0xe8 and for any fn in elf.symtab : (fn.value == f and (x == 0 and fn.name == "fork" or x == 1 and fn.name matches /^(remove|unlink)$/))
               )
@@ -85,26 +101,36 @@ traits:
             $f = "fork\x00"
             $a = { (E8 | FF 15) ?? ?? ?? ?? [0-7] (85 C0 | 83 (F8 | 7D ?? | BD ?? ?? ?? ?? | 7C 24 ??) 00) (7? | 0F 8?) (0? | 1? | 2? | 3?) }
           condition:
-            $f and for any t in elf.sections : (t.name == ".text" and
-            with d = t.address - t.offset : (for any i in (1..#a) : (
-              for all x in (0..1) : (for any p in (@a[i] + 5*x .. @a[i] + 128*x) : (
-                (uint8(p) == 0xe8 or uint16(p) == 0x15ff) and
-              with f = d + p + 5 + int32(p+1) : (
-                for any r in elf.sections : (
-                  r.type == 4 and for any k in (0..r.size \ 24 - 1) : (
-                    with n = elf.dynsym[uint32(r.offset + 24*k + 12)].name, got = uint64(r.offset + 24*k) : (
-                      (x == 0 and n == "fork" or x == 1 and n matches /^exec\w{1,2}$/) and (
-                        uint16(p) == 0x15ff and d + p + 6 + int32(p+2) == got or
-                        uint8(p) == 0xe8 and for any e in (0, 4, 5) : (
-                          with o = f - d + e : (uint16(o) == 0x25ff and f + e + 6 + int32(o+2) == got)
+            $f and $a and
+            (
+              (
+                for any fr in elf.sections : (
+                  fr.type == 4 and for any fk in (0..fr.size \ 24 - 1) : (
+                    with fo = fr.offset + 24*fk : (elf.dynsym[uint32(fo + 12)].name == "fork" and
+                    (
+                      for any ak in (0..fr.size \ 24 - 1) : (
+                        with ao = fr.offset + 24*ak : (elf.dynsym[uint32(ao + 12)].name matches /^exec\w{1,2}$/ and
+                        for any t in elf.sections : (t.name == ".text" and
+                        with d = t.address - t.offset : (for any i in (1..#a) : (
+                          for all x in (0..1) : (for any p in (@a[i] + 5*x .. @a[i] + 128*x) : (
+                          with f = d + p + 5 + int32(p+1) : (
+                            with got = uint64(fo*(1-x) + ao*x) : (
+                              uint16(p) == 0x15ff and d + p + 6 + int32(p+2) == got or
+                              uint8(p) == 0xe8 and for any e in (0, 4, 5) : (
+                                with o = f - d + e : (uint16(o) == 0x25ff and f + e + 6 + int32(o+2) == got)
+                              )
+                            )
+                          )
+                        ))
+                        )))
                         )
                       )
+                    )
                     )
                   )
                 )
               )
-            ))
-            )))
+            )
         }
   - id: elf-x64-fork-branch-then-exec-static
     desc: Fork branch calls exec symbol
@@ -121,10 +147,10 @@ traits:
             $f = "fork\x00"
             $a = { (E8 | FF 15) ?? ?? ?? ?? [0-7] (85 C0 | 83 (F8 | 7D ?? | BD ?? ?? ?? ?? | 7C 24 ??) 00) (7? | 0F 8?) (0? | 1? | 2? | 3?) }
           condition:
-            $f and for any t in elf.sections : (t.name == ".text" and
+            $f and (for any sym in elf.symtab : (sym.name == "fork")) and
+            for any t in elf.sections : (t.name == ".text" and
             with d = t.address - t.offset : (for any i in (1..#a) : (
               for all x in (0..1) : (for any p in (@a[i] + 5*x .. @a[i] + 128*x) : (
-                (uint8(p) == 0xe8 or uint16(p) == 0x15ff) and
               with f = d + p + 5 + int32(p+1) : (
                 uint8(p) == 0xe8 and for any fn in elf.symtab : (fn.value == f and (x == 0 and fn.name == "fork" or x == 1 and fn.name matches /^exec\w{1,2}$/))
               )
@@ -146,26 +172,36 @@ traits:
             $f = "fork\x00"
             $a = { (E8 | FF 15) ?? ?? ?? ?? [0-7] (85 C0 | 83 (F8 | 7D ?? | BD ?? ?? ?? ?? | 7C 24 ??) 00) (7? | 0F 8?) (0? | 1? | 2? | 3?) }
           condition:
-            $f and for any t in elf.sections : (t.name == ".text" and
-            with d = t.address - t.offset : (for any i in (1..#a) : (
-              for all x in (0..1) : (for any p in (@a[i] + 5*x .. @a[i] + 128*x) : (
-                (uint8(p) == 0xe8 or uint16(p) == 0x15ff) and
-              with f = d + p + 5 + int32(p+1) : (
-                for any r in elf.sections : (
-                  r.type == 4 and for any k in (0..r.size \ 24 - 1) : (
-                    with n = elf.dynsym[uint32(r.offset + 24*k + 12)].name, got = uint64(r.offset + 24*k) : (
-                      (x == 0 and n == "fork" or x == 1 and n matches /^wait\w{0,3}$/) and (
-                        uint16(p) == 0x15ff and d + p + 6 + int32(p+2) == got or
-                        uint8(p) == 0xe8 and for any e in (0, 4, 5) : (
-                          with o = f - d + e : (uint16(o) == 0x25ff and f + e + 6 + int32(o+2) == got)
+            $f and $a and
+            (
+              (
+                for any fr in elf.sections : (
+                  fr.type == 4 and for any fk in (0..fr.size \ 24 - 1) : (
+                    with fo = fr.offset + 24*fk : (elf.dynsym[uint32(fo + 12)].name == "fork" and
+                    (
+                      for any ak in (0..fr.size \ 24 - 1) : (
+                        with ao = fr.offset + 24*ak : (elf.dynsym[uint32(ao + 12)].name matches /^wait\w{0,3}$/ and
+                        for any t in elf.sections : (t.name == ".text" and
+                        with d = t.address - t.offset : (for any i in (1..#a) : (
+                          for all x in (0..1) : (for any p in (@a[i] + 5*x .. @a[i] + 128*x) : (
+                          with f = d + p + 5 + int32(p+1) : (
+                            with got = uint64(fo*(1-x) + ao*x) : (
+                              uint16(p) == 0x15ff and d + p + 6 + int32(p+2) == got or
+                              uint8(p) == 0xe8 and for any e in (0, 4, 5) : (
+                                with o = f - d + e : (uint16(o) == 0x25ff and f + e + 6 + int32(o+2) == got)
+                              )
+                            )
+                          )
+                        ))
+                        )))
                         )
                       )
+                    )
                     )
                   )
                 )
               )
-            ))
-            )))
+            )
         }
   - id: elf-x64-fork-branch-then-wait-static
     desc: Fork branch calls wait symbol
@@ -182,10 +218,10 @@ traits:
             $f = "fork\x00"
             $a = { (E8 | FF 15) ?? ?? ?? ?? [0-7] (85 C0 | 83 (F8 | 7D ?? | BD ?? ?? ?? ?? | 7C 24 ??) 00) (7? | 0F 8?) (0? | 1? | 2? | 3?) }
           condition:
-            $f and for any t in elf.sections : (t.name == ".text" and
+            $f and (for any sym in elf.symtab : (sym.name == "fork")) and
+            for any t in elf.sections : (t.name == ".text" and
             with d = t.address - t.offset : (for any i in (1..#a) : (
               for all x in (0..1) : (for any p in (@a[i] + 5*x .. @a[i] + 128*x) : (
-                (uint8(p) == 0xe8 or uint16(p) == 0x15ff) and
               with f = d + p + 5 + int32(p+1) : (
                 uint8(p) == 0xe8 and for any fn in elf.symtab : (fn.value == f and (x == 0 and fn.name == "fork" or x == 1 and fn.name matches /^wait\w{0,3}$/))
               )
@@ -207,28 +243,39 @@ traits:
             $f = "fork\x00"
             $a = { ?? ?? ?? (94 | 95 | 96 | 97) [0-12] ?? (00 | 01 | 02) 00 (34 | 35) }
           condition:
-            $f and for any t in elf.sections : (t.name == ".text" and
-            with d = t.address - t.offset : (for any i in (1..#a) : (
-              for all x in (0..1) : (for any j in (x .. 32*x) : (with p = @a[i] + 4*j : (
-                (uint32(p) & 0xfc000000) == 0x94000000 and
-              with f = d + p + (((uint32(p) & 0x03ffffff) ^ 0x02000000) - 0x02000000) * 4 : (
-                for any r in elf.sections : (
-                  r.type == 4 and for any k in (0..r.size \ 24 - 1) : (
-                    with n = elf.dynsym[uint32(r.offset + 24*k + 12)].name, got = uint64(r.offset + 24*k) : (
-                      (x == 0 and n == "fork" or x == 1 and n matches /^(remove|unlink)$/) and (
-                        for any b in (0, 4) : (
-                          with h = uint32(f - d + b), l = uint32(f - d + b + 4) : (
-                            (h & 0x9f00001f) == 0x90000010 and (l & 0xffc003ff) == 0xf9400211 and
-                            ((f+b) & ~0xfff) + (((((h >> 5) & 0x7ffff) * 4 + ((h >> 29) & 3)) ^ 0x100000) - 0x100000) * 4096 + ((l >> 10) & 0xfff) * 8 == got
+            $f and $a and
+            (
+              (
+                for any fr in elf.sections : (
+                  fr.type == 4 and for any fk in (0..fr.size \ 24 - 1) : (
+                    with fo = fr.offset + 24*fk : (elf.dynsym[uint32(fo + 12)].name == "fork" and
+                    (
+                      for any ak in (0..fr.size \ 24 - 1) : (
+                        with ao = fr.offset + 24*ak : (elf.dynsym[uint32(ao + 12)].name matches /^(remove|unlink)$/ and
+                        for any t in elf.sections : (t.name == ".text" and
+                        with d = t.address - t.offset : (for any i in (1..#a) : (
+                          for all x in (0..1) : (for any j in (x .. 32*x) : (with p = @a[i] + 4*j : (
+                            (uint32(p) & 0xfc000000) == 0x94000000 and
+                          with f = d + p + (((uint32(p) & 0x03ffffff) ^ 0x02000000) - 0x02000000) * 4 : (
+                            with got = uint64(fo*(1-x) + ao*x) : (
+                              for any b in (0, 4) : (
+                                with h = uint32(f - d + b), l = uint32(f - d + b + 4) : (
+                                  (h & 0x9f00001f) == 0x90000010 and (l & 0xffc003ff) == 0xf9400211 and
+                                  ((f+b) & ~0xfff) + (((((h >> 5) & 0x7ffff) * 4 + ((h >> 29) & 3)) ^ 0x100000) - 0x100000) * 4096 + ((l >> 10) & 0xfff) * 8 == got
+                                )
+                              )
+                            )
                           )
+                        )))
+                        )))
                         )
                       )
+                    )
                     )
                   )
                 )
               )
-            )))
-            )))
+            )
         }
   - id: elf-arm64-fork-branch-then-delete-static
     desc: Fork branch calls remove/unlink symbol
@@ -245,7 +292,8 @@ traits:
             $f = "fork\x00"
             $a = { ?? ?? ?? (94 | 95 | 96 | 97) [0-12] ?? (00 | 01 | 02) 00 (34 | 35) }
           condition:
-            $f and for any t in elf.sections : (t.name == ".text" and
+            $f and (for any sym in elf.symtab : (sym.name == "fork")) and
+            for any t in elf.sections : (t.name == ".text" and
             with d = t.address - t.offset : (for any i in (1..#a) : (
               for all x in (0..1) : (for any j in (x .. 32*x) : (with p = @a[i] + 4*j : (
                 (uint32(p) & 0xfc000000) == 0x94000000 and
@@ -270,28 +318,39 @@ traits:
             $f = "fork\x00"
             $a = { ?? ?? ?? (94 | 95 | 96 | 97) [0-12] ?? (00 | 01 | 02) 00 (34 | 35) }
           condition:
-            $f and for any t in elf.sections : (t.name == ".text" and
-            with d = t.address - t.offset : (for any i in (1..#a) : (
-              for all x in (0..1) : (for any j in (x .. 32*x) : (with p = @a[i] + 4*j : (
-                (uint32(p) & 0xfc000000) == 0x94000000 and
-              with f = d + p + (((uint32(p) & 0x03ffffff) ^ 0x02000000) - 0x02000000) * 4 : (
-                for any r in elf.sections : (
-                  r.type == 4 and for any k in (0..r.size \ 24 - 1) : (
-                    with n = elf.dynsym[uint32(r.offset + 24*k + 12)].name, got = uint64(r.offset + 24*k) : (
-                      (x == 0 and n == "fork" or x == 1 and n matches /^exec\w{1,2}$/) and (
-                        for any b in (0, 4) : (
-                          with h = uint32(f - d + b), l = uint32(f - d + b + 4) : (
-                            (h & 0x9f00001f) == 0x90000010 and (l & 0xffc003ff) == 0xf9400211 and
-                            ((f+b) & ~0xfff) + (((((h >> 5) & 0x7ffff) * 4 + ((h >> 29) & 3)) ^ 0x100000) - 0x100000) * 4096 + ((l >> 10) & 0xfff) * 8 == got
+            $f and
+            (
+              (
+                for any fr in elf.sections : (
+                  fr.type == 4 and for any fk in (0..fr.size \ 24 - 1) : (
+                    with fo = fr.offset + 24*fk : (elf.dynsym[uint32(fo + 12)].name == "fork" and
+                    (
+                      for any ak in (0..fr.size \ 24 - 1) : (
+                        with ao = fr.offset + 24*ak : (elf.dynsym[uint32(ao + 12)].name matches /^exec\w{1,2}$/ and
+                        for any t in elf.sections : (t.name == ".text" and
+                        with d = t.address - t.offset : (for any i in (1..#a) : (
+                          for all x in (0..1) : (for any j in (x .. 32*x) : (with p = @a[i] + 4*j : (
+                            (uint32(p) & 0xfc000000) == 0x94000000 and
+                          with f = d + p + (((uint32(p) & 0x03ffffff) ^ 0x02000000) - 0x02000000) * 4 : (
+                            with got = uint64(fo*(1-x) + ao*x) : (
+                              for any b in (0, 4) : (
+                                with h = uint32(f - d + b), l = uint32(f - d + b + 4) : (
+                                  (h & 0x9f00001f) == 0x90000010 and (l & 0xffc003ff) == 0xf9400211 and
+                                  ((f+b) & ~0xfff) + (((((h >> 5) & 0x7ffff) * 4 + ((h >> 29) & 3)) ^ 0x100000) - 0x100000) * 4096 + ((l >> 10) & 0xfff) * 8 == got
+                                )
+                              )
+                            )
                           )
+                        )))
+                        )))
                         )
                       )
+                    )
                     )
                   )
                 )
               )
-            )))
-            )))
+            )
         }
   - id: elf-arm64-fork-branch-then-exec-static
     desc: Fork branch calls exec symbol
@@ -308,7 +367,8 @@ traits:
             $f = "fork\x00"
             $a = { ?? ?? ?? (94 | 95 | 96 | 97) [0-12] ?? (00 | 01 | 02) 00 (34 | 35) }
           condition:
-            $f and for any t in elf.sections : (t.name == ".text" and
+            $f and (for any sym in elf.symtab : (sym.name == "fork")) and
+            for any t in elf.sections : (t.name == ".text" and
             with d = t.address - t.offset : (for any i in (1..#a) : (
               for all x in (0..1) : (for any j in (x .. 32*x) : (with p = @a[i] + 4*j : (
                 (uint32(p) & 0xfc000000) == 0x94000000 and
@@ -333,28 +393,39 @@ traits:
             $f = "fork\x00"
             $a = { ?? ?? ?? (94 | 95 | 96 | 97) [0-12] ?? (00 | 01 | 02) 00 (34 | 35) }
           condition:
-            $f and for any t in elf.sections : (t.name == ".text" and
-            with d = t.address - t.offset : (for any i in (1..#a) : (
-              for all x in (0..1) : (for any j in (x .. 32*x) : (with p = @a[i] + 4*j : (
-                (uint32(p) & 0xfc000000) == 0x94000000 and
-              with f = d + p + (((uint32(p) & 0x03ffffff) ^ 0x02000000) - 0x02000000) * 4 : (
-                for any r in elf.sections : (
-                  r.type == 4 and for any k in (0..r.size \ 24 - 1) : (
-                    with n = elf.dynsym[uint32(r.offset + 24*k + 12)].name, got = uint64(r.offset + 24*k) : (
-                      (x == 0 and n == "fork" or x == 1 and n matches /^wait\w{0,3}$/) and (
-                        for any b in (0, 4) : (
-                          with h = uint32(f - d + b), l = uint32(f - d + b + 4) : (
-                            (h & 0x9f00001f) == 0x90000010 and (l & 0xffc003ff) == 0xf9400211 and
-                            ((f+b) & ~0xfff) + (((((h >> 5) & 0x7ffff) * 4 + ((h >> 29) & 3)) ^ 0x100000) - 0x100000) * 4096 + ((l >> 10) & 0xfff) * 8 == got
+            $f and
+            (
+              (
+                for any fr in elf.sections : (
+                  fr.type == 4 and for any fk in (0..fr.size \ 24 - 1) : (
+                    with fo = fr.offset + 24*fk : (elf.dynsym[uint32(fo + 12)].name == "fork" and
+                    (
+                      for any ak in (0..fr.size \ 24 - 1) : (
+                        with ao = fr.offset + 24*ak : (elf.dynsym[uint32(ao + 12)].name matches /^wait\w{0,3}$/ and
+                        for any t in elf.sections : (t.name == ".text" and
+                        with d = t.address - t.offset : (for any i in (1..#a) : (
+                          for all x in (0..1) : (for any j in (x .. 32*x) : (with p = @a[i] + 4*j : (
+                            (uint32(p) & 0xfc000000) == 0x94000000 and
+                          with f = d + p + (((uint32(p) & 0x03ffffff) ^ 0x02000000) - 0x02000000) * 4 : (
+                            with got = uint64(fo*(1-x) + ao*x) : (
+                              for any b in (0, 4) : (
+                                with h = uint32(f - d + b), l = uint32(f - d + b + 4) : (
+                                  (h & 0x9f00001f) == 0x90000010 and (l & 0xffc003ff) == 0xf9400211 and
+                                  ((f+b) & ~0xfff) + (((((h >> 5) & 0x7ffff) * 4 + ((h >> 29) & 3)) ^ 0x100000) - 0x100000) * 4096 + ((l >> 10) & 0xfff) * 8 == got
+                                )
+                              )
+                            )
                           )
+                        )))
+                        )))
                         )
                       )
+                    )
                     )
                   )
                 )
               )
-            )))
-            )))
+            )
         }
   - id: elf-arm64-fork-branch-then-wait-static
     desc: Fork branch calls wait symbol
@@ -371,7 +442,8 @@ traits:
             $f = "fork\x00"
             $a = { ?? ?? ?? (94 | 95 | 96 | 97) [0-12] ?? (00 | 01 | 02) 00 (34 | 35) }
           condition:
-            $f and for any t in elf.sections : (t.name == ".text" and
+            $f and (for any sym in elf.symtab : (sym.name == "fork")) and
+            for any t in elf.sections : (t.name == ".text" and
             with d = t.address - t.offset : (for any i in (1..#a) : (
               for all x in (0..1) : (for any j in (x .. 32*x) : (with p = @a[i] + 4*j : (
                 (uint32(p) & 0xfc000000) == 0x94000000 and

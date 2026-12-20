@@ -7,6 +7,60 @@ defaults:
   attack: T1542.003
 
 traits:
+  # MS-DOS 5 formats sectors with a short jump (EB 3C 90). A near jump far past
+  # the stock code under the same OEM name means the entry was redirected.
+  - id: dos-msdos-boot-entry-redirected-near
+    desc: MS-DOS boot entry redirected by near jump
+    conf: 0.93
+    if:
+      type: hex
+      pattern: "E9 ?? 01 4D 53 44 4F 53 35 2E 30"
+      offset: 0
+
+  - id: dos-boot-far-calls-hard-disk-read
+    desc: Boot code far-calls sectors from hard disk
+    conf: 0.93
+    if:
+      type: hex
+      pattern: "B2 80 CD 13 9A"
+      offset_range: [0, 512]
+
+  - id: dos-boot-write-service-via-push-pop
+    desc: Boot code passes disk write through stack
+    conf: 0.85
+    if:
+      type: hex
+      pattern: "68 01 03 58"
+      offset_range: [0, 512]
+
+  # The stock MS-DOS boot sector sets up its stack and goes straight on to copy
+  # the disk parameter table. A near jump there is a patched-in detour.
+  - id: dos-stock-boot-code-patched-with-jump
+    desc: DOS boot code detours after stack setup
+    conf: 0.92
+    if:
+      type: hex
+      pattern: "FA 33 C0 8E D0 BC 00 7C E9 ?? 01"
+      offset_range: [32, 96]
+
+  - id: dos-boot-xor-body-loop-via-call-pop
+    desc: Boot code finds and XOR-decrypts itself
+    conf: 0.92
+    if:
+      type: hex
+      pattern: "E8 00 00 [0-6] 5E [0-10] 2E 30 05 47 E2 F?"
+      offset_range: [0, 512]
+
+  # DOS boot code reads the root directory and system files. Fetching code from
+  # cylinder 79 reaches the end of a floppy, where infectors park their bodies.
+  - id: dos-boot-reads-last-floppy-cylinder
+    desc: Boot code reads from the last cylinder
+    conf: 0.9
+    if:
+      type: hex
+      pattern: "B9 ?? 4F [0-2] BA 00 01 B0 ?? B4 02 [0-4] CD 13"
+      offset_range: [0, 512]
+
   - id: dos-read-mbr-sector
     desc: DOS reads the hard-disk boot sector
     conf: 0.9
@@ -78,6 +132,44 @@ traits:
       offset_range: [512, 1024]
 
 composite_rules:
+  - id: dos-boot-runs-hard-disk-stage
+    desc: Boot sector loads hidden hard-disk sectors and calls into them
+    crit: hostile
+    conf: 0.9
+    size_max: 65536
+    all:
+      - id: metadata/format/native-executable::dos-boot-sector-ending-signature
+      - id: dos-boot-far-calls-hard-disk-read
+
+  - id: dos-infected-stock-boot-sector
+    desc: MS-DOS boot sector patched to detour into injected code
+    crit: hostile
+    conf: 0.9
+    size_max: 65536
+    all:
+      - id: metadata/format/native-executable::dos-boot-sector-ending-signature
+    any:
+      - id: dos-stock-boot-code-patched-with-jump
+      - id: dos-msdos-boot-entry-redirected-near
+
+  - id: dos-self-decrypting-boot-sector
+    desc: Boot sector hides its code behind a self-decrypting stub
+    crit: hostile
+    conf: 0.9
+    size_max: 65536
+    all:
+      - id: metadata/format/native-executable::dos-boot-sector-ending-signature
+      - id: dos-boot-xor-body-loop-via-call-pop
+
+  - id: dos-boot-loads-hidden-last-cylinder-code
+    desc: Boot sector poses as DOS and loads code parked on the last cylinder
+    crit: hostile
+    conf: 0.86
+    size_max: 65536
+    all:
+      - id: metadata/format/native-executable::dos-boot-sector-ending-signature
+      - id: dos-boot-reads-last-floppy-cylinder
+
   - id: dos-boot-buffer-drive0-exit
     desc: Writes the boot buffer on drive zero
     crit: hostile
@@ -139,6 +231,7 @@ composite_rules:
     desc: Boot code reserves top of base memory
     size_max: 65536
     any:
+      - id: objectives/impact/infect/boot-sector/resident::dos-boot-shrinks-memory-via-incremented-pointer
       - id: dos-boot-steal-bios-memory
       - id: dos-boot-reserves-bios-memory-via-ax
       - id: micro-behaviors/os/msdos/memory::dos-bios-base-memory-shrink
@@ -148,6 +241,7 @@ composite_rules:
     desc: Boot code takes over the INT 13h vector
     size_max: 65536
     any:
+      - id: objectives/impact/infect/boot-sector/resident::dos-boot-hooks-int13-via-incremented-pointer
       - id: dos-boot-set-int13-vector
       - id: dos-copy-int13-vector
       - id: objectives/impact/infect/boot-sector/resident::boot-swap-bios-disk-vector
@@ -156,6 +250,7 @@ composite_rules:
     desc: Boot code writes disk sectors via BIOS
     size_max: 65536
     any:
+      - id: dos-boot-write-service-via-push-pop
       - id: micro-behaviors/hardware/block/device::dos-boot-write-one-sector
       - id: micro-behaviors/hardware/block/device::dos-boot-ah-write-call
       - id: micro-behaviors/os/msdos/disk::dos-int13-multisector-write

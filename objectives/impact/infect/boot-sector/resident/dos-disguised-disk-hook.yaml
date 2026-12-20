@@ -1,0 +1,76 @@
+defaults:
+  crit: notable
+  platforms: [windows, linux, macos]
+  for: [data, pe, static-lib]
+  size_min: 512
+  size_max: 65536
+  attack: T1542.003
+
+traits:
+  # Heuristics look for the literal addresses 0413h and 004Ch. Loading one less
+  # and incrementing, or passing the write service through the stack, avoids
+  # the usual instruction bytes.
+  - id: dos-boot-shrinks-memory-via-incremented-pointer
+    desc: Boot code shrinks memory via disguised pointer
+    conf: 0.95
+    if:
+      type: hex
+      pattern: "BB 12 04 43 8B 07 48 [0-1] 89 07"
+      offset_range: [0, 512]
+
+  - id: dos-boot-hooks-int13-via-incremented-pointer
+    desc: Boot code hooks disk via disguised pointer
+    conf: 0.95
+    if:
+      type: hex
+      pattern: "BB 4B 00 43 89 07 43 43 8C 07"
+      offset_range: [0, 512]
+
+  # Ordinary boot sectors call INT 13h directly. Saving the vector and then
+  # calling through the copy is how resident boot code keeps a clean path to
+  # the disk.
+  - id: dos-boot-saves-int13-vector-to-cs
+    desc: Boot code saves the INT 13h vector
+    conf: 0.93
+    if:
+      type: hex
+      pattern: "A1 4C 00 8B 1E 4E 00"
+      offset_range: [0, 512]
+
+  - id: dos-boot-calls-saved-disk-vector
+    desc: Boot code calls disk via saved vector
+    conf: 0.93
+    if:
+      type: hex
+      pattern: "9C 2E FF 1E ?? 00"
+      offset_range: [0, 512]
+
+  - id: dos-boot-computes-top-memory-segment
+    desc: Boot code computes a top-of-memory segment
+    conf: 0.9
+    if:
+      type: hex
+      pattern: "A1 13 04 2D ?? 00 B1 06 D3 E0 8E C0"
+      offset_range: [0, 512]
+
+composite_rules:
+  - id: dos-boot-disguised-resident-disk-hook
+    desc: Boot sector hides its memory theft and INT 13h hook behind pointer math
+    crit: hostile
+    conf: 0.95
+    size_max: 65536
+    all:
+      - id: metadata/format/native-executable::dos-boot-sector-ending-signature
+      - id: dos-boot-shrinks-memory-via-incremented-pointer
+      - id: dos-boot-hooks-int13-via-incremented-pointer
+
+  - id: dos-boot-relocates-behind-saved-disk-vector
+    desc: Boot sector moves to top memory and reads disk via a saved vector
+    crit: hostile
+    conf: 0.88
+    size_max: 65536
+    all:
+      - id: metadata/format/native-executable::dos-boot-sector-ending-signature
+      - id: dos-boot-computes-top-memory-segment
+      - id: dos-boot-saves-int13-vector-to-cs
+      - id: dos-boot-calls-saved-disk-vector
