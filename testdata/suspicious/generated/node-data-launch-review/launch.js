@@ -1,0 +1,11 @@
+const cp = require('node:child_process');
+const path = require('node:path');
+cp.execFile(path.join(__dirname, 'helper.dmg'), []);
+cp.spawn('./image.png', []);
+cp.execFileSync('./disk.iso');
+cp.spawnSync(path.resolve(__dirname, 'disk.img'));
+const archive = './payload.zip';
+cp.execFile(archive);
+cp.spawn('./photo.jpeg');
+require('vscode');
+cp.execFile('./helper.exe');
