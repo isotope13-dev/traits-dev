@@ -1,9 +1,100 @@
 # Time-seeded MD5 DGA in Android DEX and Java/Kotlin source: formats a calendar
 # year/date seed, hashes candidate inputs with MD5, truncates the digest prefix,
 # appends a TLD, and probes candidate URLs via HttpURLConnection GET.
+# Also covers base-36 arithmetic increment DGAs (e.g., Chihi / SaleStat).
 defaults:
   attack: T1568.002
   mbc: B0030
+traits:
+  - id: jvm-base36-char-increment-bytecode
+    desc: JVM lookupswitch base-36 char increment
+    crit: component
+    conf: 0.94
+    for: [class]
+    platforms: [unix, windows, android]
+    if:
+      type: hex
+      pattern: '00 00 00 02 00 00 00 39 [4] 00 00 00 7a [6-24] 10 61 55 [4-16] 10 30 55'
+
+  - id: dex-base36-char-increment-bytecode
+    desc: DEX sparse-switch base-36 char increment
+    crit: component
+    conf: 0.94
+    for: [dex]
+    platforms: [android]
+    if:
+      type: hex
+      pattern: '00 02 02 00 39 00 00 00 7a 00 00 00'
+
+  - id: java-base36-char-increment-source
+    desc: Java/Kotlin base-36 char increment switch
+    crit: component
+    conf: 0.92
+    for: [java, kotlin]
+    platforms: [unix, windows, android]
+    if:
+      type: text
+      exclude_comments: true
+      regex: 'case\s*\x279\x27:[^;]{0,40}\x27a\x27[\s\S]{0,99}case\s*\x27z\x27:[^;]{0,40}\x270\x27'
+
+  - id: jvm-first-char-plus-one-bytecode
+    desc: JVM charAt(0) + 1 multiplier bytecode
+    crit: component
+    conf: 0.88
+    for: [class]
+    platforms: [unix, windows, android]
+    if:
+      type: hex
+      pattern: '03 b6 [2] [0-6] 04 60'
+
+  - id: dex-string-charat-zero-call
+    desc: DEX calls String.charAt(0)
+    crit: component
+    conf: 0.82
+    for: [dex]
+    platforms: [android]
+    if:
+      type: symbol
+      kind: call
+      exact: 'Ljava/lang/String;->charAt'
+      arg:
+        index: 0
+        kind: number
+        value: 0
+
+  - id: java-first-char-plus-one-source
+    desc: Java/Kotlin charAt(0) + 1 multiplier
+    crit: component
+    conf: 0.88
+    for: [java, kotlin]
+    platforms: [unix, windows, android]
+    if:
+      type: text
+      exclude_comments: true
+      regex: '\.(charAt|codePointAt)\s*\(\s*0\s*\)\s*\+\s*1|\[0\]\.code\s*\+\s*1'
+
+  - id: jvm-tld-concat-a
+    desc: JVM template appends short TLD suffix
+    crit: component
+    conf: 0.85
+    for: [class]
+    platforms: [unix, windows, android]
+    if:
+      type: value
+      path: class.strings[*]
+      regex: '^\x01?\.(xyz|top|cc|icu)$'
+
+  - id: jvm-tld-concat-b
+    desc: JVM template appends generic TLD suffix
+    crit: component
+    conf: 0.85
+    for: [class]
+    platforms: [unix, windows, android]
+    if:
+      type: value
+      path: class.strings[*]
+      regex: '^\x01?\.(com|net|org|biz)$'
+
 composite_rules:
   - id: dex-time-seeded-md5-dga
     desc: DEX generates MD5 DGA domains from year seed and probes via HTTP
@@ -38,3 +129,76 @@ composite_rules:
     any:
       - id: micro-behaviors/communications/dns/domain::java-tld-suffix-append-a
       - id: micro-behaviors/communications/dns/domain::java-tld-suffix-append-b
+
+  - id: jvm-base36-quadratic-dga-candidates
+    desc: JVM generates quadratic base-36 DGA domain candidates
+    crit: notable
+    conf: 0.93
+    for: [jar, apk_android, zip, class]
+    platforms: [unix, windows, android]
+    scope: nest
+    all:
+      - id: jvm-base36-char-increment-bytecode
+      - id: jvm-first-char-plus-one-bytecode
+    any:
+      - id: jvm-tld-concat-a
+      - id: jvm-tld-concat-b
+
+  - id: dex-base36-quadratic-dga-candidates
+    desc: DEX generates base-36 increment DGA domain candidates
+    crit: notable
+    conf: 0.93
+    for: [dex]
+    platforms: [android]
+    near_bytes: 8192
+    all:
+      - id: dex-base36-char-increment-bytecode
+      - id: dex-string-charat-zero-call
+    any:
+      - id: micro-behaviors/communications/dns/domain::dex-tld-suffix-append-a
+      - id: micro-behaviors/communications/dns/domain::dex-tld-suffix-append-b
+
+  - id: java-base36-quadratic-dga-candidates
+    desc: Java/Kotlin generates quadratic base-36 DGA domain candidates
+    crit: notable
+    conf: 0.93
+    for: [java, kotlin]
+    platforms: [unix, windows, android]
+    all:
+      - id: java-base36-char-increment-source
+      - id: java-first-char-plus-one-source
+    any:
+      - id: micro-behaviors/communications/dns/domain::java-tld-suffix-append-a
+      - id: micro-behaviors/communications/dns/domain::java-tld-suffix-append-b
+
+  - id: jvm-base36-increment-dga
+    desc: JVM generates base-36 increment DGA domains and probes DNS
+    crit: hostile
+    conf: 0.96
+    for: [jar, apk_android, zip, class]
+    platforms: [unix, windows, android]
+    scope: nest
+    all:
+      - id: jvm-base36-quadratic-dga-candidates
+      - id: micro-behaviors/communications/dns/resolver/address::jvm-inetaddress-getbyname-bytecode
+
+  - id: dex-base36-increment-dga
+    desc: DEX generates base-36 increment DGA domains and probes DNS
+    crit: hostile
+    conf: 0.96
+    for: [dex]
+    platforms: [android]
+    near_bytes: 8192
+    all:
+      - id: dex-base36-quadratic-dga-candidates
+      - id: micro-behaviors/communications/dns/resolver/address::dex-inetaddress-getbyname
+
+  - id: java-base36-increment-dga
+    desc: Java/Kotlin generates base-36 increment DGA domains and probes DNS
+    crit: hostile
+    conf: 0.95
+    for: [java, kotlin]
+    platforms: [unix, windows, android]
+    all:
+      - id: java-base36-quadratic-dga-candidates
+      - id: micro-behaviors/communications/dns/resolver/address::jvm-inetaddress-getbyname-source
