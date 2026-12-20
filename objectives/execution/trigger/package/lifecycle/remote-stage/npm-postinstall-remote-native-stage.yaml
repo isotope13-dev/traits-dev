@@ -1,0 +1,52 @@
+# An npm install hook that fetches an executable from a remote host, writes it
+# to disk, and marks it runnable stages native code at install time. Vendor
+# installers do this legitimately, so the stage alone stays suspicious. The
+# hook, the downloader, and the chmod can live in different package members,
+# so the joins are package scoped.
+#
+# The hostile composite adds two facts the stage lacks: a GitLab deploy token
+# embedded in source, and a launch of a computed program path. Together they
+# describe a loader that pulls a shared-credential binary and runs it.
+defaults:
+  platforms: [unix, windows]
+  for: [npm, tar, package.json, json, javascript]
+  attack: "T1195.002,T1105"
+
+composite_rules:
+  - id: npm-postinstall-https-native-stage
+    desc: npm postinstall stages executable from a remote HTTP(S) host
+    crit: notable
+    conf: 0.9
+    scope: package
+    all:
+      - id: metadata/package/scripts/lifecycle::postinstall-hook-declaration
+      - id: micro-behaviors/communications/url/host/domain-http/literal::js-remote-host-url
+      - id: micro-behaviors/communications/http/response/call::node-response-pipe
+      - id: micro-behaviors/fs/write/file/stream::create-write-stream
+      - id: micro-behaviors/fs/chmod/executable/mode::node-chmod-exec-mode-755
+
+  # curl run from an argv array (`spawn('curl', [..., '-o', file, url])`) or
+  # a shell-style command line, followed by an executable bit on the result.
+  - id: npm-postinstall-curl-native-stage
+    desc: npm postinstall curls an executable and marks it runnable
+    crit: suspicious
+    conf: 0.85
+    scope: package
+    all:
+      - id: metadata/package/scripts/lifecycle::postinstall-hook-declaration
+      - id: micro-behaviors/fs/chmod/executable/mode::node-chmod-exec-mode-755
+    any:
+      - id: micro-behaviors/process/deploy/file-exec/command/download-run::js-curl-argv-output-variable
+      - id: micro-behaviors/communications/http/download/curl::curl-output-file
+
+  - id: npm-postinstall-remote-native-loader
+    desc: npm postinstall loads remote executable using an embedded token
+    crit: hostile
+    conf: 0.92
+    scope: package
+    all:
+      - id: micro-behaviors/communications/http/basic-auth::gitlab-deploy-token-literal
+      - id: micro-behaviors/process/create/variable::spawn-variable-program
+    any:
+      - id: npm-postinstall-https-native-stage
+      - id: npm-postinstall-curl-native-stage
