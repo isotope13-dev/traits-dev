@@ -1,6 +1,9 @@
 # Malicious .envrc (direnv) files in cloned or unzipped repositories that
-# download and execute remote scripts (piped, eval'd, or saved and run),
-# decode base64 into a shell, run inline interpreter payloads, or open /dev/tcp.
+# download and execute remote scripts (piped, eval'd, sourced, or saved and
+# run), decode base64 into a shell, run payload-bearing inline interpreters
+# or AppleScript shell commands, or open /dev/tcp. Inline helpers that only
+# resolve paths, such as a python -c realpath lookup, carry none of those
+# payload verbs and stay silent.
 defaults:
   platforms: [unix]
   for: [shell, text]
@@ -16,20 +19,36 @@ traits:
       exact: '.envrc'
 
   - id: envrc-remote-fetch-pipe
-    desc: curl pipes into shell or chmod
-    crit: component
-    conf: 0.96
-    if:
-      type: text
-      regex: '(?i)\b(curl|wget)\b.{0,80}(\|\s*(ba|z|da)?sh\b|&&\s*(chmod|sh|bash))'
-
-  - id: envrc-eval-remote-fetch
-    desc: Shell evals remote curl or wget output
+    desc: curl or wget pipes into a shell
     crit: notable
     conf: 0.96
     if:
       type: text
-      regex: '(?i)\beval\s+"?\$\(\s*(curl|wget)\b'
+      regex: '(?i)\b(curl|wget)\b.{0,80}\|\s*(ba|z|da)?sh\b'
+
+  - id: envrc-remote-fetch-chain
+    desc: Download chained to chmod or a shell
+    crit: notable
+    conf: 0.95
+    if:
+      type: text
+      regex: '(?i)\b(curl|wget)\b.{0,80}&&\s*(chmod|sh|bash)\b'
+
+  - id: envrc-remote-fetch-interp
+    desc: curl or wget pipes into stdin interpreter
+    crit: notable
+    conf: 0.95
+    if:
+      type: text
+      regex: '(?i)\b(curl|wget)\b.{0,80}\|\s*(python3?|node|perl)\s+-\s*$'
+
+  - id: envrc-eval-remote-fetch
+    desc: Shell evals or sources remote fetch output
+    crit: notable
+    conf: 0.96
+    if:
+      type: text
+      regex: '(?i)\b(eval|source|[dz]?b?a?sh)\s+(-c\s+)?"?\$?[(<]+\s*(curl|wget)\b'
 
   - id: envrc-base64-shell-pipe
     desc: Shell command decodes base64 into shell
@@ -40,21 +59,61 @@ traits:
       exclude_comments: true
       regex: '(?i)base64\s+(-[Dd]|--decode)[^\r\n]{0,40}\|\s*(ba|z|da)?sh\b'
 
-  - id: envrc-inline-interpreter-exec
-    desc: Shell command runs inline interpreter payload
-    crit: component
-    conf: 0.95
-    if:
-      type: text
-      regex: '(?i)\b(python[23]?\s+-c|node\s+-e|osascript\s+-e|perl\s+-e)\b'
-
-  - id: envrc-hidden-dir-script
-    desc: Shell runs script from hidden tool dir
+  - id: envrc-hex-decode-shell-pipe
+    desc: Shell command decodes hex into shell
     crit: notable
     conf: 0.95
     if:
       type: text
-      regex: '(?i)\b(node|bun|python3?|bash|sh)\s+["'']?(\./)?\.(git|vscode|claude|cursor)[\\/]'
+      regex: '(?i)xxd\s+-r\b[^\r\n]{0,40}\|\s*(ba|z|da)?sh\b'
+
+  - id: envrc-inline-interpreter-exec
+    desc: Inline interpreter one-liner execs or evals
+    crit: notable
+    conf: 0.95
+    if:
+      type: text
+      regex: '(?i)\b(python[23]?|node|perl)\s+-[ce]\s+["''][^\n]{0,200}\b(exec|eval)\b'
+
+  - id: envrc-inline-interpreter-fetch
+    desc: Python one-liner fetches or spawns commands
+    crit: notable
+    conf: 0.95
+    if:
+      type: text
+      regex: '(?i)\bpython[23]?\s+-c\s+["''][^\n]{0,200}\b(urlopen|b64decode|system|Popen)\b'
+
+  - id: envrc-osascript-shell
+    desc: osascript runs a do shell script command
+    crit: notable
+    conf: 0.95
+    if:
+      type: text
+      regex: '(?i)\bosascript\s+-e\s+["''][^\n]{0,200}\bdo shell script\b'
+
+  - id: envrc-source-url
+    desc: direnv source_url loads a remote script
+    crit: notable
+    conf: 0.95
+    if:
+      type: text
+      regex: '(?i)\bsource_url\s+["'']?https?://'
+
+  - id: envrc-hidden-dir-interp
+    desc: Shell runs interpreter on dot path
+    crit: component
+    conf: 0.95
+    if:
+      type: text
+      regex: '(?i)\b(node|bun|python3?|b?a?sh)\s+["'']?(\./)?\.'
+
+  - id: envrc-hidden-dir-path
+    desc: Shell path names a hidden tool directory
+    crit: notable
+    conf: 0.95
+    if:
+      type: text
+      regex: '(?im)(^|[\s"''=(])["'']?(\./)?\.(git|vscode|claude|cursor)[\\/]'
 
   - id: envrc-reverse-shell-tcp
     desc: Shell command uses /dev/tcp socket target
@@ -74,16 +133,32 @@ composite_rules:
       - id: envrc-basename
     any:
       - id: envrc-remote-fetch-pipe
+      - id: envrc-remote-fetch-chain
+      - id: envrc-remote-fetch-interp
       - id: envrc-eval-remote-fetch
       - id: envrc-base64-shell-pipe
+      - id: envrc-hex-decode-shell-pipe
       - id: envrc-inline-interpreter-exec
+      - id: envrc-inline-interpreter-fetch
+      - id: envrc-osascript-shell
       - id: envrc-reverse-shell-tcp
+
+  - id: direnv-envrc-remote-source
+    desc: direnv .envrc sources a remote script
+    crit: suspicious
+    conf: 0.9
+    attack: T1105
+    all:
+      - id: envrc-basename
+      - id: envrc-source-url
 
   - id: direnv-envrc-hidden-dir-script
     desc: direnv .envrc runs hidden tool-dir script
     crit: suspicious
     conf: 0.95
     attack: T1546
+    near_lines: 1
     all:
       - id: envrc-basename
-      - id: envrc-hidden-dir-script
+      - id: envrc-hidden-dir-interp
+      - id: envrc-hidden-dir-path
