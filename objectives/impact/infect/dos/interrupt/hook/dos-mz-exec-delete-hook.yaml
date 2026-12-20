@@ -1,0 +1,59 @@
+# Resident DOS MZ infector: an INT 21h handler intercepts EXEC (AH=4Bh),
+# reads and rewrites the 24-byte MZ header, checks the 1234h checksum marker,
+# seeks to EOF and appends its own body; a delete (AH=41h) branch drops an
+# embedded executable beside AV target names. Direct IVT installs and MCB
+# shrink relocate the handler to high memory.
+defaults:
+  platforms: [windows, unix]
+  for: [data, dos_com]
+  size_min: 4096
+  size_max: 2097152
+
+traits:
+  - id: dos-mz-header-rewrite-and-append
+    desc: Reads MZ header, rewrites it, then appends
+    crit: notable
+    conf: 0.93
+    if:
+      type: yara
+      source: |
+        rule dos_mz_header_rewrite_and_append {
+          meta:
+            filetypes = "data,dos_com"
+          strings:
+            $read = { B4 3F [0-16] B9 18 00 [0-8] BA ?? ?? }
+            $mz = { 81 3E [2] 4D 5A }
+            $write = { B4 40 [0-16] B9 18 00 [0-16] BA ?? ?? }
+            $append = { B4 40 [0-16] ( B9 ?? ?? | 8B 0E ?? ?? ) [0-16] BA 00 01 }
+          condition:
+            $read and $mz and $write and $append and
+            @mz > @read and @write > @mz and @append > @write
+        }
+
+composite_rules:
+  - id: dos-resident-exec-mz-appender
+    desc: Resident DOS EXEC hook appends self to MZ hosts
+    crit: hostile
+    conf: 0.95
+    attack: T1080
+    mbc: B0032
+    all:
+      - id: micro-behaviors/os/msdos/memory::dos-es-mcb-shrink-relocate
+      - id: objectives/impact/infect/dos/reinfection-guard::dos-mz-checksum-1234-marker
+      - id: dos-mz-header-rewrite-and-append
+    any:
+      - id: micro-behaviors/os/msdos/vector::dos-direct-four-vector-install
+      - id: micro-behaviors/os/msdos/memory::dos-direct-ivt-int21-write
+    needs: 1
+
+  - id: dos-delete-hook-av-drop
+    desc: DOS delete hook drops executable with AV or resident hooks
+    crit: hostile
+    conf: 0.94
+    attack: T1080,T1562.001
+    all:
+      - id: micro-behaviors/fs/write/file/handle/int21::dos-int21-delete-hook-creates-drop
+    any:
+      - id: micro-behaviors/os/security/product/dos-target::dos-av-executable-pair
+      - id: micro-behaviors/os/msdos/vector::dos-direct-four-vector-install
+    needs: 1
