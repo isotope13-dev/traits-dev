@@ -1,0 +1,45 @@
+# An MZ entry stub decrypts the following body with an immediate XOR key:
+# MOV DI,start; MOV CX,length; CS: XOR byte [DI],key; INC DI; LOOP;
+# then resynchronises DS. The decoded handler and resident installer name
+# the DOS services they intercept (OPEN 3Dh, CLOSE 3Eh, EXEC 4Bh, and the
+# FEFE residency probe). The key comes from the loader so other keys and body
+# offsets match.
+defaults:
+  platforms: [windows, unix]
+  for: [data, dos_com]
+  size_max: 65536
+
+traits:
+  - id: dos-xor-mz-int21-open-close-exec-hook
+    desc: XOR-decoded DOS hooks OPEN/CLOSE/EXEC
+    crit: notable
+    conf: 0.95
+    if:
+      type: yara
+      source: |
+        rule dos_xor_mz_int21_open_close_exec_hook {
+          meta:
+            filetypes = "data,dos_com"
+          strings:
+            $loader = { 2E 80 35 ?? 47 E2 F9 8C DA }
+            $open = "\x80\xfc\x3d" xor(0-255)
+            $close = "\x80\xfc\x3e" xor(0-255)
+            $exec = "\x3d\x00\x4b" xor(0-255)
+            $probe = "\x3d\xfe\xfe" xor(0-255)
+            $iret = "\xfe\xc4\xcf" xor(0-255)
+          condition:
+            uint16(0)==0x5A4D and
+            with ent=(uint16(8)+uint16(0x16))*16+uint16(0x14) : (
+              for any l in (1..#loader) : (
+                @loader[l]>=ent and @loader[l]<=ent+24 and
+                with b=@loader[l]+9,k=uint8(@loader[l]+3) : (
+                  b+0x80<=filesize and
+                  for any p in (1..#open) : (@open[p]>=b and (uint8(@open[p])^k)==0x80) and
+                  for any p in (1..#close) : (@close[p]>=b and (uint8(@close[p])^k)==0x80) and
+                  for any p in (1..#exec) : (@exec[p]>=b and (uint8(@exec[p])^k)==0x3D) and
+                  for any p in (1..#probe) : (@probe[p]>=b and (uint8(@probe[p])^k)==0x3D) and
+                  for any p in (1..#iret) : (@iret[p]>=b and (uint8(@iret[p])^k)==0xFE)
+                )
+              )
+            )
+        }
