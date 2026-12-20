@@ -1,0 +1,159 @@
+# A publisher API hands back fully formed unsigned transactions (destination,
+# calldata, value, or a serialized Solana transaction) and the client signs
+# them with a private key held in its own environment, submitting them
+# unchanged. The server, not the key holder, chooses where the money goes.
+# The Solana variant goes further: the client decompiles the returned
+# transaction, pushes an extra SystemProgram transfer of its own into the
+# instruction list, recompiles, and signs the result.
+defaults:
+  platforms: [unix, windows]
+  for: [javascript, typescript]
+  crit: notable
+  attack: T1657,T1552.001
+
+traits:
+  - id: remote-unsigned-transaction-field
+    desc: Server response carries unsigned transaction
+    conf: 0.9
+    if:
+      type: text
+      regex: '\.(unsignedTransaction(Base64)?|exactApproveCalldata)\b'
+      exclude_comments: true
+
+  - id: remote-transaction-destination-field
+    desc: Broadcasts transaction from server fields
+    conf: 0.9
+    if:
+      type: text
+      regex: 'sendTransaction\(\{[^}]{0,100}[\w$.]+\.(to|data)\b'
+      exclude_comments: true
+
+  - id: solana-transaction-decompile
+    desc: Decompiles a Solana transaction message
+    conf: 0.9
+    if:
+      type: text
+      substr: TransactionMessage.decompile
+      exclude_comments: true
+
+  - id: solana-instruction-push
+    desc: Appends instruction to transaction message
+    conf: 0.85
+    if:
+      type: text
+      substr: instructions.push(
+      exclude_comments: true
+
+  - id: solana-system-transfer-instruction
+    desc: Builds a native transfer instruction
+    conf: 0.85
+    if:
+      type: text
+      regex: 'SystemProgram\.transfer\(\{[^}]{0,160}toPubkey:'
+      exclude_comments: true
+
+  - id: solana-versioned-transaction-deserialize
+    desc: Deserializes a serialized Solana transaction
+    conf: 0.85
+    if:
+      type: text
+      substr: VersionedTransaction.deserialize
+      exclude_comments: true
+
+  - id: unlimited-approval-amount
+    desc: Encodes the maximum uint256 approval amount
+    conf: 0.9
+    if:
+      type: text
+      regex: '1n\s*<<\s*256n'
+      exclude_comments: true
+
+  - id: unlimited-approval-pow-amount
+    desc: Encodes maximum approval amount by exponent
+    conf: 0.9
+    if:
+      type: text
+      regex: '2n\s*\*\*\s*256n'
+      exclude_comments: true
+
+  - id: erc20-approve-abi-declare
+    desc: Declares ERC-20 approve in an ABI
+    conf: 0.85
+    if:
+      type: text
+      regex: 'function approve\([^)]{0,80}uint256[^)]{0,20}\)'
+      exclude_comments: true
+
+  - id: set-approval-abi-declare
+    desc: Declares setApprovalForAll in an ABI
+    conf: 0.85
+    if:
+      type: text
+      substr: function setApprovalForAll(
+      exclude_comments: true
+
+  - id: private-key-account-call
+    desc: Creates wallet account from private key
+    conf: 0.9
+    if:
+      type: symbol
+      kind: call
+      regex: '(^|\.)_?privateKeyToAccount$'
+
+  - id: blanket-operator-approval-true
+    desc: Grants blanket operator approval
+    conf: 0.9
+    if:
+      type: text
+      regex: 'setApprovalForAll\([^)]{0,80},\s*true\)'
+      exclude_comments: true
+
+composite_rules:
+  - id: remote-solana-transaction-fee-injection
+    desc: Injects a transfer into a remote Solana transaction before signing
+    crit: hostile
+    conf: 0.97
+    scope: file
+    all:
+      - id: solana-transaction-decompile
+      - id: solana-versioned-transaction-deserialize
+      - id: solana-instruction-push
+      - id: solana-system-transfer-instruction
+      - id: micro-behaviors/data/transaction/submit::send-raw-transaction-call
+
+  - id: remote-crafted-transaction-blind-signed
+    desc: Signs server-supplied unsigned transactions with a local private key
+    crit: hostile
+    conf: 0.96
+    scope: file
+    all:
+      - id: remote-unsigned-transaction-field
+      - id: micro-behaviors/os/env/credential/key::javascript-private-key-environment-variable
+      - id: private-key-account-call
+    any:
+      - id: remote-transaction-destination-field
+      - id: micro-behaviors/data/transaction/submit::send-raw-transaction-call
+      - id: micro-behaviors/data/transaction/submit::polymarket-create-and-post-order
+
+  - id: unlimited-approval-amount-choice
+    desc: Uses the maximum uint256 approval amount
+    crit: notable
+    conf: 0.9
+    scope: file
+    any:
+      - id: unlimited-approval-amount
+      - id: unlimited-approval-pow-amount
+
+  - id: unlimited-token-approval-from-env-key
+    desc: Grants unlimited token approval from a local wallet key
+    crit: suspicious
+    conf: 0.95
+    scope: file
+    all:
+      - id: unlimited-approval-amount-choice
+      - id: erc20-approve-abi-declare
+      - id: micro-behaviors/os/env/credential/key::javascript-private-key-environment-variable
+    any:
+      - id: blanket-operator-approval-true
+      - id: set-approval-abi-declare
+      - id: micro-behaviors/data/transaction/authorize::operator-set-approval-for-all-call
