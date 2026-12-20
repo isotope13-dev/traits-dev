@@ -1,0 +1,1 @@
+HEADER = "Bearer ' UNION SELECT 1"
