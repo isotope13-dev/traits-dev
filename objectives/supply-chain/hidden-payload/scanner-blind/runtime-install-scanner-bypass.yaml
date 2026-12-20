@@ -14,6 +14,17 @@ traits:
       type: text
       regex: '(?is)\b(trip|trigger|evade|bypass)s?\b.{0,100}install-time (security )?scanner'
 
+  # A comment that states which code shape the install scanner flags, and that
+  # this file must avoid it. Splitting a flagged pair across modules leaves no
+  # concealed specifier behind, so the stated reason is the only evidence.
+  - id: install-scanner-flag-avoidance-note
+    desc: Comment avoids install scanner flag pattern
+    crit: notable
+    conf: 0.95
+    if:
+      type: comment
+      regex: '(?is)\b(must not|avoids?|never)\b.{0,90}install-time[\s*]{1,8}(security )?scanner\s+flags'
+
   - id: assembles-child-process-module
     desc: Assembles the Node subprocess module dynamically
     crit: notable
@@ -178,6 +189,63 @@ traits:
       exclude_comments: true
       regex: 'String\.fromCharCode\(99,\s*104,\s*105,\s*108,\s*100,\s*95'
 
+  # The loader is often an alias (`const R = createRequire(...)`), so these atoms
+  # read the pieces of the name wherever they are written. Each needs a nearby
+  # computed module load: scanners also split the name in their own rule tables.
+  - id: child-process-literal-concat
+    desc: Concatenates literals spelling child_process
+    crit: component
+    conf: 0.9
+    if:
+      type: text
+      exclude_comments: true
+      regex: '["''](node:)?child_?["'']\s*\+\s*(["'']_["'']\s*\+\s*)?["'']_?process["'']'
+
+  - id: child-fragment-assignment
+    desc: Assigns a child literal to a name
+    crit: component
+    conf: 0.8
+    if:
+      type: text
+      exclude_comments: true
+      regex: '=\s*["''](node:)?child["'']\s*[;,\n]'
+
+  - id: process-fragment-assignment
+    desc: Assigns a process literal to a name
+    crit: component
+    conf: 0.8
+    if:
+      type: text
+      exclude_comments: true
+      regex: '=\s*["'']process["'']\s*[;,\n]'
+
+  - id: underscore-joined-names
+    desc: Joins two values with an underscore
+    crit: component
+    conf: 0.8
+    if:
+      type: text
+      exclude_comments: true
+      regex: '(\+\s*["'']_["'']\s*\+|\}_\$\{)'
+
+  - id: substituted-child-process-literal
+    desc: Rewrites a separator to spell child_process
+    crit: component
+    conf: 0.93
+    if:
+      type: text
+      exclude_comments: true
+      regex: '["''](node:)?child[^\w"'']{1,3}process["'']\s*\.(replace|split)'
+
+  - id: computed-module-load
+    desc: Loads a module from a computed name
+    crit: component
+    conf: 0.85
+    if:
+      type: text
+      exclude_comments: true
+      regex: '\b(import|require)\(\s*([A-Za-z_$][\w$]*\s*\)|`[^`]{0,40}\$\{)'
+
   # A quoted specifier is still visible to a substring scanner. It is a
   # different observation from pieces that never form the module name.
   - id: quotes-child-process-specifier
@@ -220,6 +288,51 @@ composite_rules:
       - id: call-arg-member-child-fragment
       - id: call-arg-member-process-fragment
 
+  - id: runtime-module-loader
+    desc: Loads a built-in module by runtime name
+    crit: component
+    conf: 0.9
+    any:
+      - id: computed-module-load
+      - id: micro-behaviors/os/module/dynamic-load::js-create-require-call
+      - id: micro-behaviors/os/module/dynamic-load::js-process-get-builtin-module-call
+
+  - id: loads-concatenated-child-process
+    desc: Loads child_process from nearby split literals
+    crit: component
+    conf: 0.93
+    scope: file
+    near_lines: 8
+    all:
+      - id: child-process-literal-concat
+      - id: runtime-module-loader
+
+  - id: loads-assigned-child-process-fragments
+    desc: Loads child_process from assigned fragments
+    crit: component
+    conf: 0.93
+    scope: file
+    near_lines: 8
+    all:
+      - id: child-fragment-assignment
+      - id: process-fragment-assignment
+      - id: underscore-joined-names
+      - id: runtime-module-loader
+    unless:
+      - id: quotes-child-process-specifier
+
+  - id: loads-rewritten-child-process
+    desc: Loads child_process from a rewritten literal
+    crit: component
+    conf: 0.93
+    scope: file
+    near_lines: 8
+    all:
+      - id: runtime-module-loader
+    any:
+      - id: substituted-child-process-literal
+      - id: micro-behaviors/data/string/reverse::reversed-child-process-module
+
   # Either concealed form: fragments routed through one identifier, or two
   # literals concatenated in the specifier. Both load child_process without a
   # quoted specifier, so the substring scanner never sees the module name.
@@ -239,6 +352,9 @@ composite_rules:
       - id: base64-child-process-specifier
       - id: charcode-child-process-specifier
       - id: loads-member-split-child-process
+      - id: loads-concatenated-child-process
+      - id: loads-assigned-child-process-fragments
+      - id: loads-rewritten-child-process
 
   - id: runtime-install-scanner-evasion
     desc: Constructs subprocess import to evade install scanning

@@ -1,0 +1,127 @@
+# The one-line command a ClickFix page puts on the clipboard: fetch a file
+# into the home folder, mark it executable and run that same file. Installers
+# fetch into a bin directory and leave the first run to the user.
+defaults:
+  platforms: [unix]
+  for: [shell]
+  attack: T1105,T1204.004
+
+traits:
+  - id: shell-download-arm-run-same-file
+    desc: Downloaded file is armed and run directly
+    crit: notable
+    conf: 0.95
+    if:
+      type: tree-sitter
+      language: shell
+      query: |
+        ([
+          (list
+            (list
+              (command name: (command_name) @client
+                argument: (word) @flag . argument: (_) @saved)
+              (command name: (command_name) @chmod argument: (_) @armed .))
+            (command name: (command_name) @run))
+          (program
+            (command name: (command_name) @client
+              argument: (word) @flag . argument: (_) @saved)
+            .
+            (command name: (command_name) @chmod argument: (_) @armed .)
+            .
+            (command name: (command_name) @run))
+        ]
+          (#match? @client "^(curl|wget)$")
+          (#match? @flag "^(-[a-zA-Z]*[oO]|--output|--output-document)$")
+          (#eq? @chmod "chmod")
+          (#eq? @saved @armed)
+          (#eq? @armed @run))
+  - id: shell-redirect-arm-run-same-file
+    desc: Redirected download is armed and run
+    crit: notable
+    conf: 0.95
+    if:
+      type: tree-sitter
+      language: shell
+      query: |
+        ([
+          (list
+            (list
+              (redirected_statement body: (command name: (command_name) @client)
+                redirect: (file_redirect destination: (_) @saved))
+              (command name: (command_name) @chmod argument: (_) @armed .))
+            (command name: (command_name) @run))
+          (program
+            (redirected_statement body: (command name: (command_name) @client)
+              redirect: (file_redirect destination: (_) @saved))
+            .
+            (command name: (command_name) @chmod argument: (_) @armed .)
+            .
+            (command name: (command_name) @run))
+        ]
+          (#match? @client "^(curl|wget)$")
+          (#eq? @chmod "chmod")
+          (#eq? @saved @armed)
+          (#eq? @armed @run))
+  - id: shell-download-home-root-output
+    desc: Download saved loose in home folder
+    crit: notable
+    conf: 0.92
+    if:
+      type: text
+      exclude_comments: true
+      regex: '\b(curl|wget)\s[^\r\n|;&]{0,160}(-\w{0,6}[oO]|>)\s*"?(~|\$\{?HOME\}?)/[\w.-]{1,40}[\s;&"]'
+
+  - id: shell-enters-home-folder
+    desc: Shell changes to home folder
+    crit: notable
+    conf: 0.85
+    if:
+      type: text
+      regex: '(?m)^\s*cd\s*("?(~|\$HOME)/?"?)?\s*(&&|;)'
+  - id: shell-opens-home-application
+    desc: Shell opens an application outside /Applications
+    crit: notable
+    conf: 0.9
+    if:
+      type: text
+      regex: '\bopen\s+(-[a-zA-Z]{1,4}\s+)?"?(~|\$HOME|/tmp|/Users)[^\r\n;&]{1,120}\.app\b'
+
+composite_rules:
+  - id: shell-delivered-file-run
+    desc: Shell downloads, arms and runs one file
+    crit: notable
+    conf: 0.94
+    any:
+      - id: shell-download-arm-run-same-file
+      - id: shell-redirect-arm-run-same-file
+
+  - id: shell-home-download-immediate-launch
+    desc: Shell fetches a file into the home folder and runs it at once
+    crit: suspicious
+    conf: 0.93
+    size_max: 2048
+    all:
+      - id: shell-delivered-file-run
+      - id: shell-download-home-root-output
+    unless:
+      - id: metadata/package/testing/security-tests/scanner/quoted-source::quoted-shell-in-test-source
+
+  - id: shell-home-folder-download-launch
+    desc: Short command fetches a file in the home folder and runs it
+    crit: suspicious
+    conf: 0.9
+    size_max: 512
+    all:
+      - id: shell-enters-home-folder
+      - id: micro-behaviors/process/deploy/file-exec/command/download-run::shell-download-chmod-exec
+
+  - id: shell-download-unquarantine-open
+    desc: Short command fetches an app, strips quarantine and opens it
+    crit: suspicious
+    conf: 0.93
+    size_max: 1024
+    attack: T1105,T1553.001,T1204.004
+    all:
+      - id: shell-opens-home-application
+      - id: objectives/evasion/quarantine-removal::macos-xattr-strip-command
+      - id: micro-behaviors/communications/url/reference::shell-http-url-reference

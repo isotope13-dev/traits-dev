@@ -1,0 +1,121 @@
+# Windows loads a program's DLLs from its own folder first. A script that
+# copies a System32 program into a writable folder and writes a DLL there has
+# built a sideloading pair: the signed program runs the attacker's library.
+defaults:
+  platforms: [windows]
+  for: [powershell]
+  attack: T1574.001,T1036.005
+
+traits:
+  - id: batch-certutil-decode-to-dll
+    desc: Batch decodes a file into a DLL
+    for: [batch]
+    crit: notable
+    conf: 0.93
+    if:
+      type: text
+      regex: '(?i)\bcertutil(\.exe)?\s[^\r\n]{0,40}-decode(hex)?\s[^\r\n]{1,200}\.dll'
+  - id: batch-download-to-dll
+    desc: Batch downloads a DLL
+    for: [batch]
+    crit: notable
+    conf: 0.9
+    if:
+      type: text
+      regex: '(?i)\b(curl|bitsadmin|certutil)(\.exe)?\s[^\r\n]{0,200}https?://[^\r\n]{1,200}\.dll'
+  - id: source-base64-decode-text
+    desc: Source decodes Base64 data
+    for: [python, javascript, typescript, go, rust, ruby, php]
+    crit: notable
+    conf: 0.85
+    if:
+      type: text
+      exclude_comments: true
+      regex: '(?i)\b(b64decode|base64_decode|DecodeString|strict_decode64)\s*\('
+  - id: source-http-fetch-text
+    desc: Source fetches content over HTTP
+    for: [python, javascript, typescript, go, rust, ruby, php]
+    crit: notable
+    conf: 0.85
+    if:
+      type: text
+      exclude_comments: true
+      regex: '(?i)\b(urlopen|urlretrieve|requests\.get|http\.Get)\s*\('
+
+composite_rules:
+  - id: script-relocated-system-host-dll
+    desc: Script plants a DLL beside a relocated Windows program
+    crit: hostile
+    conf: 0.95
+    all:
+      - id: micro-behaviors/fs/file/copy/command::system32-file-copied-to-writable-folder
+      - id: micro-behaviors/fs/path/library::powershell-writable-folder-library-path
+    any:
+      - id: micro-behaviors/fs/write/file/full/bytes::write-all-bytes
+      - id: micro-behaviors/communications/http/download/webclient::webclient-downloadfile-call
+      - id: micro-behaviors/communications/http/download/cli/web-cmdlet::iwr-outfile-download
+      - id: micro-behaviors/data/archive/extract/zip::powershell-expand-archive
+    unless:
+      - id: metadata/installer/product/
+
+  # The same pair with every path built from .NET folder lookups.
+  - id: script-joined-relocated-host-dll
+    desc: Script decodes a DLL beside a relocated Windows program
+    crit: hostile
+    conf: 0.94
+    all:
+      - id: micro-behaviors/fs/file/copy/command::powershell-relocates-system-program
+      - id: micro-behaviors/fs/file/copy/command::powershell-joined-dll-name
+      - id: micro-behaviors/fs/write/file/full/bytes::write-all-bytes
+    any:
+      - id: micro-behaviors/data/decode/custom::powershell-keyed-byte-loop-decrypt
+      - id: micro-behaviors/data/decode/base64/call::powershell-frombase64string
+      - id: micro-behaviors/data/bitwise/xor-forms/indexed::powershell-indexed-xor-assignment
+      - id: micro-behaviors/communications/http/download/cli/web-cmdlet::iwr-outfile-download
+
+  - id: script-dotnet-relocated-host-dll
+    desc: Script delivers a DLL beside a Windows program copied through .NET
+    crit: hostile
+    conf: 0.94
+    all:
+      - id: micro-behaviors/fs/file/copy/command::dotnet-copies-system32-program
+      - id: micro-behaviors/fs/file/copy/source-destination::source-dll-file-name
+    any:
+      - id: micro-behaviors/fs/write/file/full/bytes::write-all-bytes
+      - id: micro-behaviors/communications/http/download/webclient::webclient-downloadfile-call
+      - id: micro-behaviors/communications/http/download/cli/web-cmdlet::iwr-outfile-download
+
+  - id: batch-relocates-system-program
+    desc: Batch copies a Windows program to a writable folder
+    for: [batch]
+    crit: notable
+    conf: 0.9
+    any:
+      - id: micro-behaviors/fs/file/copy/command::system32-file-copied-to-writable-folder
+      - id: micro-behaviors/fs/file/copy/command::robocopy-system32-to-writable
+
+  - id: batch-relocated-host-decoded-dll
+    desc: Batch decodes or fetches a DLL beside a relocated Windows program
+    for: [batch]
+    crit: hostile
+    conf: 0.94
+    all:
+      - id: batch-relocates-system-program
+    any:
+      - id: micro-behaviors/data/decode/to-file::certutil-decode-temp
+      - id: batch-certutil-decode-to-dll
+      - id: batch-download-to-dll
+
+  - id: source-relocated-host-decoded-dll
+    desc: Program decodes or fetches a DLL beside a relocated Windows program
+    for: [python, javascript, typescript, go, rust, ruby, php]
+    crit: hostile
+    conf: 0.93
+    all:
+      - id: micro-behaviors/fs/file/copy/source-destination::source-copies-system-program
+      - id: micro-behaviors/fs/file/copy/source-destination::source-dll-file-name
+    any:
+      - id: metadata/lang/source/syntax/call/arguments::container-literal-xor-argument-text
+      - id: micro-behaviors/data/bitwise/xor-forms/indexed::js-byte-array-xor-map
+      - id: source-base64-decode-text
+      - id: source-http-fetch-text

