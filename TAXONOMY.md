@@ -918,7 +918,11 @@ alternatives span classes.
   `ticket-forgery` covers Kerberos ticket construction and signing with forged
   or compromised authority, including Golden Tickets and RODC-key commands.
 - Under `supply-chain/trojanized`, `build-pipeline` requires a compromised build
-  and `ci-pipeline` the CI trust boundary. Under `trojanized/app`,
+  and `ci-pipeline` the CI trust boundary. Under `ci-pipeline`, `github-actions`
+  takes workflow, action, or Actions-cache evidence; `gitlab` takes GitLab CI
+  jobs and GitLab addresses; `script` takes shell, Groovy, or Python payloads
+  that run in any CI pipeline without a service-specific trigger or API. Under
+  `trojanized/app`,
   `config-injection` covers application settings surfaces, while
   `build-config-injection` covers malicious behavior placed in JavaScript build
   configuration files. Under `hidden-payload` in
