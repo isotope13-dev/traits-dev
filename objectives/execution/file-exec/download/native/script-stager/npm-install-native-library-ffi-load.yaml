@@ -1,44 +1,113 @@
 # A package whose install hook fetches a native shared library over HTTP,
 # places it in the package, and binds it into the host process through FFI.
-# Nothing checks a digest of the fetched bytes, so the consumer runs whatever
-# the release URL serves at install time, and every later require() loads it
-# into the Node process. Install-hook fetch and FFI bind sit in different
-# members of the package, so the install composite is archive-scoped.
-#
-# A package that verifies the fetched bytes with a SHA-2 digest is a bundled
-# binary installer, not an unpinned loader, and is excluded.
+# Legitimate native wrappers (such as scripal) use this pattern to fetch their
+# own tagged GitHub Releases without bundling multi-megabyte shared libraries,
+# so the base install-hook and runtime fetch-and-bind patterns are notable
+# capabilities unless unauthenticated or bypass signals accompany them.
 defaults:
   platforms: [unix, windows]
   for: [javascript, typescript]
-  attack: T1105,T1195.002
+  attack: T1105,T1129
 
 composite_rules:
   - id: npm-install-hook-native-library-ffi-load
     desc: Install hook fetches a native library that package code loads via FFI
-    crit: hostile
+    crit: notable
     conf: 0.93
+    attack: T1105,T1129,T1195.002
     scope: archive
     for: [javascript, typescript, package.json, npm, tar]
     all:
       - id: metadata/package/scripts/lifecycle::install-hooks
       - id: node-http-download-writes-file
       - id: micro-behaviors/fs/path/extension::native-library-filename
-      - id: micro-behaviors/dylib/load/binding::ffi-library-load-call
+      - id: micro-behaviors/dylib/load/binding::js-ffi-library-load
     unless:
       - id: micro-behaviors/crypto/hash/digest/sha2::node-createhash-sha256-call
       - id: micro-behaviors/crypto/hash/digest/sha2::node-createhash-sha512-call
+      - id: micro-behaviors/crypto/hash/file::hash-pinned-download-context
+
+  # When the install hook fetches the FFI library from an unpinned latest-release
+  # endpoint, over cleartext HTTP, or under a package/repository name mismatch,
+  # the consumer runs mutable or unauthenticated native bytes at install time.
+  - id: npm-install-hook-unpinned-native-ffi-load
+    desc: Install hook fetches mutable or mismatched native library for FFI load
+    crit: suspicious
+    conf: 0.91
+    attack: T1105,T1129,T1195.002
+    scope: archive
+    for: [javascript, typescript, package.json, npm, tar]
+    all:
+      - id: metadata/package/scripts/lifecycle::install-hooks
+      - id: npm-install-hook-native-library-ffi-load
+    any:
+      - id: micro-behaviors/communications/url/external/github::github-release-latest-web-url
+      - id: micro-behaviors/communications/url/external/github::github-release-api-latest
+      - id: micro-behaviors/communications/url/scheme::cleartext-http-url-code-literal
+      - id: metadata/package/repository::npm-name-repo-mismatch
+    needs: 1
+
+  # Fetching an FFI library during npm install from a raw IP literal or with TLS
+  # certificate verification disabled bypasses domain/CA authentication.
+  - id: npm-install-hook-untrusted-native-ffi-load
+    desc: Install hook fetches native library from raw IP or without TLS check for FFI
+    crit: hostile
+    conf: 0.95
+    attack: T1105,T1129,T1195.002
+    scope: archive
+    for: [javascript, typescript, package.json, npm, tar]
+    all:
+      - id: metadata/package/scripts/lifecycle::install-hooks
+      - id: npm-install-hook-native-library-ffi-load
+    any:
+      - id: micro-behaviors/communications/ip/literal::external-ipv4-url-script
+      - id: micro-behaviors/communications/tls/verify/disable/setting::reject-unauthorized-false
+      - id: micro-behaviors/communications/tls/verify/disable/environment::node-tls-verification-env-disable-outside-tests
+    needs: 1
 
   # Runtime variant: the same fetch-and-bind inside one file, with no install
-  # hook. A first-run downloader can be legitimate, so this stays suspicious.
+  # hook. A first-run downloader without a digest check is notable on its own,
+  # suspicious over cleartext or latest-release URLs, and hostile on raw IP or
+  # disabled TLS verification.
   - id: js-download-native-library-ffi-load
     desc: JavaScript downloads a native library file and binds it through FFI
-    crit: suspicious
+    crit: notable
     conf: 0.85
     scope: file
+    near_bytes: 16384
     all:
       - id: node-http-download-writes-file
       - id: micro-behaviors/fs/path/extension::native-library-filename
-      - id: micro-behaviors/dylib/load/binding::ffi-library-load-call
+      - id: micro-behaviors/dylib/load/binding::js-ffi-library-load
     unless:
       - id: micro-behaviors/crypto/hash/digest/sha2::node-createhash-sha256-call
       - id: micro-behaviors/crypto/hash/digest/sha2::node-createhash-sha512-call
+      - id: micro-behaviors/crypto/hash/file::hash-pinned-download-context
+
+  - id: js-unpinned-download-native-library-ffi-load
+    desc: JavaScript fetches unpinned or cleartext native library and binds via FFI
+    crit: suspicious
+    conf: 0.89
+    scope: file
+    all:
+      - id: js-download-native-library-ffi-load
+      - id: micro-behaviors/dylib/load/binding::js-ffi-library-load
+    any:
+      - id: micro-behaviors/communications/url/external/github::github-release-latest-web-url
+      - id: micro-behaviors/communications/url/external/github::github-release-api-latest
+      - id: micro-behaviors/communications/url/scheme::cleartext-http-url-code-literal
+    needs: 1
+
+  - id: js-untrusted-download-native-library-ffi-load
+    desc: JavaScript fetches native library from raw IP or without TLS check for FFI
+    crit: hostile
+    conf: 0.94
+    scope: file
+    all:
+      - id: js-download-native-library-ffi-load
+      - id: micro-behaviors/dylib/load/binding::js-ffi-library-load
+    any:
+      - id: micro-behaviors/communications/ip/literal::external-ipv4-url-script
+      - id: micro-behaviors/communications/tls/verify/disable/setting::reject-unauthorized-false
+      - id: micro-behaviors/communications/tls/verify/disable/environment::node-tls-verification-env-disable-outside-tests
+    needs: 1

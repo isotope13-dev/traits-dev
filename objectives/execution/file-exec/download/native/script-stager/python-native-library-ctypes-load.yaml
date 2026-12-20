@@ -1,26 +1,77 @@
 # Runtime variant of the native-library fetch-and-bind stager, in Python: one
-# module urlretrieves a shared library, saves it under a fixed name, and loads
-# it with ctypes. A first-run downloader can be legitimate, so this stays
-# suspicious. The install-time PyPI form is in
-# objectives/execution/trigger/package/build.
+# module fetches a shared library over HTTP, writes it to disk, and loads it
+# with ctypes. Legitimate scientific and hardware wrappers can fetch a prebuilt
+# library on first run, so the unverified base capability is notable, cleartext
+# or latest-release fetches are suspicious, and raw-IP or TLS-bypassed fetches
+# are hostile.
 defaults:
   platforms: [unix, windows]
   for: [python]
   attack: T1105,T1129
 
 composite_rules:
+  - id: python-http-native-download-sink
+    desc: Python downloads HTTP content to disk
+    crit: notable
+    conf: 0.88
+    scope: file
+    any:
+      - id: micro-behaviors/communications/http/lib/urllib::urlretrieve-call-name
+      - id: micro-behaviors/communications/http/lib/urllib::urllib-download-to-binary-output
+      - id: micro-behaviors/fs/write/file/response-body::python-write-response-content
+      - id: micro-behaviors/fs/write/file/response-body::python-write-response-body-path
+      - id: micro-behaviors/data/stream/transfer::python-response-read-to-write
+
+  - id: python-any-ctypes-library-load
+    desc: Python loads a shared library with ctypes
+    crit: notable
+    conf: 0.9
+    scope: file
+    any:
+      - id: micro-behaviors/dylib/load/runtime::ctypes-cdll
+      - id: micro-behaviors/dylib/load/ffi::python-ctypes-windll-load
+      - id: micro-behaviors/dylib/load/ffi::python-ctypes-dll-load
+
   - id: python-download-native-library-ctypes-load
     desc: Python downloads a native library file and loads it with ctypes
-    crit: suspicious
-    conf: 0.85
+    crit: notable
+    conf: 0.86
     scope: file
+    near_bytes: 16384
     all:
-      - id: micro-behaviors/communications/http/lib/urllib::urlretrieve-call-name
+      - id: python-http-native-download-sink
       - id: micro-behaviors/fs/path/extension::native-library-filename
-    any:
-      - id: micro-behaviors/dylib/load/runtime::ctypes-cdll-dot
-      - id: micro-behaviors/dylib/load/runtime::ctypes-cdll-loadlibrary
-    needs: 1
+      - id: python-any-ctypes-library-load
     unless:
       - id: micro-behaviors/crypto/hash/digest/sha2::python-sha256-hexdigest
       - id: micro-behaviors/crypto/hash/digest/sha2::python-sha512-hexdigest
+      - id: micro-behaviors/crypto/hash/file::hash-pinned-download-context
+
+  - id: python-unpinned-download-native-library-ctypes-load
+    desc: Python fetches unpinned or cleartext native library and loads via ctypes
+    crit: suspicious
+    conf: 0.89
+    scope: file
+    all:
+      - id: python-download-native-library-ctypes-load
+      - id: python-any-ctypes-library-load
+    any:
+      - id: micro-behaviors/communications/url/external/github::github-release-latest-web-url
+      - id: micro-behaviors/communications/url/external/github::github-release-api-latest
+      - id: micro-behaviors/communications/url/scheme::python-cleartext-http-url-literal
+    needs: 1
+
+  - id: python-untrusted-download-native-library-ctypes-load
+    desc: Python fetches native library from raw IP or without TLS check for ctypes
+    crit: hostile
+    conf: 0.94
+    scope: file
+    all:
+      - id: python-download-native-library-ctypes-load
+      - id: python-any-ctypes-library-load
+    any:
+      - id: micro-behaviors/communications/ip/literal::external-ipv4-url-script
+      - id: micro-behaviors/communications/tls/verify/disable/setting::requests-verify-false
+      - id: micro-behaviors/communications/tls/verify/disable/setting::unverified-ssl-context
+      - id: micro-behaviors/communications/tls/verify/disable/setting::verify-mode-none
+    needs: 1

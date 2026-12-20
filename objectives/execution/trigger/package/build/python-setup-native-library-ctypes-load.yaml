@@ -1,9 +1,8 @@
 # A PyPI build that fetches a native library while `pip install` runs setup.py
-# and binds it into the interpreter with ctypes. The bytes are not checked
-# against a digest, so the installer runs whatever the URL serves. The setup.py
-# and the ctypes bind can sit in different members of an sdist or wheel, so the
-# composite is archive-scoped. The npm analog is
-# objectives/execution/file-exec/download/native/script-stager.
+# and binds it into the interpreter with ctypes. Legitimate wrappers sometimes
+# download prebuilt C libraries from tagged HTTPS releases during setup, so the
+# base pattern is notable, unpinned/cleartext fetches are suspicious, and raw-IP
+# or TLS-bypassed fetches are hostile.
 defaults:
   platforms: [unix, windows]
   for: [python]
@@ -11,19 +10,48 @@ defaults:
 
 composite_rules:
   - id: pypi-setup-native-library-ctypes-load
-    desc: PyPI setup.py fetches a native library that ctypes loads at build
-    crit: hostile
+    desc: PyPI setup.py fetches a native library that package code loads with ctypes
+    crit: notable
     conf: 0.92
     scope: archive
-    for: [python, tar, zip]
+    for: [python, tar, zip, python-sdist, whl]
     all:
       - id: metadata/build/pip::root-setup-py
-      - id: micro-behaviors/communications/http/lib/urllib::urlretrieve-call-name
+      - id: objectives/execution/file-exec/download/native/script-stager::python-http-native-download-sink
       - id: micro-behaviors/fs/path/extension::native-library-filename
-    any:
-      - id: micro-behaviors/dylib/load/runtime::ctypes-cdll-dot
-      - id: micro-behaviors/dylib/load/runtime::ctypes-cdll-loadlibrary
-    needs: 1
+      - id: objectives/execution/file-exec/download/native/script-stager::python-any-ctypes-library-load
     unless:
       - id: micro-behaviors/crypto/hash/digest/sha2::python-sha256-hexdigest
       - id: micro-behaviors/crypto/hash/digest/sha2::python-sha512-hexdigest
+      - id: micro-behaviors/crypto/hash/file::hash-pinned-download-context
+
+  - id: pypi-setup-unpinned-native-library-ctypes-load
+    desc: PyPI setup.py fetches mutable or cleartext native library for ctypes load
+    crit: suspicious
+    conf: 0.91
+    scope: archive
+    for: [python, tar, zip, python-sdist, whl]
+    all:
+      - id: metadata/build/pip::root-setup-py
+      - id: pypi-setup-native-library-ctypes-load
+    any:
+      - id: micro-behaviors/communications/url/external/github::github-release-latest-web-url
+      - id: micro-behaviors/communications/url/external/github::github-release-api-latest
+      - id: micro-behaviors/communications/url/scheme::python-cleartext-http-url-literal
+    needs: 1
+
+  - id: pypi-setup-untrusted-native-library-ctypes-load
+    desc: PyPI setup.py fetches native library from raw IP or without TLS check
+    crit: hostile
+    conf: 0.95
+    scope: archive
+    for: [python, tar, zip, python-sdist, whl]
+    all:
+      - id: metadata/build/pip::root-setup-py
+      - id: pypi-setup-native-library-ctypes-load
+    any:
+      - id: micro-behaviors/communications/ip/literal::external-ipv4-url-script
+      - id: micro-behaviors/communications/tls/verify/disable/setting::requests-verify-false
+      - id: micro-behaviors/communications/tls/verify/disable/setting::unverified-ssl-context
+      - id: micro-behaviors/communications/tls/verify/disable/setting::verify-mode-none
+    needs: 1
