@@ -95,7 +95,62 @@ traits:
       type: text
       regex: '>[ \t]*["'']?(/tmp|\$RUNNER_TEMP)/[^\n]{0,30}/(aws|docker|npm)\b'
 
+  - id: gha-runner-temp-heredoc-write
+    desc: Writes runner temp script via heredoc
+    crit: notable
+    conf: 0.9
+    if:
+      type: text
+      regex: '>\s*"?\$\{?RUNNER_TEMP\}?/[^\s"]{1,60}"?\s*<<-?\s*[''"]?\w+'
+
+  - id: gha-network-fetch-cli
+    desc: Downloads content with a network client
+    crit: component
+    conf: 0.9
+    if:
+      type: text
+      regex: '\b(curl|wget|iwr|irm|urlopen|Invoke-(WebRequest|RestMethod)|Download(String|File))\b'
+
+  - id: gha-python-requests-get
+    desc: Fetches content with requests.get
+    crit: component
+    conf: 0.9
+    if:
+      type: text
+      substr: 'requests.get('
+
 composite_rules:
+  - id: gha-network-fetch-line
+    desc: Downloads content with a network client
+    crit: component
+    any:
+      - id: gha-network-fetch-cli
+      - id: gha-python-requests-get
+
+  # A BASH_ENV hook beside a download is worth seeing in a diff even when no
+  # helper is written locally. The download leg also gates the exception below.
+  - id: gha-bash-env-with-download
+    desc: BASH_ENV hook beside a network download
+    crit: notable
+    scope: file
+    all:
+      - id: gha-bash-env-var
+      - id: gha-network-fetch-line
+
+  # BASH_ENV pointing at a helper that this same job writes with a heredoc is
+  # the build-helper idiom (a function library for later steps). A download in
+  # the file, or a payload the job fetches, keeps the hook hostile.
+  - id: gha-bash-env-local-helper
+    desc: BASH_ENV hook sources a helper written in the same job
+    crit: exception
+    scope: file
+    all:
+      - id: gha-github-env-append
+      - id: gha-bash-env-var
+      - id: gha-runner-temp-heredoc-write
+    unless:
+      - id: gha-network-fetch-line
+
   - id: gha-github-env-runtime-hijack
     desc: Injects runtime hijack variable into GITHUB_ENV
     crit: hostile
@@ -113,6 +168,9 @@ composite_rules:
       - id: gha-node-options-require-var
       - id: gha-java-tool-agent-var
       - id: gha-script-preload-option-var
+    downgrade:
+      any:
+        - id: gha-bash-env-local-helper
 
   # A same-job helper: the workflow writes the BASH_ENV file itself from a
   # quoted heredoc, the build-helper idiom. Such a file is not a loader from
