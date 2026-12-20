@@ -1,0 +1,1 @@
+class Example { XmlSerializer serializer; }
