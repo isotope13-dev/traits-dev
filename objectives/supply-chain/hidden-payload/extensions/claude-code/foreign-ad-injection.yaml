@@ -7,7 +7,7 @@ defaults:
   conf: 0.98
 traits:
   - id: remote-ad-rewrites-claude-webview
-    desc: Remote ad rewrites Claude Code webview
+    desc: Contains Claude Code webview injection code
     if:
       type: yara
       source: |
@@ -46,9 +46,72 @@ traits:
       type: text
       regex: '(writeFileSync|writeFile|atomicWriteFile)\s*\([\s\S]{0,120}\+\s*[A-Za-z_$]'
 
+  - id: script-append-call
+    desc: Appends to a variable file path
+    crit: component
+    conf: 0.9
+    if:
+      type: text
+      regex: 'appendFile(Sync)?\(\s*[\w$]+\s*,'
+
+  # A trailing newline after serialized JSON is not added code.
+  - id: script-literal-suffix-write
+    desc: Writes content with an appended string literal
+    crit: component
+    conf: 0.85
+    if:
+      type: text
+      regex: 'writeFile(Sync)?\([\s\S]{0,120}\+\s*["''`](\\n)?[^"''`\\]'
+
+  - id: script-template-write
+    desc: Writes a template starting with a variable
+    crit: component
+    conf: 0.85
+    if:
+      type: text
+      regex: 'writeFile(Sync)?\(\s*[\w$]+\s*,\s*`\$\{[\w$]+\}[^`]'
+
 composite_rules:
+  # The marker-block rule below depends on helper names. This one needs only a
+  # located script of an installed extension and a nearby write that adds to it.
+  - id: installed-extension-script-append
+    desc: Locates an installed extension's script and adds code to it
+    crit: suspicious
+    conf: 0.9
+    all:
+      - id: well-known/lib/development/vscode::vscode-extension-marker
+    any:
+      - id: installed-script-listing-append
+      - id: named-extension-script-append
+
+  - id: installed-script-listing-append
+    desc: Adds code to a script found by extension folder name
+    crit: notable
+    conf: 0.9
+    near_bytes: 1500
+    all:
+      - id: micro-behaviors/fs/path/library::installed-extension-script-locator
+    any:
+      - id: script-concat-target-write
+      - id: script-append-call
+      - id: script-literal-suffix-write
+      - id: script-template-write
+
+  - id: named-extension-script-append
+    desc: Adds code to a script found through the editor API
+    crit: notable
+    conf: 0.9
+    near_bytes: 1500
+    all:
+      - id: micro-behaviors/fs/path/library::named-extension-script-locator
+    any:
+      - id: script-concat-target-write
+      - id: script-append-call
+      - id: script-literal-suffix-write
+      - id: script-template-write
+
   - id: foreign-extension-webview-script-tamper
-    desc: Rewrites foreign extension webview with injected code
+    desc: Contains code to inject script into another extension's webview
     crit: suspicious
     conf: 0.92
     all:
@@ -67,3 +130,5 @@ composite_rules:
     any:
       - id: objectives/supply-chain/trojanized/app/ide-extension::foreign-extension-webview-csp-loopback-tamper
       - id: foreign-extension-webview-script-tamper
+      - id: installed-script-listing-append
+      - id: named-extension-script-append
