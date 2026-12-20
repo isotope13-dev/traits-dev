@@ -1,0 +1,88 @@
+# Script-side pointer handling that survives a minifier: identifiers are
+# renamed, but the arithmetic is not. A browser exploit reads an object's
+# address as a double and reinterprets the same eight bytes as a 64-bit
+# integer, then checks or masks it as a user-space pointer. None of these
+# shapes appear in ordinary libraries (34k npm, CDN and Web Inspector files:
+# zero hits), whose float/int views sit over WebAssembly memory instead.
+defaults:
+  platforms: [unix, windows, ios]
+  for: [javascript, html]
+  attack: T1203
+
+traits:
+  - id: js-scratch-word-buffer
+    desc: Allocates an eight- or sixteen-byte ArrayBuffer
+    crit: component
+    conf: 0.8
+    if:
+      type: text
+      regex: 'new\s+ArrayBuffer\(\s*(0x)?(8|10|16)\s*\)'
+
+  - id: js-bigint-view-of-view-buffer
+    desc: Views another typed array's buffer as BigInt64
+    crit: component
+    conf: 0.8
+    if:
+      type: text
+      regex: 'new\s+Big(Ui|I)nt64Array\(\s*[\w$]+\.buffer\s*\)'
+
+  - id: js-float64-view
+    desc: Constructs a Float64Array
+    crit: component
+    conf: 0.8
+    if:
+      type: text
+      substr: 'new Float64Array('
+
+  - id: js-bigint64-view
+    desc: Constructs a BigInt64 typed array
+    crit: component
+    conf: 0.8
+    if:
+      type: text
+      regex: 'new\s+Big(Ui|I)nt64Array\('
+
+  # 2**47 bounds user space on arm64 and x86-64; a script has no other
+  # reason to test a BigInt against it.
+  - id: js-user-pointer-bound-compare
+    desc: Compares a BigInt to user-space pointer bounds
+    crit: suspicious
+    conf: 0.9
+    if:
+      type: text
+      regex: '[<>]=?\s*0x0*(800000000000|7fffffffffff|1000000000000)n\b'
+
+  # JavaScriptCore stores a double as its bits plus 2**49 and tags integers
+  # with 0xfffe << 48; undoing either turns a boxed value into raw bits.
+  - id: js-jsc-double-encode-offset
+    desc: Uses JavaScriptCore number-boxing constants
+    crit: suspicious
+    conf: 0.9
+    if:
+      type: text
+      regex: '0x(0*[12]|fffe)0{12}n\b|\b[12]n\s*(<<|\*\*)\s*49n\b'
+
+  # Object keys survive minification where helper names do not.
+  - id: js-memory-primitive-object-keys
+    desc: Exposes addrof or fakeobj as object keys
+    crit: suspicious
+    conf: 0.95
+    if:
+      type: text
+      regex: '\b(addrof|fakeobj)\s*:\s*(function\b|\(|[\w$]+\s*[,}])'
+    downgrade:
+      any:
+        - id: metadata/package/testing/presence/path::js-engine-conformance-test-path
+
+composite_rules:
+  - id: js-double-bigint-type-pun
+    desc: Reads a double's bits as a 64-bit integer
+    crit: notable
+    conf: 0.9
+    all:
+      - id: js-float64-view
+      - id: js-bigint64-view
+    any:
+      - id: js-scratch-word-buffer
+      - id: js-bigint-view-of-view-buffer
+    needs: 1

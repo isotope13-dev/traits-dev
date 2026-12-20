@@ -1,0 +1,69 @@
+# A script that saves a download and hands a DLL held in a variable to
+# rundll32, then hides the launch: a hidden window, a scheduled task, or a WMI
+# process create that detaches it from the script. Paladin Loader's servd.ps1
+# (Dec 2026) used WMI; the same three steps survive a swap to Start-Process,
+# schtasks, or an -EncodedCommand wrapper. Installers that need a DLL entry
+# point call system DLLs (setupapi, shell32) from System32, not a file the
+# script just downloaded, and they do not hide the window doing it.
+defaults:
+  platforms: [windows]
+  attack: T1218.011,T1105
+
+traits:
+  - id: powershell-rundll32-variable-dll-export
+    desc: PowerShell rundll32 runs a variable-path DLL
+    crit: notable
+    conf: 0.9
+    for: [powershell]
+    if:
+      type: text
+      regex: '(?i)rundll32[^\r\n$]{0,30}\$[\w:{}]{1,40}[^\r\n,]{0,60},\s*#?\w{1,40}'
+      not: [system32, syswow64, windir, systemroot]
+
+  - id: batch-rundll32-variable-dll-export
+    desc: Batch rundll32 runs a variable-path DLL
+    crit: notable
+    conf: 0.9
+    for: [batch]
+    if:
+      type: text
+      regex: '(?i)rundll32[^\r\n%]{0,20}%\w{1,30}%[^\r\n,]{0,80},\s*#?\w{1,40}'
+      not: [system32, syswow64, windir, systemroot]
+
+composite_rules:
+  - id: rundll32-variable-dll-export
+    desc: Script runs a variable-path DLL via rundll32
+    crit: notable
+    conf: 0.9
+    for: [powershell, batch]
+    any:
+      - id: powershell-rundll32-variable-dll-export
+      - id: batch-rundll32-variable-dll-export
+
+  - id: concealed-script-launch
+    desc: Hidden-window, scheduled-task or WMI launch
+    crit: component
+    conf: 0.9
+    for: [powershell, batch]
+    any:
+      - id: micro-behaviors/process/create/hidden/window-control::start-process-windowstyle-hidden
+      - id: micro-behaviors/process/create/hidden/window-control::powershell-hidden-argument-launch
+      - id: micro-behaviors/os/autorun/task-registration::direct-schtasks-create-command
+      - id: micro-behaviors/os/autorun/task-registration::schtasks-create-cmd
+      - id: objectives/execution/wmi/mixed::wmi-process-spawn
+
+  - id: fetched-dll-rundll32-concealed-launch
+    desc: Script downloads a DLL and hides its rundll32 launch
+    crit: hostile
+    conf: 0.94
+    for: [powershell, batch]
+    attack: T1218.011,T1105,T1564.003
+    ref: sha256:d2a442be9df41be25b2b471719568e22043d91c04720d1f2de8b7e2747743e80
+    near_lines: 20
+    all:
+      - id: objectives/execution/file-exec/download/interpreter/executable::windows-script-fetch-to-file
+      - id: rundll32-variable-dll-export
+      - id: concealed-script-launch
+    unless:
+      - id: micro-behaviors/crypto/verify::powershell-sha256-mismatch-aborts
+      - id: micro-behaviors/os/package-manager/verify::powershell-microsoft-signed-installer-guard

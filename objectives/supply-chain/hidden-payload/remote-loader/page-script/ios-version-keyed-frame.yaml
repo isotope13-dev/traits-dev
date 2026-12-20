@@ -1,0 +1,75 @@
+# The selection step of an iOS exploit kit: on iOS only, the page opens an
+# invisible frame and tells the server which iOS version it is talking to,
+# so the server can answer with the chain for that version. Benign iOS
+# frames (app deep links, cookie sync) neither hide behind an iOS gate with
+# an http page nor put the OS version in the frame URL.
+defaults:
+  platforms: [unix, windows, ios]
+  for: [javascript]
+  attack: T1189
+
+traits:
+  # `?vm=" + m[1] + "." + m[2]`: a major.minor pair from regex groups
+  # becomes a query value.
+  - id: url-query-major-minor-version
+    desc: Puts a major.minor version in a query
+    crit: notable
+    conf: 0.9
+    if:
+      type: text
+      regex: '[?&]\w{1,12}=.\s*\+\s*\(?[^;\n]{0,12}\[[0-2]\]\s*\+\s*.\.["'']\s*\+'
+
+composite_rules:
+  - id: script-frame-creation
+    desc: Script creates an iframe element
+    crit: component
+    conf: 0.9
+    any:
+      - id: micro-behaviors/ui/window/dom/create::iframe-create
+      - id: objectives/anti-static/obfuscation/reflection/encoded::js-base64-dom-api-name
+
+  - id: invisible-frame-style
+    desc: Element is styled invisible or off-screen
+    crit: component
+    conf: 0.9
+    any:
+      - id: micro-behaviors/ui/window/visibility::hidden-iframe
+      - id: micro-behaviors/ui/window/visibility::offscreen-negative-offset-style
+      - id: micro-behaviors/ui/window/style::zero-size-element-style
+      - id: micro-behaviors/ui/window/style::css-one-pixel-dimension
+
+  - id: ios-only-concealed-frame
+    desc: iOS-only script opens an invisible frame
+    crit: suspicious
+    conf: 0.85
+    # Bundles carry unrelated iOS checks and cookie-sync frames in separate
+    # modules; the gate has to sit with the frame it guards.
+    near_bytes: 1500
+    all:
+      - id: script-frame-creation
+      - id: invisible-frame-style
+    any:
+      - id: objectives/command-and-control/beacon/tracking::ios-only-ua-early-return
+      - id: micro-behaviors/communications/http/user-agent::ios-device-useragent-regex-test
+      - id: micro-behaviors/os/sysinfo/platform/browser::ios-device-capability-check
+    needs: 1
+    unless:
+      - id: micro-behaviors/communications/url/scheme::custom-scheme-frame-source
+
+  # Hostile on its own (reviewed): the harmful step, choosing an exploit
+  # chain for the visitor's iOS version, is the matcher itself.
+  - id: ios-version-keyed-concealed-frame
+    desc: Invisible frame reports iOS version to its server
+    crit: hostile
+    conf: 0.98
+    near_bytes: 1500
+    all:
+      - id: script-frame-creation
+      - id: invisible-frame-style
+      - id: url-query-major-minor-version
+    any:
+      - id: micro-behaviors/os/sysinfo/platform/version::ios-underscore-version-regex
+      - id: micro-behaviors/os/sysinfo/platform/version::ios-short-version-capture-regex
+    needs: 1
+    unless:
+      - id: micro-behaviors/communications/url/scheme::custom-scheme-frame-source
