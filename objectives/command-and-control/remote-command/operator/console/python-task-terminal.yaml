@@ -1,38 +1,65 @@
-# Python remote terminal over a token-authenticated task service. The client
-# opens a task with an HTTP POST, puts the local tty in raw mode, and streams
-# the remote PTY output from a follow route. A generic task API client has the
-# POST and follow legs but not the raw terminal.
+# A terminal client posts input and follows output with a bearer token.
+# Resuming an existing task needs both routes but does not create a task.
 defaults:
   for: [python]
   platforms: [unix, windows]
-  attack: T1059,T1071.001
-  mbc: B0030
 
 traits:
   - id: python-task-terminal-start
-    desc: Opens remote terminal task via HTTP POST
-    crit: notable
+    desc: Requests creation of a remote terminal
+    crit: suspicious
     conf: 0.94
     if:
-      type: text
-      substr: 'request("POST", "/v1/tasks"'
+      type: symbol
+      kind: call
+      regex: '(^|\.)request$'
+      args:
+        - {index: 0, exact: POST}
+        - {index: 1, exact: /v1/tasks}
+        - index: 2
+          from: {field: action, whole_value: '^terminal$'}
 
   - id: python-task-follow-stream
-    desc: Streams task output from follow route
+    desc: Requests updates for an existing task
     crit: notable
     conf: 0.94
     if:
-      type: text
-      regex: '/v1/tasks/\{[^}"]{1,40}\}/follow'
+      type: symbol
+      kind: call
+      regex: '(^|\.)request$'
+      args:
+        - {index: 0, exact: GET}
+        - {index: 1, regex: '^/v1/tasks/\{[^}]{1,40}\}/follow$'}
+
+  - id: python-task-input-post
+    desc: Posts to the task input endpoint
+    crit: notable
+    conf: 0.94
+    if:
+      type: symbol
+      kind: call
+      regex: '(^|\.)request$'
+      arg:
+        index: 1
+        from: {value: '/v1/tasks/'}
+      args:
+        - {index: 0, exact: POST}
+        - index: 1
+          from: {value: '/input$'}
 
 composite_rules:
   - id: remote-terminal-task-relay
-    desc: Python relays a remote terminal task over HTTP
+    desc: Exchanges remote terminal input and output over HTTP with bearer auth
     crit: hostile
     conf: 0.95
+    attack: T1059,T1071.001
+    mbc: B0030
     scope: file
     all:
-      - id: python-task-terminal-start
+      - id: python-task-input-post
       - id: python-task-follow-stream
-      - id: micro-behaviors/os/console/control::tty-set-raw-mode
       - id: micro-behaviors/communications/http/authorization-header/bearer::bearer-prefix
+      - id: micro-behaviors/communications/http/authorization-header/access::authorization-header-map-entry
+    any:
+      - id: micro-behaviors/os/console/control::tty-set-raw-mode
+      - id: micro-behaviors/os/console/control::python-set-console-mode
