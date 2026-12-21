@@ -14,9 +14,28 @@ traits:
     if:
       type: symbol
       kind: call
-      regex: '(^|/)cat$'
+      regex: '(^|/)(cat|head|grep)$'
       arg:
         name_regex: '^/etc/masldap/[^\s]{1,120}$'
+
+  - id: micollab-ldap-config-copy
+    desc: Copies or transforms MiCollab LDAP config
+    if:
+      type: symbol
+      kind: call
+      regex: '(^|/)(cp|tar|sed)$'
+      arg:
+        name_regex: '^/etc/masldap/[^\s]{1,120}$'
+
+  - id: micollab-esmith-mas-config-read
+    desc: Reads MiCollab or AWV configuration path
+    crit: notable
+    if:
+      type: symbol
+      kind: call
+      regex: '(^|/)(cat|head|grep)$'
+      arg:
+        name_regex: '^(/home/e-smith/(db|mas)/|/usr/awc/conf/)'
 
   - id: micollab-auth-table-query
     desc: Queries MiCollab stored authentication records
@@ -24,13 +43,17 @@ traits:
       type: symbol
       kind: call
       regex: '(^|/)psql$'
-      args:
-        - index: 0
-          name: -d
-        - index: 2
-          name: -c
-        - index: 3
-          regex: '(?i)^SELECT\s+\*\s+FROM\s+sdsccschema\.gdm_user_authentication\b'
+      arg:
+        regex: '(?i)\bSELECT\s+(\*|[a-z0-9_, ]{1,48})\s+FROM\s+sdsccschema\.gdm_user_authentication\b'
+
+  - id: micollab-msvc-auth-table-query
+    desc: Queries MiCollab user passcode table
+    if:
+      type: symbol
+      kind: call
+      regex: '(^|/)psql$'
+      arg:
+        regex: '(?i)\bSELECT\s+(\*|[a-z0-9_, ]{1,40})\s+FROM\s+macschema\.msvc_userauth'
 
   - id: micollab-auth-table-su-query
     desc: Queries MiCollab authentication through su
@@ -38,11 +61,17 @@ traits:
       type: symbol
       kind: call
       regex: '(^|/)su$'
-      args:
-        - index: 2
-          name: -c
-        - index: 3
-          regex: '(?i)^psql\b.{0,100}\bSELECT\s+\*\s+FROM\s+sdsccschema\.gdm_user_authentication\b'
+      arg:
+        regex: '(?i)\bpsql\b.{0,80}\bSELECT\s+(\*|[a-z0-9_, ]{1,40})\s+FROM\s+sdsccschema\.gdm_user_auth'
+
+  - id: micollab-msvc-auth-table-su-query
+    desc: Queries MiCollab passcodes through su
+    if:
+      type: symbol
+      kind: call
+      regex: '(^|/)su$'
+      arg:
+        regex: '(?i)\bpsql\b.{0,80}\bSELECT\s+(\*|[a-z0-9_, ]{1,40})\s+FROM\s+macschema\.msvc_userauth'
 
   - id: micollab-slides-artifact-path
     desc: References AWV slides directory on MiCollab
@@ -52,6 +81,17 @@ traits:
       substr: /home/e-smith/awc/slides/
 
 composite_rules:
+  - id: micollab-credential-source
+    desc: Acquires MiCollab LDAP secrets or auth table
+    crit: component
+    any:
+      - id: micollab-ldap-config-read
+      - id: micollab-ldap-config-copy
+      - id: micollab-auth-table-query
+      - id: micollab-msvc-auth-table-query
+      - id: micollab-auth-table-su-query
+      - id: micollab-msvc-auth-table-su-query
+
   - id: micollab-stored-auth-exfil
     desc: MiCollab credential query with archive creation and upload
     crit: hostile
@@ -63,17 +103,33 @@ composite_rules:
       - id: micro-behaviors/communications/http/upload/cli::curl-data-binary-file-body
     any:
       - id: micollab-auth-table-query
+      - id: micollab-msvc-auth-table-query
       - id: micollab-auth-table-su-query
+      - id: micollab-msvc-auth-table-su-query
 
   - id: micollab-ldap-asrep-attack-chain
-    desc: Reads MiCollab LDAP secrets then AS-REP harvest
+    desc: Acquires MiCollab credentials then AS-REP harvests
     crit: hostile
     conf: 0.97
     attack: T1558.004,T1552.001
     near_lines: 40
     all:
-      - id: micollab-ldap-config-read
-      - id: objectives/credential-access/cracking/password/kerberos::python-impacket-asrep-request
+      - id: micollab-credential-source
+      - id: objectives/credential-access/cracking/password/kerberos::impacket-asrep-roast-call
+
+  - id: micollab-passcode-ldap-bind-spray
+    desc: Queries MiCollab auth tables then tests LDAP binds
+    crit: hostile
+    conf: 0.96
+    attack: T1110.001,T1078
+    near_lines: 30
+    all:
+      - id: micro-behaviors/os/security/directory-service/query::openldap-cli-credential-bind
+    any:
+      - id: micollab-auth-table-query
+      - id: micollab-msvc-auth-table-query
+      - id: micollab-auth-table-su-query
+      - id: micollab-msvc-auth-table-su-query
 
   - id: micollab-chisel-slides-tunnel
     desc: Starts chisel client logging under AWV slides
