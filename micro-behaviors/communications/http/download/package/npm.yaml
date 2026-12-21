@@ -18,7 +18,8 @@ traits:
       type: value
       path: 'scripts[*]'
       # prebuild-install honours the same `binary.host` field node-pre-gyp does.
-      regex: '(^|[;&|]{1,2})\s*(node-pre-gyp\s+install|prebuild-install)(\s|$)'
+      # Allow an explicit node path prefix and a node-pre-gyp/bin path.
+      regex: '(?m)(^|[;&|(])\s*(node\s+)?((\S*/)?node-pre-gyp(/\S+)?\s+install\b|prebuild-install\b)'
   # A hook can hide the installer behind `node install.js`, which spawns the
   # node-pre-gyp entry point itself (fsevents 1.2.x).
   - id: js-spawns-node-pre-gyp
@@ -29,7 +30,7 @@ traits:
     if:
       type: symbol
       kind: call
-      regex: '(^|\.)(spawn|exec(File)?)(Sync)?$'
+      regex: '(^|\.)(spawn|exec(File)?|fork)(Sync)?$'
       arg:
         index: 0
         from:
@@ -37,6 +38,7 @@ traits:
           literal: '^node-pre-gyp(/bin/node-pre-gyp)?$'
   # Older fsevents install helpers spawn the command name rather than resolving
   # the bundled entry point (1.0.18 prerelease and 1.1.0 through 1.1.2).
+  # Also match exec/execSync command strings and explicit node invocations.
   - id: js-spawns-node-pre-gyp-command
     desc: Executes the node-pre-gyp command
     conf: 0.95
@@ -45,7 +47,45 @@ traits:
     if:
       type: symbol
       kind: call
-      regex: '(^|\.)(spawn|exec(File)?)(Sync)?$'
+      regex: '(^|\.)(spawn|exec(File)?|fork)(Sync)?$'
+      arg:
+        index: 0
+        regex: '(?i)^(node\s+)?(\S*/)?node-pre-gyp(/bin/node-pre-gyp)?(\s+install\b.*)?$'
+  # prebuild-install is the modern fsevents/bignum downloader and honours the
+  # same package.json binary.host field as node-pre-gyp.
+  - id: js-spawns-prebuild-install
+    desc: Executes the prebuild-install installer
+    conf: 0.95
+    for: [javascript]
+    size_max: 20000
+    if:
+      type: symbol
+      kind: call
+      regex: '(^|\.)(spawn|exec(File)?|fork)(Sync)?$'
+      arg:
+        index: 0
+        regex: '(?i)^(node\s+)?(\S*/)?prebuild-install(\s+.*)?$'
+  # Shell install helpers can hide the same download behind renames such as
+  # `sh install.sh`; match only command position, not echo/output text.
+  - id: shell-runs-node-pre-gyp-install
+    desc: Shell script runs prebuilt binary installer
+    conf: 0.95
+    for: [shell]
+    size_max: 20000
+    if:
+      type: text
+      regex: '(?m)(^|[;&|(])\s*(node\s+)?((\S*/)?node-pre-gyp(/\S+)?\s+install\b|prebuild-install\b)'
+  # Handles install helpers that run the resolved entry through process.execPath,
+  # where the installer path is the second spawn argument instead of argv[0].
+  - id: js-resolves-node-pre-gyp-entry
+    desc: Resolves node-pre-gyp entry point path
+    conf: 0.95
+    for: [javascript]
+    size_max: 20000
+    if:
+      type: symbol
+      kind: call
+      exact: require.resolve
       arg:
         index: 0
         regex: '^node-pre-gyp(/bin/node-pre-gyp)?$'
@@ -62,3 +102,12 @@ composite_rules:
     any:
       - id: micro-behaviors/communications/http/curl/command::npm-script-curl-http-url
       - id: npm-script-wget-download
+  - id: js-execpath-runs-node-pre-gyp
+    desc: Node execPath runs resolved node-pre-gyp entry
+    conf: 0.95
+    for: [javascript]
+    scope: file
+    near_lines: 8
+    all:
+      - id: js-resolves-node-pre-gyp-entry
+      - id: micro-behaviors/process/interpreter/node::spawn-current-runtime-process
