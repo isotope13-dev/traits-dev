@@ -1,0 +1,79 @@
+# Exponential XML general-entity expansion ("Billion Laughs" / XEE): an
+# internal DTD defines inline general entities whose replacement text repeats
+# earlier general-entity references (`&ent0;&ent0;...`), or source code
+# programmatically builds a DOCTYPE whose entities repeat general-entity
+# references in a loop. Suspicious accommodates parser rejection tests and
+# assessment payload generators while highlighting the parser-exhaustion shape.
+defaults:
+  platforms: [unix, windows]
+  for: [scripts, source, xml, html]
+  crit: suspicious
+  conf: 0.94
+  attack: T1499.004
+
+traits:
+  # Bind repeated general-entity expansion input to an actual Rust #[test]
+  # function, and cap literal occurrences at one so a production payload
+  # elsewhere in the file cannot borrow the single-test-input exemption.
+  - id: rust-one-repeated-entity-literal
+    desc: Rust has one repeated entity literal
+    for: [rust]
+    crit: notable
+    attack: none
+    count_max: 1
+    if:
+      type: literal
+      regex: '<!ENTITY\s+[\w.:-]+\s+["''](&[\w.:-]+;){5,}'
+
+  - id: rust-test-function-repeated-entity-input
+    desc: Rust test holds repeated entity input
+    for: [rust]
+    crit: notable
+    attack: none
+    if:
+      type: tree-sitter
+      language: rust
+      query: |
+        (
+          (attribute_item (attribute) @attr)
+          . (function_item
+            body: (block) @body)
+          (#eq? @attr "test")
+          (#match? @body "<!ENTITY\\s+[\\w.:-]+\\s+[\"''](&[\\w.:-]+;){5,}")
+        )
+
+composite_rules:
+  - id: rust-single-repeated-entity-test-input
+    desc: Sole repeated entity literal is in a Rust test
+    for: [rust]
+    crit: exception
+    attack: none
+    all:
+      - id: rust-test-function-repeated-entity-input
+      - id: rust-one-repeated-entity-literal
+
+  - id: xml-doctype-internal-subset-or-builder
+    desc: XML DOCTYPE internal subset or builder template
+    crit: component
+    any:
+      - id: micro-behaviors/data/format/xml::doctype-internal-subset
+      - id: micro-behaviors/data/format/xml::doctype-template-open
+    unless:
+      - id: objectives/execution/exploit/xxe::xxe-source-documentation-or-corpus-context
+
+  - id: xml-entity-expansion-dos
+    desc: XML internal DTD builds repeated entity expansion bomb
+    scope: file
+    near_bytes: 4096
+    all:
+      - id: xml-doctype-internal-subset-or-builder
+    any:
+      - id: micro-behaviors/data/format/xml::entity-repeated-general-references
+      - id: micro-behaviors/data/format/xml::repeated-general-entity-call-builder
+    unless:
+      - id: objectives/execution/exploit/xxe::xxe-refusal-harness-context
+    downgrade:
+      any:
+        - id: metadata/path/dir/name::test-directory-component
+        - id: metadata/package/testing/harness/fixture/test-case::pytest-loopback-xml-flag-harness
+        - id: rust-single-repeated-entity-test-input
