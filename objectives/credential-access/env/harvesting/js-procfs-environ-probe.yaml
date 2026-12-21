@@ -1,0 +1,56 @@
+# Script-side counterpart of github-blob-path.yaml. A page asks a file-read
+# endpoint for the server's procfs environment, then forwards the answer to a
+# raw external IP by navigating the window. The procfs query is the probe and
+# the redirect is the hand-off; neither leg is hostile alone (a readme quotes
+# procfs paths, a link builder may use an IP literal).
+defaults:
+  platforms: [unix, windows]
+  for: [javascript, typescript]
+  attack: T1552.001,T1041
+  mbc: E1552,E1041
+
+composite_rules:
+  - id: js-procfs-environ-path
+    desc: JavaScript names a procfs environment path
+    crit: notable
+    scope: file
+    any:
+      - id: micro-behaviors/os/env/read/process::js-cross-proc-environ-reference
+      - id: micro-behaviors/fs/proc/info/path::js-procfs-self-environ-path
+
+  - id: js-fetch-procfs-environ-query
+    desc: JavaScript fetch targets a procfs environment path
+    crit: suspicious
+    conf: 0.95
+    scope: file
+    near_bytes: 256
+    all:
+      - id: micro-behaviors/communications/http/request/client/call::js-fetch-call
+      - id: js-procfs-environ-path
+    # A fetch to a loopback service is a local readiness or health probe, not
+    # a hand-off off the host. The procfs read in the same file is the only
+    # other leg, so the probe alone does not carry the environment anywhere.
+    unless:
+      - id: micro-behaviors/communications/http/request/client/target::js-fetch-loopback-health-probe
+
+  - id: js-redirect-external-encoded-data
+    desc: JavaScript navigates to an encoded public IP URL
+    crit: notable
+    conf: 0.9
+    scope: file
+    near_bytes: 512
+    all:
+      - id: micro-behaviors/ui/window/navigation/location::top-location-assignment
+      - id: micro-behaviors/communications/ip/literal::public-or-shared-ipv4-http-url
+      - id: micro-behaviors/data/encode/url::encode-uri-component-call
+
+  - id: js-procfs-environ-exfil
+    desc: Script pulls procfs environment and redirects it to a remote IP
+    crit: hostile
+    conf: 0.96
+    scope: file
+    near_bytes: 1024
+    all:
+      - id: js-fetch-procfs-environ-query
+      - id: js-redirect-external-encoded-data
+      - id: micro-behaviors/communications/http/client/response-body::response-json-no-argument-call
