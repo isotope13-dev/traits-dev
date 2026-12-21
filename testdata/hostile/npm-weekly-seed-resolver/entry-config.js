@@ -1,0 +1,1 @@
+window.__ENTRY__ = {"homeUrl":"https://example.test","seedParts":["075baa7","eeceaad","7"],"channel":"npm","mainHostEntryUrl":"https://cdn.jsdelivr.net/npm/example-lumen-web@1.0.0/oqji1d/example.json","weeksBack":52};
