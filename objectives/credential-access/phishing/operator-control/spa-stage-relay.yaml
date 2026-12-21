@@ -1,0 +1,111 @@
+# Server-driven multi-stage phishing state routers and client-side retry-block
+# caches used by PhaaS SPA kits to steer victims through account, password,
+# and MFA steps while coercing re-entry on rejected attempts.
+defaults:
+  platforms: [windows, unix]
+  for: [javascript, typescript, html]
+  attack: T1056.002,T1111,T1566.002
+  mbc: B0030
+
+traits:
+  - id: phishing-stage-password-token
+    desc: Phishing stage token for password entry
+    crit: notable
+    conf: 0.9
+    if:
+      type: text
+      regex: '\b(inputPassword|inputNewPassword|authPassword|INPUT_PASSWORD)\b'
+
+  - id: phishing-stage-mfa-token
+    desc: Phishing stage token for MFA code entry
+    crit: notable
+    conf: 0.9
+    if:
+      type: text
+      regex: '\b(inputSmsCode|inputEmalCode|inputEmailCode|inputAPP)\b'
+
+  - id: phishing-stage-account-token
+    desc: Phishing stage account or gate token
+    crit: notable
+    conf: 0.88
+    if:
+      type: text
+      regex: '\b(inputAccount|forceCode|inputWhatsapp|securityCheck)\b'
+
+  - id: phishing-source-domain-header
+    desc: Phishing tracking header for source domain
+    crit: notable
+    conf: 0.92
+    if:
+      type: text
+      regex: '["'']website-request-source-domain["'']'
+
+  - id: bilingual-password-error-check
+    desc: Bilingual English/Chinese password error check
+    crit: suspicious
+    conf: 0.96
+    if:
+      type: text
+      regex: '["''](wrong|invalid)\s+password["''][\s\S]{0,160}(密码错误|密码不正确|密码有误)'
+
+  - id: js-record-failure-call
+    desc: Calls local failure-recording helper
+    crit: notable
+    conf: 0.8
+    if:
+      type: text
+      regex: '\.recordFailure\s*\('
+
+  - id: js-is-blocked-call
+    desc: Calls local retry-block check helper
+    crit: notable
+    conf: 0.8
+    if:
+      type: text
+      regex: '\.isBlocked\s*\('
+
+composite_rules:
+  - id: phishing-multi-stage-action-map
+    desc: Maps multi-stage credential and MFA phishing steps
+    crit: suspicious
+    conf: 0.96
+    near_bytes: 2500
+    needs: 2
+    any:
+      - id: phishing-stage-password-token
+      - id: phishing-stage-mfa-token
+      - id: phishing-stage-account-token
+
+  - id: client-side-attempt-block-cache
+    desc: Caches failed attempts locally to force retries
+    crit: notable
+    conf: 0.88
+    all:
+      - id: js-record-failure-call
+      - id: js-is-blocked-call
+
+  - id: phaas-spa-stage-router-with-cloaking
+    desc: Multi-stage phishing SPA router with domain tracking or redirect
+    crit: hostile
+    conf: 0.98
+    all:
+      - id: phishing-multi-stage-action-map
+    any:
+      - id: phishing-source-domain-header
+      - id: micro-behaviors/ui/window/navigation/location::browser-location-assign
+      - id: micro-behaviors/communications/http/post/call::spa-api-post-call
+    needs: 2
+
+  - id: spa-credential-retry-block-control
+    desc: Coerces credential or MFA retries via local block cache and API POST
+    crit: hostile
+    conf: 0.97
+    all:
+      - id: client-side-attempt-block-cache
+      - id: micro-behaviors/communications/http/post/call::spa-api-post-call
+      - id: objectives/credential-access/phishing/html-brand/login-page::js-hash-query-victim-param
+    any:
+      - id: bilingual-password-error-check
+      - id: micro-behaviors/ui/controls/credential::js-password-autocomplete-prop
+      - id: micro-behaviors/ui/window/otp-field::js-one-time-code-autocomplete-prop
+      - id: micro-behaviors/ui/window/notify::password-incorrect-feedback
