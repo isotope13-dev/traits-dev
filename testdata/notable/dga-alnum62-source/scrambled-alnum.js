@@ -1,0 +1,1 @@
+const alphabet = "krHo3vw8gICpENuzDLe5smABqhYJ1ixOX6tdQFM9yjRK2abSV7fnPZ4lWG0cTU";
