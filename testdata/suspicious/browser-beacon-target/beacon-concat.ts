@@ -1,0 +1,1 @@
+const endpoint = 'https://' + 'telemetry.example.net' + '/report'; const metadata = {ua: navigator.userAgent, origin: location.origin}; window.navigator.sendBeacon(endpoint, JSON.stringify(metadata));
