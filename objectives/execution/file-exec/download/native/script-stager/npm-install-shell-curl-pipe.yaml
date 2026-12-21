@@ -3,12 +3,24 @@ defaults:
   for: [package.json, npm, tar, zip, javascript, typescript]
   attack: T1105,T1195.002
 
+traits:
+  # The PowerShell download-into-evaluation rules read only PowerShell, batch
+  # and VBS sources. A Node install hook carries the same cradle inside a JS
+  # string literal, so this leg reads the JavaScript that spawns it.
+  - id: js-powershell-remote-pipe-eval
+    desc: Remote download piped to PowerShell iex
+    crit: notable
+    conf: 0.9
+    for: [javascript, typescript]
+    if:
+      type: text
+      regex: '(?i)\b(irm|iwr|Invoke-(Rest|Web)\w*)\b[^\r\n|''"]{0,120}\|\s*(iex|Invoke-Expression)\b'
+      exclude_comments: true
+
 composite_rules:
   # The install hook is declared in the manifest, while the pipeline often
   # sits in the helper script the hook runs. Scope the join to the archive so
-  # both members count together. The Windows counterpart reuses the existing
-  # PowerShell download-into-evaluation findings instead of restating their
-  # regexes: irm/Invoke-RestMethod and iwr/Invoke-WebRequest piped to iex.
+  # both members count together.
   # Require the pipeline to live in a local hook script. A package can ship a
   # postinstall hook for its own platform check and an unrelated runtime
   # installer (for example, a browser backend bootstrap) elsewhere in the
@@ -25,11 +37,31 @@ composite_rules:
       - id: metadata/path/base/package-hook::node-install-hook-basename
       - id: metadata/package/files/included/path::npm-package-scripts-member
 
+  # Windows form of the same hook. The canonical Bun and uv PowerShell
+  # bootstraps are vendor installers, so they stand down as they do in the
+  # PowerShell rules.
+  - id: npm-hook-powershell-remote-pipe
+    desc: Hook script pipes a remote download into PowerShell iex
+    crit: suspicious
+    conf: 0.9
+    scope: file
+    for: [javascript, typescript]
+    all:
+      - id: js-powershell-remote-pipe-eval
+    any:
+      - id: metadata/path/base/package-hook::node-install-hook-basename
+      - id: metadata/package/files/included/path::npm-package-scripts-member
+    unless:
+      - id: micro-behaviors/os/package-manager/install::bun-powershell-piped-installer-command
+      - id: well-known/tool/packaging/uv::uv-powershell-piped-installer-command
+
   - id: npm-install-remote-script-pipe
-    desc: Install hook runs a remote download piped into a shell
+    desc: Install hook runs a remote download piped into a shell or PowerShell
     crit: suspicious
     conf: 0.9
     scope: archive
     all:
       - id: metadata/package/scripts/lifecycle::install-hooks
+    any:
       - id: npm-hook-script-remote-shell-pipe
+      - id: npm-hook-powershell-remote-pipe
