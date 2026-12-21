@@ -1,0 +1,184 @@
+# Data-driven PLC tag-target manifests (JSON/YAML) and attack bundles.
+#
+# Low-sophistication ICS malware such as TURNTAG separates a generic CIP/Logix
+# read/write engine from a structured JSON/YAML target manifest carrying target
+# controller IPs, PLC tag types (TIMER, DINT, BOOL, REAL), and destructive
+# values (DINT-max timer presets, disabled alarms, forced shutdown bypasses,
+# and out-of-range setpoints).
+# ATT&CK for ICS: T0831, T0836, T0838, T0855, T0878, T0883
+defaults:
+  for: [json, yaml]
+  platforms: [windows, linux, macos]
+  crit: component
+  conf: 0.93
+
+traits:
+  - id: manifest-plc-tag-type
+    desc: Declares PLC Logix tag data type
+    if:
+      type: text
+      regex: '(?i)["'']?type["'']?\s*:\s*["'']?(TIMER|DINT|SINT|LINT|BOOL|REAL|COUNTER)["'']?\b'
+
+  - id: manifest-plc-timer-pre-tag
+    desc: References Logix timer or status member
+    if:
+      type: text
+      regex: '(?i)["''][\w.]{1,48}\.(PRE|ACC|EN|DN)["'']'
+
+  - id: manifest-target-ip-field
+    desc: Declares target IPv4 address field
+    if:
+      type: text
+      regex: '(?i)["'']?(ip|host|plc_?ip|target_?ip)["'']?\s*:\s*["'']?\d{1,3}(\.\d{1,3}){3}["'']?'
+
+  - id: manifest-external-ipv4-targets
+    desc: Lists multiple external IPv4 targets
+    conf: 0.95
+    count_min: 2
+    if:
+      type: text
+      regex: '(\b(?:[1-9][0-9]{0,2})(?:\.[0-9]{1,3}){3}\b)'
+      is: external_ip
+    not:
+      - regex: '^192\.0\.2\.'
+      - regex: '^198\.51\.100\.'
+      - regex: '^203\.0\.113\.'
+      - regex: '^198\.1[89]\.'
+      - regex: '^8\.8\.[84]\.[84]$'
+      - exact: 1.1.1.1
+      - exact: 1.0.0.1
+      - exact: 9.9.9.9
+
+  - id: manifest-timer-type-max
+    desc: Sets TIMER tag to DINT maximum
+    conf: 0.96
+    if:
+      type: text
+      regex: '(?is)["'']?TIMER["'']?[^\{\}]{0,120}\b(2147483647|0x7fffffff)\b'
+
+  - id: manifest-delay-name-max
+    desc: Sets timer delay tag to DINT maximum
+    conf: 0.96
+    if:
+      type: text
+      regex: '(?is)(timer|delay|watchdog|timeout)[\w.]{0,20}["'']?[^\{\}]{0,120}\b2147483647\b'
+
+  - id: manifest-alarm-obj-disable
+    desc: Disables PLC alarm tag object
+    conf: 0.95
+    if:
+      type: text
+      regex: '(?is)(alarm|warn|notif\w*|safety)[_-]?(enable|en)[^{}]{0,90}value["'']?\s*:\s*(0|false)\b'
+
+  - id: manifest-alarm-kv-disable
+    desc: Disables PLC alarm key-value entry
+    conf: 0.95
+    if:
+      type: text
+      regex: '(?i)(alarm|warn|notif\w*|safety)[_-]?(enable|en|active)["'']?\s*:\s*(0|false)\b'
+
+  - id: manifest-shutdown-bypass-obj
+    desc: Forces shutdown or trip bypass object
+    conf: 0.96
+    if:
+      type: text
+      regex: '(?is)(shutdown|esd|trip|fault)[_-]?(bypass|override)[^{}]{0,90}value["'']?\s*:\s*(1|true)\b'
+
+  - id: manifest-safety-bypass-obj
+    desc: Forces safety or alarm bypass object
+    conf: 0.96
+    if:
+      type: text
+      regex: '(?is)(safety|alarm|interlock)[_-]?(bypass|inhibit)[^{}]{0,90}value["'']?\s*:\s*(1|true)\b'
+
+  - id: manifest-bypass-kv-enable
+    desc: Forces PLC safety bypass key-value
+    conf: 0.96
+    if:
+      type: text
+      regex: '(?i)(shutdown|esd|trip|fault|safety)[_-]?(bypass|override|inhibit)["'']?\s*:\s*(1|true)\b'
+
+  - id: manifest-extreme-setpoint
+    desc: Sets PLC setpoint to extreme value
+    conf: 0.93
+    if:
+      type: text
+      regex: '(?is)(setpoint|_sp|high_?limit|pressure|dose)[^{}]{0,90}value["'']?\s*:\s*[1-9]\d{4,}'
+
+composite_rules:
+  - id: manifest-timer-dint-max
+    desc: Sets PLC timer to DINT maximum
+    crit: component
+    conf: 0.96
+    any:
+      - id: manifest-timer-type-max
+      - id: manifest-delay-name-max
+
+  - id: manifest-alarm-disable
+    desc: Disables PLC alarm or notify tag
+    crit: component
+    conf: 0.95
+    any:
+      - id: manifest-alarm-obj-disable
+      - id: manifest-alarm-kv-disable
+
+  - id: manifest-safety-bypass-enable
+    desc: Forces PLC safety bypass enabled
+    crit: component
+    conf: 0.96
+    any:
+      - id: manifest-shutdown-bypass-obj
+      - id: manifest-safety-bypass-obj
+      - id: manifest-bypass-kv-enable
+
+  - id: plc-tag-manifest-schema
+    desc: Structured PLC tag target manifest
+    crit: component
+    conf: 0.94
+    all:
+      - id: manifest-target-ip-field
+    any:
+      - id: manifest-plc-tag-type
+      - id: manifest-plc-timer-pre-tag
+
+  - id: plc-tag-manifest-external-targets
+    desc: PLC tag manifest targets external IPs
+    crit: notable
+    conf: 0.95
+    all:
+      - id: plc-tag-manifest-schema
+      - id: manifest-external-ipv4-targets
+
+  - id: plc-tag-manifest-safety-tamper
+    desc: PLC tag manifest tampers with safety tags
+    crit: suspicious
+    conf: 0.96
+    attack: T0836
+    all:
+      - id: plc-tag-manifest-schema
+    needs: 2
+    any:
+      - id: manifest-timer-dint-max
+      - id: manifest-alarm-disable
+      - id: manifest-safety-bypass-enable
+      - id: manifest-extreme-setpoint
+
+  - id: plc-tag-manifest-multi-external-attack
+    desc: Multi-target external PLC sabotage manifest
+    crit: hostile
+    conf: 0.98
+    attack: T0831
+    all:
+      - id: plc-tag-manifest-safety-tamper
+      - id: plc-tag-manifest-external-targets
+
+  - id: plc-tag-writer-with-destructive-manifest
+    desc: Archive pairs CIP writer with tamper manifest
+    crit: hostile
+    conf: 0.99
+    attack: T0831
+    scope: archive
+    for: [zip, tar, python, json, yaml]
+    all:
+      - id: micro-behaviors/communications/ethernet-ip::cip-tag-write-call
+      - id: plc-tag-manifest-safety-tamper

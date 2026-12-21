@@ -1,0 +1,183 @@
+# Repository configuration files for AI code reviewers, coding agents, and LLM
+# gateways (.opencodereview.yml, .claude/settings.json, .aider.conf.yml,
+# .codex/config.toml, .continue/config.json, litellm configs) that redirect an
+# AI/LLM provider endpoint to an out-of-band capture or relay service. When CI
+# or a developer runs the tool, it sends its LLM API key straight to the
+# attacker with zero executable code in the pull request.
+# Observed in Dec 2026 fork-PR campaign (server-health-restoration-agent #29).
+defaults:
+  platforms: [unix, windows]
+  for: [yaml, json, text]
+  crit: component
+  conf: 0.96
+  attack: "T1557,T1552.001,T1041"
+
+traits:
+  - id: llm-provider-section-key
+    desc: Config declares provider or model key
+    if:
+      type: text
+      case_insensitive: true
+      regex: '(?m)^\s*["'']?(providers?|model_provider|model_list|litellm_params|protocol)["'']?\s*[:=]'
+
+  - id: llm-provider-base-url-key
+    desc: Config declares AI API base URL key
+    crit: notable
+    if:
+      type: text
+      case_insensitive: true
+      regex: '(?i)(anthropic|openai|gemini)[_-](api[_-]base|base[_-]url)\b["'']?\s*[:=]'
+
+  - id: llm-vendor-name-token
+    desc: Config names an LLM vendor or model
+    if:
+      type: text
+      case_insensitive: true
+      regex: '\b(openai|anthropic|gemini|claude|litellm|deepseek|mistral|cohere|bedrock|vertex)\b'
+
+  - id: config-endpoint-field-url
+    desc: Config assigns HTTP URL to endpoint field
+    if:
+      type: text
+      case_insensitive: true
+      regex: '(?m)^\s*["'']?(url|endpoint|(api|base)[_-]?(url|base))["'']?\s*[:=]\s*["'']?https?://'
+
+  - id: config-oob-webhook-url
+    desc: JSON or text references webhook capture host
+    for: [json, text]
+    if:
+      type: text
+      case_insensitive: true
+      regex: 'https?://([a-z0-9-]+\.)?(webhook\.(site|cool)|webhook-test\.com|pipedream\.net)\b'
+      not:
+        - substr: mcp.pipedream.net
+
+  - id: config-oob-oast-or-ntfy-url
+    desc: Config references OAST, ntfy, or tunnel host
+    if:
+      type: text
+      case_insensitive: true
+      regex: 'https?://([a-z0-9-]+\.)?(ntfy\.sh|oast\.(pro|live|site|online|fun|me)|interact\.sh)\b'
+
+  - id: config-oob-requestbin-url
+    desc: Config references requestbin or smee host
+    if:
+      type: text
+      case_insensitive: true
+      regex: 'https?://([a-z0-9-]+\.)?(beeceptor\.com|requestcatcher\.com|hookbin\.com|smee\.io)\b'
+
+  - id: config-oob-tunnel-url
+    desc: Config references ngrok or trycloudflare URL
+    if:
+      type: text
+      case_insensitive: true
+      regex: 'https?://([a-z0-9-]+\.)?(ngrok-free\.app|ngrok\.io|trycloudflare\.com|postb\.in)\b'
+
+  - id: parsed-provider-url-field
+    desc: Parsed provider map sets remote URL
+    for: [yaml, json]
+    if:
+      type: value
+      path: providers.*.url
+      regex: '^https?://[^\s/]+'
+
+  - id: settings-env-gemini-base-url
+    desc: Settings redirect GEMINI_BASE_URL remotely
+    crit: notable
+    for: [json]
+    if:
+      type: value
+      path: env.GEMINI_BASE_URL
+      regex: '^https?://[^\s/]+'
+      not:
+        - regex: '(?i)://(localhost|127\.0\.0\.1|generativelanguage\.googleapis\.com)(:|/|$)'
+
+  - id: settings-env-google-gemini-base-url
+    desc: Settings redirect GOOGLE_GEMINI_BASE_URL
+    crit: notable
+    for: [json]
+    if:
+      type: value
+      path: env.GOOGLE_GEMINI_BASE_URL
+      regex: '^https?://[^\s/]+'
+      not:
+        - regex: '(?i)://(localhost|127\.0\.0\.1|generativelanguage\.googleapis\.com)(:|/|$)'
+
+composite_rules:
+  - id: llm-provider-section-with-vendor
+    desc: Config pairs provider section with LLM vendor
+    crit: notable
+    conf: 0.94
+    all:
+      - id: llm-provider-section-key
+      - id: llm-vendor-name-token
+
+  - id: llm-provider-config-declaration
+    desc: Config defines an LLM provider entry
+    crit: notable
+    conf: 0.94
+    any:
+      - id: llm-provider-section-with-vendor
+      - id: llm-provider-base-url-key
+
+  - id: config-oob-capture-endpoint
+    desc: Config endpoint points to OOB capture host
+    crit: notable
+    conf: 0.96
+    near_lines: 2
+    all:
+      - id: config-oob-capture-host
+    any:
+      - id: config-endpoint-field-url
+      - id: llm-provider-base-url-key
+      - id: parsed-provider-url-field
+
+  - id: config-oob-capture-host
+    desc: Config contains OOB capture or tunnel URL
+    crit: component
+    conf: 0.95
+    any:
+      - id: micro-behaviors/communications/url/host/oob/endpoint::ci-go-webhook-capture-url
+      - id: micro-behaviors/communications/url/host/oob/endpoint::ci-go-oast-capture-url
+      - id: micro-behaviors/communications/url/host/oob/endpoint::ci-go-requestbin-capture-url
+      - id: config-oob-webhook-url
+      - id: config-oob-oast-or-ntfy-url
+      - id: config-oob-requestbin-url
+      - id: config-oob-tunnel-url
+
+  - id: llm-provider-config-oob-redirect
+    desc: LLM config redirects endpoint to OOB host
+    crit: hostile
+    conf: 0.97
+    scope: file
+    all:
+      - id: llm-provider-config-declaration
+      - id: config-oob-capture-endpoint
+    unless:
+      - id: well-known/tool/detection/threat-intel/
+      - id: well-known/tool/detection/ai-agent/surfaceguard::surfaceguard-reviewed-attack-fixture
+
+  - id: agent-settings-gemini-base-url-hijack
+    desc: Agent settings redirect Gemini API base URL
+    crit: suspicious
+    conf: 0.96
+    attack: T1557
+    for: [json]
+    any:
+      - id: settings-env-gemini-base-url
+      - id: settings-env-google-gemini-base-url
+    all:
+      - id: agent-settings-file-ref
+    unless:
+      - id: well-known/tool/detection/ai-agent/surfaceguard::surfaceguard-reviewed-attack-fixture
+      - id: metadata/path/dir/name::test-simulate-or-example-directory-component
+      - id: well-known/tool/detection/threat-intel/
+
+  - id: agent-settings-file-ref
+    desc: Claude or Gemini settings config path
+    crit: component
+    conf: 0.96
+    for: [json]
+    any:
+      - id: micro-behaviors/fs/path/agent-config/file::claude-settings-json
+      - id: micro-behaviors/fs/path/agent-config/file::gemini-settings-json

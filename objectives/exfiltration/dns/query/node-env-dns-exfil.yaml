@@ -1,0 +1,88 @@
+# Generic DNS exfiltration of full serialized process environment in Node.js
+# and Python without relying on campaign-specific variable names or OAST hosts.
+defaults:
+  platforms: [unix, windows]
+  attack: "T1048.003,T1552.001"
+
+traits:
+  - id: node-dns-resolve-call
+    desc: Calls Node dns.resolve or dns.promises API
+    crit: notable
+    conf: 0.9
+    for: [javascript, typescript]
+    if:
+      type: text
+      regex: '\bdns(\.promises)?\.(resolve(Txt|4|6|Cname|Mx|Any)?|lookup)\s*\('
+
+  - id: python-hex-encode-call
+    desc: Calls Python bytes.hex or binascii.hexlify
+    crit: notable
+    conf: 0.9
+    for: [python]
+    if:
+      type: text
+      regex: '(\.hex\(\)|binascii\.hexlify\()'
+
+  - id: python-dns-query-call
+    desc: Resolves hostname via socket or dnspython
+    crit: notable
+    conf: 0.9
+    for: [python]
+    if:
+      type: text
+      regex: '\b(socket\.(getaddrinfo|gethostbyname)|dns\.resolver\.(resolve|query))\s*\('
+
+composite_rules:
+  - id: node-dns-exfil-api
+    desc: Calls Node DNS lookup or resolve API
+    crit: notable
+    conf: 0.9
+    for: [javascript, typescript]
+    any:
+      - id: micro-behaviors/communications/dns/txt::resolve-txt
+      - id: micro-behaviors/communications/dns/resolver/invocation::dns-lookup-variable-or-expression
+      - id: node-dns-resolve-call
+
+  - id: node-env-dns-encoding
+    desc: Encodes buffer to hex or Base64 for DNS
+    crit: notable
+    conf: 0.9
+    for: [javascript, typescript]
+    any:
+      - id: micro-behaviors/data/encode/hex::js-to-string-hex
+      - id: micro-behaviors/data/encode/base64/primitive::buffer-base64-conversion
+
+  - id: node-encoded-env-dns-exfil
+    desc: Sends encoded process env via DNS queries
+    crit: hostile
+    conf: 0.96
+    for: [javascript, typescript]
+    near_lines: 40
+    all:
+      - id: micro-behaviors/data/serialize/json/argument::process-env-json-stringify
+      - id: node-env-dns-encoding
+      - id: node-dns-exfil-api
+    unless:
+      - id: metadata/path/dir/name::test-directory-component
+
+  - id: python-env-dns-encoding
+    desc: Encodes Python data to hex or Base64
+    crit: notable
+    conf: 0.9
+    for: [python]
+    any:
+      - id: python-hex-encode-call
+      - id: micro-behaviors/os/env/output::python-b64-json-encode
+
+  - id: python-encoded-env-dns-exfil
+    desc: Sends encoded Python env via DNS queries
+    crit: hostile
+    conf: 0.96
+    for: [python]
+    near_lines: 40
+    all:
+      - id: objectives/exfiltration/stealer/environment/current-process/selected-value::python-env-snapshot-for-stage
+      - id: python-env-dns-encoding
+      - id: python-dns-query-call
+    unless:
+      - id: metadata/package/testing/presence/harness/aggregate::verified-python-test-file

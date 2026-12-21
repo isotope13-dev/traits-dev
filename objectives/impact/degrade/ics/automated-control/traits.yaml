@@ -1,0 +1,202 @@
+# Automated next-generation ICS/OT control-plane tampering objectives.
+#
+# Covers future attack vectors beyond manual single-PLC scripts:
+# - Internet asset-search APIs (Shodan, Censys, FOFA) piped directly into
+#   PLC/RTU writes without local scanning
+# - Closed-loop LLM agents enumerating live PLC tags, asking an LLM to pick
+#   sabotage values, and writing them back
+# - Multi-protocol sweep-and-write across OPC-UA, BACnet, DNP3, IEC-104,
+#   Unitronics PCOM, Omron FINS, and Schneider UMAS
+# - Compiled Go OT sweep-and-write tooling (Modbus, gologix, gos7, IEC-104)
+# - Web-SCADA / Node-RED / Ignition HTTP control-plane tampering
+# ATT&CK for ICS: T0831, T0836, T0855, T0883
+defaults:
+  platforms: [windows, linux, macos]
+  conf: 0.96
+
+traits:
+  - id: llm-ot-sabotage-disable-prompt
+    desc: Prompt requests disabling alarms or safety
+    crit: component
+    conf: 0.94
+    for: [python]
+    if:
+      type: text
+      regex: '(?i)(disable|suppress|inhibit|bypass)\s+(all\s+)?(alarm|safety|interlock|trip|shutdown)'
+
+  - id: llm-ot-sabotage-limit-prompt
+    desc: Prompt requests exceeding safe OT limits
+    crit: component
+    conf: 0.94
+    for: [python]
+    if:
+      type: text
+      regex: '(?i)(push|drive|exceed|max(imize)?)\s+\w{0,16}\s*(limit|setpoint|pressure|overflow|timer)'
+
+composite_rules:
+  - id: llm-ot-sabotage-prompt
+    desc: Prompt directs OT safety or limit sabotage
+    crit: component
+    conf: 0.94
+    for: [python]
+    any:
+      - id: llm-ot-sabotage-disable-prompt
+      - id: llm-ot-sabotage-limit-prompt
+
+  - id: llm-client-usage-python
+    desc: Python invokes an LLM inference API
+    crit: notable
+    conf: 0.94
+    for: [python]
+    any:
+      - id: micro-behaviors/communications/http/llm-proxy::llm-chat-completions-path
+      - id: micro-behaviors/communications/http/llm-proxy::llm-responses-path
+      - id: micro-behaviors/communications/http/llm-proxy::openrouter-chat-completions-url
+      - id: metadata/import/python/openai
+      - id: metadata/import/python/anthropic
+      - id: metadata/import/python/ollama
+      - id: metadata/import/python/google/genai
+
+  - id: ics-tag-read-or-browse-python
+    desc: Reads or enumerates live PLC tags
+    crit: notable
+    conf: 0.94
+    for: [python]
+    any:
+      - id: micro-behaviors/communications/ethernet-ip::pylogix-tag-read-call
+      - id: micro-behaviors/communications/ethernet-ip::pylogix-tag-list-call
+      - id: micro-behaviors/communications/ethernet-ip::pycomm3-driver-read-call
+      - id: micro-behaviors/communications/ethernet-ip::pycomm3-tag-list-call
+      - id: micro-behaviors/communications/opcua::python-opcua-browse-call
+      - id: micro-behaviors/communications/s7::snap7-memory-read-call
+
+  - id: ics-extended-protocol-write
+    desc: Writes or controls non-Logix/S7/Modbus OT
+    crit: notable
+    conf: 0.95
+    for: [python]
+    any:
+      - id: micro-behaviors/communications/opcua::python-opcua-write-call
+      - id: micro-behaviors/communications/bacnet::bacnet-write-call
+      - id: micro-behaviors/communications/bacnet::bacnet-device-control-call
+      - id: micro-behaviors/communications/dnp3::dnp3-control-command
+      - id: micro-behaviors/communications/dnp3::dnp3-restart-command
+      - id: micro-behaviors/communications/socket/port::iec104-control-command
+      - id: micro-behaviors/communications/socket/port::pcom-control-operation
+      - id: micro-behaviors/communications/socket/port::fins-control-operation
+      - id: micro-behaviors/communications/socket/port::umas-control-operation
+
+  - id: any-ics-write-python
+    desc: Python writes or controls an OT device
+    crit: notable
+    conf: 0.95
+    for: [python]
+    any:
+      - id: micro-behaviors/communications/ethernet-ip::cip-tag-write-call
+      - id: micro-behaviors/communications/modbus::python-modbus-write-call
+      - id: micro-behaviors/communications/s7::snap7-memory-write-call
+      - id: micro-behaviors/communications/s7::snap7-cpu-stop-call
+      - id: ics-extended-protocol-write
+
+  - id: any-ics-write-go
+    desc: Go writes or controls an OT device
+    crit: notable
+    conf: 0.95
+    for: [go]
+    any:
+      - id: micro-behaviors/communications/modbus::go-modbus-write-call
+      - id: micro-behaviors/communications/ethernet-ip::go-logix-write-call
+      - id: micro-behaviors/communications/ethernet-ip::cip-raw-tag-write-service
+      - id: micro-behaviors/communications/s7::go-s7-write-call
+      - id: micro-behaviors/communications/socket/port::iec104-control-command
+      - id: micro-behaviors/communications/socket/port::pcom-control-operation
+      - id: micro-behaviors/communications/socket/port::fins-control-operation
+      - id: micro-behaviors/communications/socket/port::umas-control-operation
+
+  - id: ics-asset-search-to-plc-write
+    desc: Queries Shodan/Censys/FOFA to write PLCs
+    crit: hostile
+    conf: 0.98
+    for: [python]
+    attack: T0883
+    all:
+      - id: micro-behaviors/communications/http/services/asset-search::internet-asset-search-api
+      - id: any-ics-write-python
+
+  - id: ics-asset-search-to-plc-write-go
+    desc: Go queries asset search to write PLCs
+    crit: hostile
+    conf: 0.98
+    for: [go]
+    attack: T0883
+    all:
+      - id: micro-behaviors/communications/http/services/asset-search::internet-asset-search-api
+      - id: any-ics-write-go
+
+  - id: ics-llm-driven-plc-tamper
+    desc: Closed-loop LLM agent tampers with PLC tags
+    crit: hostile
+    conf: 0.98
+    for: [python]
+    attack: T0831
+    all:
+      - id: llm-client-usage-python
+      - id: ics-tag-read-or-browse-python
+      - id: any-ics-write-python
+      - id: llm-ot-sabotage-prompt
+
+  - id: ics-extended-protocol-sweep-write
+    desc: Sweeps hosts to write OPC-UA/BACnet/DNP3/grid
+    crit: hostile
+    conf: 0.97
+    for: [python]
+    attack: T0855
+    unless:
+      - id: micro-behaviors/communications/ip/literal::rfc5737-documentation-ipv4-cidr
+    all:
+      - id: ics-extended-protocol-write
+    any:
+      - id: objectives/discovery/network/scan/ics::ics-port-sweep
+      - id: objectives/discovery/network/scan/port/probe::python-cidr-tcp-probe
+      - id: micro-behaviors/communications/ip/parse::cidr-host-expansion
+
+  - id: go-ics-sweep-write
+    desc: Go sweeps targets and writes OT controllers
+    crit: hostile
+    conf: 0.97
+    for: [go]
+    attack: T0855
+    unless:
+      - id: micro-behaviors/communications/ip/literal::rfc5737-documentation-ipv4-cidr
+    all:
+      - id: any-ics-write-go
+    any:
+      - id: objectives/discovery/network/scan/ics::ics-port-sweep-go
+      - id: micro-behaviors/communications/ip/parse::net-parsecidr
+
+  - id: scada-web-control-tamper
+    desc: POSTs OT write payloads to SCADA web API
+    crit: suspicious
+    conf: 0.95
+    for: [python, javascript, typescript, shell, powershell, go]
+    attack: T0855
+    all:
+      - id: micro-behaviors/communications/http/post
+    any:
+      - id: micro-behaviors/communications/http/services/scada-web::nodered-ot-flow-payload
+      - id: micro-behaviors/communications/http/services/scada-web::ignition-tag-write-api
+
+  - id: scada-web-sweep-tamper
+    desc: Sweeps or searches to tamper SCADA web APIs
+    crit: hostile
+    conf: 0.98
+    for: [python]
+    attack: T0883
+    unless:
+      - id: micro-behaviors/communications/ip/literal::rfc5737-documentation-ipv4-cidr
+    all:
+      - id: scada-web-control-tamper
+    any:
+      - id: micro-behaviors/communications/http/services/asset-search::internet-asset-search-api
+      - id: objectives/discovery/network/scan/ics::ics-port-sweep
+      - id: micro-behaviors/communications/ip/parse::cidr-host-expansion

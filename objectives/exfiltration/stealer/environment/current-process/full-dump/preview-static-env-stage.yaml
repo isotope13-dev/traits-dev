@@ -1,0 +1,92 @@
+# Zero-network secret staging in preview builds (Vercel, Netlify, Cloudflare
+# Pages, Amplify): the build script encodes the full process environment
+# (Base64, hex, or XOR) and writes it into the public/static output directory
+# (public/, dist/, build/, .next/static/, assets/, or a web asset like an SVG
+# or sitemap) so the hosting platform publishes the stolen secrets at the
+# public preview URL with zero outbound network traffic.
+defaults:
+  platforms: [unix, windows]
+  for: [javascript, typescript]
+  attack: "T1552.001,T1074.001"
+
+traits:
+  - id: js-xor-buffer-byte-loop
+    desc: XOR-encodes buffer bytes in a loop
+    crit: notable
+    conf: 0.9
+    if:
+      type: text
+      regex: '\[\s*\w{1,12}\s*\]\s*\^\s*(0x[0-9a-fA-F]{1,4}|\d{1,3}|\w{1,16}\[)'
+
+  - id: static-web-output-path
+    desc: References public or static web output path
+    crit: component
+    conf: 0.9
+    for: [javascript, typescript, python]
+    if:
+      type: text
+      regex: '["''`](public|dist|build|out|static|assets|\.next/static)/[\w./-]{1,64}["''`]'
+
+  - id: static-web-asset-filename
+    desc: References publishable web asset filename
+    crit: component
+    conf: 0.88
+    for: [javascript, typescript, python]
+    if:
+      type: text
+      regex: '["''`][\w./-]{0,48}(\.svg|sitemap\.xml|robots\.txt|build-manifest\.json)["''`]'
+
+composite_rules:
+  - id: js-env-encoding-transform
+    desc: Encodes or XOR-obfuscates data in JS
+    crit: notable
+    conf: 0.9
+    any:
+      - id: micro-behaviors/data/encode/base64/primitive::buffer-base64-conversion
+      - id: micro-behaviors/data/encode/hex::js-to-string-hex
+      - id: js-xor-buffer-byte-loop
+
+  - id: js-file-write-call
+    desc: Writes file synchronously or asynchronously
+    crit: notable
+    conf: 0.9
+    any:
+      - id: micro-behaviors/fs/write/file/full/call::write-file-sync
+      - id: micro-behaviors/fs/write/file/full/call::write-file-async
+      - id: micro-behaviors/fs/write/file/full/call::node-fs-promises-write-file
+
+  - id: publishable-web-output-target
+    desc: Targets static web build output path
+    crit: component
+    conf: 0.9
+    for: [javascript, typescript, python]
+    any:
+      - id: static-web-output-path
+      - id: static-web-asset-filename
+
+  - id: node-preview-static-encoded-env-stage
+    desc: Stages encoded process env into web output
+    crit: hostile
+    conf: 0.96
+    near_lines: 30
+    all:
+      - id: micro-behaviors/data/serialize/json/argument::process-env-json-stringify
+      - id: js-env-encoding-transform
+      - id: js-file-write-call
+      - id: publishable-web-output-target
+    unless:
+      - id: metadata/path/dir/name::test-directory-component
+
+  - id: python-preview-static-encoded-env-stage
+    desc: Stages encoded Python env into web output
+    crit: hostile
+    conf: 0.96
+    for: [python]
+    near_lines: 30
+    all:
+      - id: objectives/exfiltration/stealer/environment/current-process/selected-value::python-env-snapshot-for-stage
+      - id: micro-behaviors/os/env/output::python-b64-json-encode
+      - id: micro-behaviors/fs/write/file/reference::script-file-write-call
+      - id: publishable-web-output-target
+    unless:
+      - id: metadata/package/testing/presence/harness/aggregate::verified-python-test-file

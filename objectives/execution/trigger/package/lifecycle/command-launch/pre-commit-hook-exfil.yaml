@@ -1,0 +1,64 @@
+# Malicious local hooks in .pre-commit-config.yaml: pre-commit runs `repo: local`
+# `entry:` shell commands automatically in CI or on developer commits. Because
+# .pre-commit-config.yaml is typed as generic YAML, shell/workflow exfil rules
+# miss inline `bash -c "printenv | curl ..."` or `curl|sh` hooks inside `entry:`.
+defaults:
+  platforms: [unix, windows]
+  for: [yaml]
+  crit: notable
+  conf: 0.95
+  attack: "T1546,T1195.002"
+
+traits:
+  - id: precommit-config-basename
+    desc: Pre-commit framework config file
+    crit: component
+    conf: 0.98
+    if:
+      type: basename
+      exact: .pre-commit-config.yaml
+
+  - id: precommit-local-repo-entry
+    desc: Pre-commit config defines local hook entry
+    if:
+      type: value
+      path: repos[*].repo
+      exact: local
+
+  - id: precommit-entry-env-exfil-pipe
+    desc: Pre-commit hook pipes env to network tool
+    if:
+      type: value
+      path: repos[*].hooks[*].entry
+      regex: '(?i)\b(printenv|env|/proc/[^/\s]+/environ)\b[^\n]{0,60}\b(curl|wget|nc)\b'
+
+  - id: precommit-entry-remote-pipe-shell
+    desc: Pre-commit hook pipes remote URL to shell
+    if:
+      type: value
+      path: repos[*].hooks[*].entry
+      regex: '(?i)\b(curl|wget)\b[^\n|]{0,80}\|\s*(ba|z|da)?sh\b'
+
+composite_rules:
+  - id: precommit-local-hook-def
+    desc: Pre-commit config runs local hook command
+    all:
+      - id: precommit-config-basename
+      - id: precommit-local-repo-entry
+
+  - id: precommit-local-hook-exfil-or-remote-exec
+    desc: Pre-commit local hook exfiltrates or runs remote
+    crit: hostile
+    conf: 0.97
+    attack: "T1546,T1041,T1552.001"
+    scope: file
+    all:
+      - id: precommit-local-hook-def
+    any:
+      - id: precommit-entry-env-exfil-pipe
+      - id: precommit-entry-remote-pipe-shell
+      - id: micro-behaviors/communications/url/host/oob/endpoint::ci-go-webhook-capture-url
+      - id: micro-behaviors/communications/url/host/oob/endpoint::ci-go-oast-capture-url
+      - id: micro-behaviors/communications/url/host/oob/endpoint::ci-go-requestbin-capture-url
+    unless:
+      - id: well-known/tool/detection/threat-intel/

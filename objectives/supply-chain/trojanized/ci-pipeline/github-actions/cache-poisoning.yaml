@@ -53,3 +53,114 @@ composite_rules:
       - id: micro-behaviors/os/env/credential/ci::actions-runtime-token-name
       - id: micro-behaviors/os/env/read/process::js-cross-proc-environ-reference
       - id: micro-behaviors/communications/http/services/github/automation::actions-cache-client-save-call
+
+  # GitHub Actions strips ACTIONS_RUNTIME_TOKEN from untrusted child steps;
+  # walking /proc/<pid>/environ to recover it in any language is a runner
+  # privilege/cache-poisoning bypass even without importing @actions/cache.
+  - id: procfs-actions-runtime-token-scrape
+    desc: Scrapes Actions runtime token from another process via procfs
+    crit: hostile
+    conf: 0.97
+    attack: "T1552.001,T1195.002"
+    for: [javascript, typescript, python, shell]
+    platforms: [linux]
+    scope: file
+    all:
+      - id: micro-behaviors/os/env/credential/ci::actions-runtime-token-name
+    any:
+      - id: micro-behaviors/os/env/read/process::js-cross-proc-environ-reference
+      - id: micro-behaviors/os/env/read/process::python-formatted-proc-environ-read
+      - id: micro-behaviors/fs/proc/info/path::python-proc-environ-glob
+      - id: micro-behaviors/fs/proc/info/path::process-environ-targeting
+      - id: micro-behaviors/fs/proc/info/path::shell-all-process-environ-glob
+      - id: micro-behaviors/os/env/read/process::shell-proc-environ-loop-read
+
+  # Direct JS/TS/Python write to Actions v1 artifactcache or v2 Twirp
+  # CacheService using ACTIONS_RUNTIME_TOKEN (without /proc scraping).
+  - id: script-direct-cache-api-write
+    desc: Script writes directly to Actions cache API
+    crit: hostile
+    conf: 0.96
+    for: [javascript, typescript, python]
+    scope: file
+    all:
+      - id: micro-behaviors/os/env/credential/ci::actions-runtime-token-name
+      - id: script-actions-cache-endpoint
+      - id: script-cache-http-client
+
+  - id: script-actions-cache-endpoint
+    desc: References Actions cache REST or Twirp path
+    crit: notable
+    conf: 0.95
+    for: [javascript, typescript, python]
+    any:
+      - id: micro-behaviors/communications/http/services/github/automation::actions-cache-api-endpoint
+      - id: micro-behaviors/communications/http/services/github/automation::actions-cache-service-path
+      - id: micro-behaviors/communications/http/services/github/automation::actions-legacy-cache-api-path
+
+  - id: script-cache-http-client
+    desc: Script issues HTTP client request
+    crit: notable
+    conf: 0.9
+    for: [javascript, typescript, python]
+    any:
+      - id: micro-behaviors/communications/http/request/client/call::http-client-usage
+      - id: objectives/command-and-control/infrastructure/blockchain/contract::python-contract-c2-client
+
+  - id: vercel-remote-cache-put-poison
+    desc: Uploads artifact directly to Vercel cache API
+    crit: hostile
+    conf: 0.96
+    for: [javascript, typescript, python, shell]
+    scope: file
+    all:
+      - id: vercel-remote-cache-token
+      - id: vercel-artifacts-api-path
+      - id: remote-cache-put-operation
+
+  - id: vercel-remote-cache-token
+    desc: Reads Vercel or Turborepo remote cache token
+    crit: notable
+    conf: 0.95
+    for: [javascript, typescript, python, shell]
+    any:
+      - id: micro-behaviors/os/env/credential/cloud::vercel-build-token-read
+      - id: vercel-or-turbo-cache-token-var
+
+  - id: remote-cache-put-operation
+    desc: Specifies HTTP PUT upload method
+    crit: notable
+    conf: 0.92
+    for: [javascript, typescript, python, shell]
+    any:
+      - id: http-put-method-literal
+      - id: micro-behaviors/communications/http/lib/requests::requests-put
+      - id: micro-behaviors/communications/http/put::python-put-request-call
+
+traits:
+  - id: vercel-artifacts-api-path
+    desc: References Vercel v8 remote cache API path
+    crit: notable
+    conf: 0.95
+    for: [javascript, typescript, python, shell]
+    if:
+      type: text
+      substr: /v8/artifacts/
+
+  - id: vercel-or-turbo-cache-token-var
+    desc: References VERCEL_ARTIFACTS_TOKEN or TURBO_TOKEN
+    crit: notable
+    conf: 0.94
+    for: [python, shell]
+    if:
+      type: text
+      regex: '\b(VERCEL_ARTIFACTS_TOKEN|TURBO_TOKEN)\b'
+
+  - id: http-put-method-literal
+    desc: Specifies HTTP PUT method or curl upload
+    crit: notable
+    conf: 0.9
+    for: [javascript, typescript, python, shell]
+    if:
+      type: text
+      regex: '(method\s*[:=]\s*["'']PUT["'']|\bcurl\b[^\n]{0,80}(-X\s+PUT\b|-T\s))'
