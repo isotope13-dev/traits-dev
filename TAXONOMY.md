@@ -835,8 +835,11 @@ alternatives span classes.
   metadata-only packages, and `removed` when removal is paired with a retained
   hook. A name and affected version identify a listed release, not the
   package's behavior.
-  `listed-name` holds advisory-listed package-name evidence;
-  `listed-release` holds version evidence and composites requiring affected
+  `listed-name` holds advisory-listed package-name evidence from a loose manifest
+  (`package.json` name, PKG-INFO name). `listed-archive-name` holds the name
+  inside a package archive (npm tarball member, `.nupkg`, wheel distribution, and
+  the sklern wheel/sdist composite). A package with both a loose and an archived
+  name carries one rule in each leaf. `listed-release` holds version evidence and composites requiring affected
   coordinates. A name with a different version can retain name evidence without matching
   the listed-release composite.
 - `supply-chain/security-hold` records an explicit policy verdict on a held
