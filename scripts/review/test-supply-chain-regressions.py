@@ -38,6 +38,38 @@ REVIEWED_HTTPX = 'objectives/exfiltration/stealer/environment/current-process/se
 CARGO_BODY = 'objectives/exfiltration/stealer/credential/file::rust-build-script-credential-http-body'
 NPM_TOKEN = 'objectives/exfiltration/stealer/system-info/cloud-metadata::npm-preinstall-posts-gcp-metadata-token'
 MAC_INSTALL = 'objectives/exfiltration/stealer/system-info/host-fingerprint::shell-macos-installer-fingerprint-exfil'
+GO_EMBEDDED_EVAL = 'objectives/supply-chain/hidden-payload/encoding/encrypted::go-init-evals-embedded-helper-result'
+GO_INIT_DECRYPTED_EVAL = 'objectives/supply-chain/trojanized/library/module-init::go-init-decrypted-interpreter-eval'
+GO_SPLIT_LOADER = 'objectives/supply-chain/hidden-payload/encoding/encrypted::go-module-embedded-eval-and-decryption'
+GO_DECODED_SCRIPT = 'objectives/supply-chain/hidden-payload/encoding/encrypted::go-evaluates-decoded-testdata'
+GO_OPENED_SCRIPT = 'objectives/supply-chain/hidden-payload/encoding/encrypted::go-evaluates-opened-embedded-data'
+GO_CHACHA_EVAL = 'objectives/supply-chain/trojanized/library/module-init::go-init-embedded-chacha-eval'
+GO_LAUNCH = 'objectives/execution/payload/dropper/network::go-runs-written-http-response'
+
+GO_LOADER_CASES = [
+    ('testdata/hostile/go-init-embedded-eval/embedded.go',
+     {GO_EMBEDDED_EVAL, GO_INIT_DECRYPTED_EVAL}, {GO_SPLIT_LOADER}),
+    ('testdata/notable/go-init-embedded-config/embedded.go',
+     set(), {GO_EMBEDDED_EVAL, GO_INIT_DECRYPTED_EVAL, GO_SPLIT_LOADER}),
+    ('testdata/suspicious/go-split-embedded-loader/eval-v1.0.0.zip',
+     {GO_SPLIT_LOADER}, {GO_INIT_DECRYPTED_EVAL}),
+    ('testdata/notable/go-split-embedded-loader/config-v1.0.0.zip',
+     set(), {GO_SPLIT_LOADER, GO_INIT_DECRYPTED_EVAL}),
+    ('testdata/notable/go-split-embedded-loader/test-only-v1.0.0.zip',
+     set(), {GO_SPLIT_LOADER, GO_INIT_DECRYPTED_EVAL}),
+    ('testdata/hostile/go-init-chacha-embedded-eval/loader.go',
+     {GO_CHACHA_EVAL}, {GO_SPLIT_LOADER}),
+    ('testdata/suspicious/go-deferred-testdata-eval/loader.go',
+     {GO_DECODED_SCRIPT}, {GO_INIT_DECRYPTED_EVAL}),
+    ('testdata/suspicious/go-deferred-sealed-eval/loader.go',
+     {GO_OPENED_SCRIPT}, {GO_INIT_DECRYPTED_EVAL}),
+    ('testdata/notable/go-deferred-testdata-config/loader.go',
+     set(), {GO_DECODED_SCRIPT, GO_OPENED_SCRIPT}),
+    ('testdata/notable/go-deferred-unrelated-embed/loader.go',
+     set(), {GO_DECODED_SCRIPT, GO_OPENED_SCRIPT}),
+    ('testdata/suspicious/go-http-body-launch/launcher.go', {GO_LAUNCH}, set()),
+    ('testdata/notable/go-http-body-unrelated-launch/launcher.go', set(), {GO_LAUNCH}),
+]
 
 
 def wheel(name):
@@ -117,6 +149,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--cleave', default='cleave')
     parser.add_argument('--atomscan', help='Also assert default policy block and allow decisions')
+    parser.add_argument('--go-loaders-only', action='store_true',
+                        help='Run only the Go loader trait regressions')
     args = parser.parse_args()
     incident_cases = [
         ('hostile', PYTHON, wheel('nested_startup'), {PTH, PROC, ENV, CI, IDENTITY}, set()),
@@ -195,7 +229,11 @@ def main():
         ('testdata/notable/npm-install-hook-controls/build-report-hook.tgz', set(), {NPM_TOKEN}),
         ('testdata/hostile/generated/macos-installer-fingerprint-exfil/postinstall', {MAC_INSTALL}, set()),
         ('testdata/notable/generated/macos-installer-fingerprint-controls/inventory.sh', set(), {MAC_INSTALL}),
-    ]
+    ] + GO_LOADER_CASES
+    if args.go_loaders_only:
+        if args.atomscan:
+            parser.error('--atomscan applies to the full suite')
+        cases = GO_LOADER_CASES
     with tempfile.TemporaryDirectory(prefix='cleave-supply-chain-') as directory:
         paths = []
         for index, (relative, _, _) in enumerate(cases):

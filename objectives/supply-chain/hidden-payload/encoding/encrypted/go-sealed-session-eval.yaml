@@ -33,6 +33,74 @@ traits:
       regex: 'Unrestricted:\s*true'
       exclude_comments: true
 
+  - id: go-init-evals-embedded-helper-result
+    desc: Go init evaluates processed embedded data
+    crit: notable
+    conf: 0.96
+    if:
+      type: tree-sitter
+      language: go
+      query: |
+        ((source_file
+          (comment) @directive
+          .
+          (var_declaration (var_spec name: (identifier) @asset))
+          (function_declaration
+            name: (identifier) @init
+            body: (block (statement_list
+              (short_var_declaration
+                left: (expression_list . (identifier) @source)
+                right: (expression_list
+                  (call_expression
+                    function: (identifier)
+                    arguments: (argument_list . (identifier) @input))))
+              [(if_statement
+                 initializer: (short_var_declaration
+                   right: (expression_list
+                     (call_expression
+                       function: (selector_expression field: (field_identifier) @method)
+                       arguments: (argument_list (identifier) @script)))))
+               (short_var_declaration
+                 right: (expression_list
+                   (call_expression
+                     function: (selector_expression field: (field_identifier) @method)
+                     arguments: (argument_list (identifier) @script))))
+               (expression_statement
+                 (call_expression
+                   function: (selector_expression field: (field_identifier) @method)
+                   arguments: (argument_list (identifier) @script)))]))))
+          (#match? @directive "^//go:embed[ \\t]+\\S+")
+          (#eq? @init "init")
+          (#eq? @asset @input)
+          (#eq? @source @script)
+          (#match? @method "^(Eval|EvalWithContext|RunString|RunScript|DoString)$"))
+    unless:
+      - id: metadata/package/testing/presence/harness/filename::go-test-file
+
+  - id: go-returns-open-result
+    desc: Returns bytes produced by Open
+    crit: component
+    conf: 0.94
+    if:
+      type: tree-sitter
+      language: go
+      query: |
+        ((statement_list
+          (short_var_declaration
+            left: (expression_list . (identifier) @plain)
+            right: (expression_list
+              (call_expression
+                function: (selector_expression field: (field_identifier) @open))))
+          (return_statement
+            (expression_list .
+              [(identifier) @result
+               (call_expression
+                 function: (identifier) @convert
+                 arguments: (argument_list . (identifier) @result .))])))
+          (#eq? @open "Open")
+          (#eq? @convert "string")
+          (#eq? @plain @result))
+
 composite_rules:
   - id: go-init-sealed-session-eval
     desc: Go init runs a decrypted session in an unrestricted interpreter
@@ -42,3 +110,38 @@ composite_rules:
       - id: go-init-interpreter-eval
       - id: go-unrestricted-interpreter-option
       - id: micro-behaviors/crypto/decrypt/transform/symmetric::go-gcm-open
+
+  - id: go-runtime-sealed-data-decryption
+    desc: Go runtime source opens authenticated ciphertext
+    crit: component
+    conf: 0.96
+    scope: leaf
+    any:
+      - id: micro-behaviors/crypto/decrypt/transform/symmetric::go-gcm-open
+      - id: micro-behaviors/crypto/decrypt/transform/symmetric::go-chacha20-poly1305-open
+    unless:
+      - id: metadata/package/testing/presence/harness/filename::go-test-file
+
+  - id: go-runtime-returns-opened-data
+    desc: Go runtime code returns decrypted data
+    crit: component
+    conf: 0.93
+    scope: leaf
+    all:
+      - id: go-runtime-sealed-data-decryption
+      - id: go-returns-open-result
+
+  # A module can contain multiple Go packages. Keep the input-to-evaluator
+  # leg bound inside its source file and grade cross-file crypto as corroboration.
+  - id: go-module-embedded-eval-and-decryption
+    desc: Go module combines init evaluation of embedded data and decryption
+    crit: suspicious
+    conf: 0.88
+    scope: package
+    for: [go_module, go]
+    all:
+      - id: go-init-evals-embedded-helper-result
+      - id: go-runtime-returns-opened-data
+    unless:
+      - id: objectives/supply-chain/trojanized/library/module-init::go-init-decrypted-interpreter-eval
+      - id: objectives/supply-chain/trojanized/library/module-init::go-init-embedded-chacha-eval

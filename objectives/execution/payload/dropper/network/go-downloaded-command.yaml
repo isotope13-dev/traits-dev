@@ -1,0 +1,61 @@
+defaults:
+  platforms: [unix, windows]
+  for: [go]
+  attack: T1105,T1204.002
+
+traits:
+  # Follow the response, its body bytes, and the written path within one
+  # function. An ordinary updater may do this after verifying its download.
+  - id: go-written-response-path-to-command
+    desc: Passes saved response path to command
+    crit: component
+    conf: 0.96
+    if:
+      type: tree-sitter
+      language: go
+      query: |
+        ((statement_list
+          (short_var_declaration
+            left: (expression_list . (identifier) @response)
+            right: (expression_list
+              (call_expression
+                function: (selector_expression operand: (identifier) @http field: (field_identifier) @get))))
+          (short_var_declaration
+            left: (expression_list . (identifier) @bytes)
+            right: (expression_list
+              (call_expression
+                function: (selector_expression operand: (identifier) @io field: (field_identifier) @read)
+                arguments: (argument_list .
+                  (selector_expression operand: (identifier) @response_used field: (field_identifier) @body)))))
+          (if_statement
+            initializer: (short_var_declaration
+              right: (expression_list
+                (call_expression
+                  function: (selector_expression operand: (identifier) @os field: (field_identifier) @write)
+                  arguments: (argument_list . (identifier) @path . (identifier) @bytes_used)))))
+          (expression_statement
+            (call_expression
+              function: (selector_expression
+                operand: (call_expression
+                  function: (selector_expression operand: (identifier) @exec field: (field_identifier) @command)
+                  arguments: (argument_list . (identifier) @path_used))
+                field: (field_identifier) @launch))))
+          (#eq? @http "http") (#eq? @get "Get")
+          (#match? @io "^(io|ioutil)$") (#eq? @read "ReadAll") (#eq? @body "Body")
+          (#match? @os "^(os|ioutil)$") (#eq? @write "WriteFile")
+          (#eq? @exec "exec") (#eq? @command "Command")
+          (#match? @launch "^(Run|Start|Output|CombinedOutput)$")
+          (#eq? @response @response_used) (#eq? @bytes @bytes_used) (#eq? @path @path_used))
+
+composite_rules:
+  - id: go-runs-written-http-response
+    desc: Executes path written from HTTP body
+    crit: suspicious
+    conf: 0.96
+    scope: leaf
+    all:
+      - id: go-written-response-path-to-command
+      - id: micro-behaviors/communications/http/get/library-call::go-http-get-any
+      - id: micro-behaviors/process/create/subprocess/launch::go-command-launch
+    unless:
+      - id: metadata/package/testing/harness/unit::go-test-source-file

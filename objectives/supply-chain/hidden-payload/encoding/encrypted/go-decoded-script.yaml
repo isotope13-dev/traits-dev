@@ -1,0 +1,90 @@
+defaults:
+  platforms: [unix, windows]
+  for: [go]
+  attack: T1027,T1059
+
+traits:
+  - id: go-embedded-transform-input
+    desc: Supplies embedded data to a transform
+    crit: component
+    conf: 0.94
+    if:
+      type: tree-sitter
+      language: go
+      query: |
+        ((source_file
+          (comment) @directive
+          .
+          (var_declaration (var_spec name: (identifier) @asset))
+          (_
+            body: (block (statement_list
+              (short_var_declaration
+                right: (expression_list
+                  (call_expression
+                    function: (selector_expression field: (field_identifier) @method)
+                    arguments: (argument_list (identifier) @input))))))))
+          (#match? @directive "^//go:embed[ \\t]+\\S+")
+          (#match? @method "^(DecodeString|Open)$")
+          (#eq? @asset @input))
+
+  - id: go-decode-result-to-evaluator
+    desc: Passes decoded bytes to Go evaluator
+    crit: component
+    conf: 0.95
+    if:
+      type: symbol
+      kind: call
+      regex: '\.(Eval|EvalWithContext|RunString|RunScript|DoString)$'
+      arg:
+        from:
+          call: '^encoding/(base64\.\w+\.DecodeString|hex\.DecodeString)$'
+          through:
+            - call: '^string$'
+              arguments: [0]
+
+  - id: go-open-result-to-evaluator
+    desc: Passes an Open result to Go evaluator
+    crit: component
+    conf: 0.95
+    if:
+      type: symbol
+      kind: call
+      regex: '\.(Eval|EvalWithContext|RunString|RunScript|DoString)$'
+      arg:
+        from:
+          call: '\.Open$'
+          through:
+            - call: '^string$'
+              arguments: [0]
+
+composite_rules:
+  # Data kept under testdata in production code and decoded into an evaluator
+  # is worth review even when evaluation happens through a library entry point.
+  # Some libraries deliberately replay encoded fixtures, so keep this suspicious.
+  - id: go-evaluates-decoded-testdata
+    desc: Go embeds test data and passes decoded bytes to an evaluator
+    crit: suspicious
+    conf: 0.92
+    scope: leaf
+    all:
+      - id: micro-behaviors/data/embedded/payload/source::go-embed-testdata-file
+      - id: go-embedded-transform-input
+      - id: go-decode-result-to-evaluator
+    unless:
+      - id: metadata/package/testing/harness/unit::go-test-source-file
+      - id: objectives/supply-chain/trojanized/library/module-init::go-init-encoded-testdata-interpreter-eval
+      - id: objectives/supply-chain/trojanized/library/module-init::go-init-decrypted-interpreter-eval
+
+  - id: go-evaluates-opened-embedded-data
+    desc: Go embeds test data and evaluates an Open result alongside decryption
+    crit: suspicious
+    conf: 0.91
+    scope: leaf
+    all:
+      - id: micro-behaviors/data/embedded/payload/source::go-embed-testdata-file
+      - id: go-embedded-transform-input
+      - id: go-open-result-to-evaluator
+      - id: go-runtime-sealed-data-decryption
+    unless:
+      - id: objectives/supply-chain/trojanized/library/module-init::go-init-decrypted-interpreter-eval
+      - id: objectives/supply-chain/trojanized/library/module-init::go-init-embedded-chacha-eval
