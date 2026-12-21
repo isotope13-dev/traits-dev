@@ -1,0 +1,1 @@
+function k(n){return m.filter((t)=>n[t]===!0||t==="email"&&typeof n.email==="string"&&n.email!=="")}async function y(n,t){if(t.platform==="darwin")return await t.run("pbcopy",[],n)?null:"pbcopy did not take it";return null}
