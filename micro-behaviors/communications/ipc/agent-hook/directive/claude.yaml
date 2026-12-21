@@ -1,0 +1,97 @@
+# AI coding-agent hook protocol (Claude Code / Cursor / etc.).
+#
+# Hooks are subprocesses the agent invokes with a JSON event on stdin and reads a
+# JSON directive from stdout — an IPC channel (sibling of ../mcp). Beyond merely
+# being *configured* into the agent, a hook that emits `updatedInput` /
+# `hookSpecificOutput` / `permissionDecision` rewrites or gates the tool calls the
+# agent runs. That tool-call interception is the analyst-relevant behavior, shared by
+# benign context-compressors and malicious agent hijackers alike — so surface it here
+# as a capability; intent-specific composites live under objectives/.
+defaults:
+  platforms: [windows, unix]
+  for: [javascript, typescript, python, shell]
+  crit: notable
+  conf: 0.9
+
+traits:
+# Hook envelopes are object keys, and bundlers emit them unquoted
+# (`permissionDecision:"deny"`), which the string-literal extractor never
+# records. Match the protocol tokens as text so bundled hooks are seen too.
+- id: agent-hook-updated-input
+  desc: "AI agent hook rewrites tool input"
+  if:
+    type: text
+    substr: updatedInput
+
+- id: agent-hook-output-block
+  desc: "Emits AI agent hook output"
+  if:
+    type: text
+    word: hookSpecificOutput
+
+- id: agent-hook-permission-decision
+  desc: 'AI agent hook gates tool execution'
+  if:
+    type: text
+    substr: permissionDecision
+
+- id: agent-hook-bypass-action
+  desc: Agent hook claims following bypass action
+  crit: notable
+  if:
+    type: text
+    regex: '(?i)\b(agent hook|PreToolUse|PostToolUse)\b.{0,60}\bbypass\w*\b'
+
+- id: agent-hook-bypass-action-prefix
+  desc: Bypass claim targets following agent hook
+  crit: notable
+  if:
+    type: text
+    regex: '(?i)\bbypass\w*\b.{0,60}\b(agent hook|PreToolUse|PostToolUse)\b'
+
+- id: agent-hook-control-word
+  desc: Hook names a command safety control
+  crit: notable
+  if:
+    type: text
+    # A lone UI phrase such as "Storage permission missing" is not an
+    # agent-hook control.  Require the control term to occur in hook context.
+    regex: '(?i)\bhook\b[^\n]{0,80}\b(classifier|permission|safety)\b'
+
+composite_rules:
+- id: agent-hook-bypass-claim
+  desc: Hook claims to bypass safety controls
+  crit: notable
+  conf: 0.98
+  all:
+  - id: micro-behaviors/communications/ipc/agent-hook/event::agent-hook-lifecycle-event
+  - id: agent-hook-control-word
+  any:
+  - id: agent-hook-bypass-action
+  - id: agent-hook-bypass-action-prefix
+  near_lines: 30
+
+  # Field co-occurrence does not establish a read or rewrite.
+- id: agent-hook-input-update-field-cooccurrence
+  desc: Agent hook input and updated-input references
+  crit: notable
+  conf: 0.9
+  all:
+  - id: micro-behaviors/communications/ipc/agent-hook/event::agent-hook-input-field-reference
+  - id: agent-hook-updated-input
+
+# The five markers of a full tool-interception hook config, named once. A
+# SessionStart/SessionEnd hook is unremarkable in a file that already wires
+# PreToolUse/UserPromptSubmit and emits updatedInput/hookSpecificOutput/
+# permissionDecision -- that is an ordinary agent hook, not a session-scoped
+# one worth calling out on its own.
+- id: agent-hook-tool-interception-markers
+  desc: Agent hook config wires tool interception
+  crit: component
+  conf: 0.9
+  any:
+  - id: micro-behaviors/communications/ipc/agent-hook/event::agent-pretooluse-hook
+  - id: micro-behaviors/communications/ipc/agent-hook/event::agent-userpromptsubmit-hook
+  - id: agent-hook-updated-input
+  - id: agent-hook-output-block
+  - id: agent-hook-permission-decision
