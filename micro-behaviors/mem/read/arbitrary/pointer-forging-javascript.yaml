@@ -42,6 +42,22 @@ traits:
       type: text
       regex: 'new\s+Big(Ui|I)nt64Array\('
 
+  - id: js-dataview-float64-access
+    desc: Reads or writes Float64 via DataView
+    crit: component
+    conf: 0.8
+    if:
+      type: text
+      regex: '\.(get|set)Float64\s*\('
+
+  - id: js-dataview-bigint64-access
+    desc: Reads or writes BigInt64 via DataView
+    crit: component
+    conf: 0.8
+    if:
+      type: text
+      regex: '\.(get|set)Big(Ui|I)nt64\s*\('
+
   # 2**47 bounds user space on arm64 and x86-64; a script has no other
   # reason to test a BigInt against it.
   - id: js-user-pointer-bound-compare
@@ -54,13 +70,41 @@ traits:
 
   # JavaScriptCore stores a double as its bits plus 2**49 and tags integers
   # with 0xfffe << 48; undoing either turns a boxed value into raw bits.
-  - id: js-jsc-double-encode-offset
-    desc: Uses JavaScriptCore number-boxing constants
+  # Bare `2n ** 49n` in an array of powers of two (e.g. varint size boundary
+  # tests) is not unboxing; require hex form, `1n << 49n`, or unboxing ops.
+  - id: js-jsc-double-encode-hex
+    desc: Uses JavaScriptCore NaN-boxing hex mask
     crit: suspicious
     conf: 0.9
     if:
       type: text
-      regex: '0x(0*[12]|fffe)0{12}n\b|\b[12]n\s*(<<|\*\*)\s*49n\b'
+      regex: '\b0x0*([12]|fffe)(_?0{4}){3}n?\b'
+
+  - id: js-jsc-double-encode-shift
+    desc: Shifts BigInt to JavaScriptCore 49-bit offset
+    crit: suspicious
+    conf: 0.9
+    if:
+      type: text
+      regex: '\b(1n\s*(<<|\*\*)\s*49n|2n\s*<<\s*48n)\b'
+
+  - id: js-jsc-double-encode-pow-op
+    desc: Applies JavaScriptCore 2**49 boxing offset
+    crit: suspicious
+    conf: 0.9
+    if:
+      type: text
+      regex: '([+\-<>]=?|\b(add|sub)\s*\()\s*2n\s*\*\*\s*49n\b'
+
+  # SpiderMonkey 64-bit NaN-boxing shifts 17-bit type tags (0x1fff1..0x1fff7)
+  # into bits 47..63 (0xfff8800000000000n..0xfffb800000000000n).
+  - id: js-spidermonkey-nanbox-tag
+    desc: Uses SpiderMonkey 64-bit NaN-boxing tag mask
+    crit: suspicious
+    conf: 0.9
+    if:
+      type: text
+      regex: '\b0xfff[89ab][08]0{11}n?\b'
 
   # Object keys survive minification where helper names do not.
   - id: js-memory-primitive-object-keys
@@ -75,14 +119,54 @@ traits:
         - id: metadata/package/testing/presence/path::js-engine-conformance-test-path
 
 composite_rules:
+  - id: js-jsc-double-encode-offset
+    desc: Uses JavaScriptCore number-boxing constants
+    crit: suspicious
+    conf: 0.9
+    any:
+      - id: js-jsc-double-encode-hex
+      - id: js-jsc-double-encode-shift
+      - id: js-jsc-double-encode-pow-op
+
+  - id: js-typed-array-float-bigint-pair
+    desc: Pairs Float64Array and BigInt64Array views
+    crit: component
+    conf: 0.85
+    all:
+      - id: js-float64-view
+      - id: js-bigint64-view
+
+  - id: js-dataview-float-bigint-pair
+    desc: Pairs Float64 and BigInt64 DataView access
+    crit: component
+    conf: 0.85
+    all:
+      - id: js-dataview-float64-access
+      - id: js-dataview-bigint64-access
+
+  - id: js-scratch-double-bigint-pun
+    desc: Puns double and BigInt64 over scratch buffer
+    crit: notable
+    conf: 0.9
+    all:
+      - id: js-scratch-word-buffer
+    any:
+      - id: js-typed-array-float-bigint-pair
+      - id: js-dataview-float-bigint-pair
+    needs: 1
+
+  - id: js-shared-buffer-double-bigint-pun
+    desc: Shares a typed array's buffer with BigInt64
+    crit: notable
+    conf: 0.9
+    all:
+      - id: js-typed-array-float-bigint-pair
+      - id: js-bigint-view-of-view-buffer
+
   - id: js-double-bigint-type-pun
     desc: Reads a double's bits as a 64-bit integer
     crit: notable
     conf: 0.9
-    all:
-      - id: js-float64-view
-      - id: js-bigint64-view
     any:
-      - id: js-scratch-word-buffer
-      - id: js-bigint-view-of-view-buffer
-    needs: 1
+      - id: js-scratch-double-bigint-pun
+      - id: js-shared-buffer-double-bigint-pun
