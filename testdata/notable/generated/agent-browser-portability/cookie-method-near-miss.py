@@ -1,0 +1,1 @@
+request = {"method": "Storage.getUsageAndQuota"}
