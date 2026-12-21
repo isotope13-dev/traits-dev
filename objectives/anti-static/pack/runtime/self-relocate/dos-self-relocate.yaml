@@ -1,0 +1,95 @@
+# DOS MZ stubs that copy their own image to a new segment and far-return into
+# it. Packers and self-decrypting viruses share this shape. The atoms are
+# components; the composite is the unpacking claim.
+defaults:
+  for: [data]
+  platforms: [windows, unix]
+  size_max: 65536
+
+traits:
+  - id: dos-relocation-copy-loop
+    desc: DOS loop copies image paragraphs downward
+    crit: notable
+    conf: 0.9
+    if:
+      type: hex
+      pattern: '33 F6 33 FF (48 4B 8E C0 8E DB | 4B 8E DB 8D 87 ?? ?? 8E C0) B9 08 00 F3 A5 4A 75'
+
+  # The same paragraph-copy loop with the copy engine before the pointer
+  # updates: mov cx,8 / rep movsw / dec bx / dec ax / dec dx / jns. Packer and
+  # virus stubs emit either ordering.
+  - id: dos-relocation-copy-loop-movsw-first
+    desc: DOS loop copies image paragraphs via movsw
+    crit: notable
+    conf: 0.9
+    if:
+      type: hex
+      pattern: '33 F6 33 FF B9 08 00 F3 A5 4B 48 4A 79 EE'
+
+  - id: dos-relocated-far-return
+    desc: DOS far return into relocated image
+    crit: component
+    conf: 0.9
+    if:
+      type: hex
+      pattern: '0E 50 6A ?? CB'
+
+  # A relocated image can hand control back through a far JMP at EOF whose
+  # segment word is the one MZ relocation entry the loader patches. The
+  # header relocation table therefore names the word at filesize-2.
+  - id: dos-relocated-far-jump
+    desc: MZ relocation patches EOF far jump
+    crit: component
+    conf: 0.9
+    if:
+      type: yara
+      source: |
+        rule dos_mz_reloc_eof_far_jump {
+          meta:
+            filetypes = "data,dos_com"
+          condition:
+            uint16(0) == 0x5A4D and
+            filesize >= 512 and
+            filesize <= 65536 and
+            uint8(filesize - 5) == 0xEA and
+            uint16(0x08) >= 2 and
+            uint16(0x06) >= 1 and
+            uint16(0x06) <= 255 and
+            uint16(0x18) >= 0x1C and
+            uint16(0x18) + uint16(0x06) * 4 <= uint16(0x08) * 16 and
+            for any i in (0..255) : (
+              i < uint16(0x06) and
+              uint16(0x08) * 16 + uint16(uint16(0x18) + i * 4 + 2) * 16 + uint16(uint16(0x18) + i * 4) == filesize - 2
+            )
+        }
+
+  # A compressed stream can drop one control byte inside the literal run, as
+  # aPLib does, so the string may carry one extra byte at any position.
+  - id: dos-com-extension-literal
+    desc: DOS length-prefixed .COM extension string
+    crit: notable
+    conf: 0.85
+    if:
+      type: hex
+      pattern: '04 (2E 43 4F 4D | 2E 63 6F 6D | ?? 2E 63 6F 6D | 2E ?? 63 6F 6D | 2E 63 ?? 6F 6D | 2E 63 6F ?? 6D)'
+
+composite_rules:
+  - id: dos-self-relocate-far-return
+    desc: DOS executable relocates its image and far-returns
+    crit: suspicious
+    conf: 0.9
+    attack: T1027.002
+    near_bytes: 96
+    all:
+      - id: dos-relocation-copy-loop
+      - id: dos-relocated-far-return
+
+  - id: dos-self-relocate-aplib-executable
+    desc: DOS image relocates and decompresses with aPLib
+    crit: suspicious
+    conf: 0.94
+    attack: T1027.002
+    all:
+      - id: dos-relocation-copy-loop-movsw-first
+      - id: dos-relocated-far-jump
+      - id: micro-behaviors/data/decompress/aplib::dos-aplib-depacker
