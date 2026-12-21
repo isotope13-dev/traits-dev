@@ -1,26 +1,58 @@
 # An npm install hook reads the consuming project's package.json and posts it to
 # a remote host. That manifest names every dependency, script and repository of
 # the project the package is installed into, so the upload leaks project
-# configuration at install time. The hook, the manifest reference and the POST
-# can sit in different files of one package, so the composite joins at package
-# scope.
+# configuration at install time. The hook and upload code can sit in different
+# files of one package, so the outer composite joins them at package scope.
+# File-scoped composites keep the manifest read, serialization, POST and remote
+# endpoint evidence together; unrelated network code in another member cannot
+# satisfy the upload claim.
 defaults:
   platforms: [unix, windows]
   attack: T1195.002,T1041
 
 traits:
-  # Tools that read their own package.json name it the same way. Only the
-  # upload leg below makes the reference a project-manifest leak.
+  # Tools that read their own package.json name it the same way. The upload
+  # composites supply the remote transfer evidence that makes this a leak.
   - id: project-manifest-path-resolve
     desc: Resolves a package.json path
     crit: component
-    conf: 0.8
+    conf: 0.85
     for: [javascript, typescript]
     if:
       type: text
-      regex: '(resolve|join)\([^)]{0,80}[''"]package\.json[''"]'
+      regex: '(resolve|join)\([^)]{0,80}[''\"]package\.json[''\"]'
+
+  - id: project-manifest-read-literal
+    desc: Reads a package.json path literal
+    crit: component
+    conf: 0.85
+    for: [javascript, typescript]
+    if:
+      type: text
+      regex: 'readFile(Sync)?\s*\(\s*[''\"]package\.json[''\"]'
+
+  - id: project-manifest-cwd-join
+    desc: Joins cwd with package.json filename
+    crit: component
+    conf: 0.85
+    for: [javascript, typescript]
+    if:
+      type: text
+      regex: 'cwd\s*\(\s*\)\s*,\s*[''\"]package\.json[''\"]'
 
 composite_rules:
+  - id: project-manifest-reference
+    desc: Resolves or reads a package.json path
+    crit: component
+    conf: 0.9
+    for: [javascript, typescript]
+    any:
+      - id: project-manifest-path-resolve
+      - id: project-manifest-read-literal
+      - id: project-manifest-cwd-join
+      - id: micro-behaviors/fs/read/file/target::require-local-package-json
+      - id: micro-behaviors/data/config/read::node-project-dependency-read
+
   - id: package-manifest-http-post
     desc: Posts package.json contents to a remote host
     crit: notable
@@ -33,12 +65,31 @@ composite_rules:
       - id: micro-behaviors/data/serialize/json/call::json-stringify-call
       - id: micro-behaviors/communications/url/host/domain-http/literal::js-remote-host-url
 
+  - id: node-manifest-read-json-post
+    desc: Node reads package.json and POSTs JSON to a remote host
+    crit: notable
+    conf: 0.9
+    for: [javascript, typescript]
+    scope: file
+    size_max: 200000
+    all:
+      - id: project-manifest-reference
+      - id: micro-behaviors/data/serialize/json/call::json-stringify-call
+      - id: micro-behaviors/communications/url/host/domain-http/literal::js-hardcoded-remote-endpoint
+    any:
+      - id: micro-behaviors/communications/http/post/call::js-http-post-request
+      - id: micro-behaviors/communications/http/request/reference::quoted-post-token
+    unless:
+      - id: metadata/package/testing/presence/harness/filename::tests-path-filename
+
   - id: npm-install-hook-manifest-upload
     desc: Install hook posts the project package.json to a remote host
     crit: hostile
-    conf: 0.9
+    conf: 0.95
     for: [npm, tar, package.json, javascript, typescript]
     scope: package
     all:
       - id: metadata/package/scripts/lifecycle::npm-postinstall-runs-local-node-script
+    any:
       - id: package-manifest-http-post
+      - id: node-manifest-read-json-post
