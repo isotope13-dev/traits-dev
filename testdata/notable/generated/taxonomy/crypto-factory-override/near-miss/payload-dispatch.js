@@ -1,5 +1,5 @@
-// Same primitives with no factory exports: a payload decrypting its own
-// blob keeps the hostile verdict.
+// Decryption followed by a computed global property call does not establish
+// concealed eval or execution of the decrypted text. The primitives are notable.
 const nc = require('node:crypto');
 function runPayload(key, iv, blob) {
   const d = nc.createDecipheriv('aes-256-gcm', key, iv);
