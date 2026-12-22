@@ -6,18 +6,43 @@ defaults:
   crit: notable
 
 traits:
-  # `exports.exec = ...` defines a module's own function; Yarn and other bundles
-  # do this for exec, spawn and readFile without touching the built-in. A class
-  # method such as `BaseResolver.prototype.fork = ...` is not child_process.
-  # core-js and other polyfills patch `re.exec = function` on RegExp objects
-  # (the matched text starts with that receiver), which is not child_process.
+  # Resolve the assignment receiver to Node's imported module. A function
+  # named exec on a RegExp, module export, or local object is not a process hook.
   - id: node-child-process-method-replaced
     desc: Replaces a child process function
-    conf: 0.88
+    conf: 0.97
     if:
-      type: text
-      not: ['exports.', 'prototype.', {regex: '^re\.exec\s*='}]
-      regex: '([\w.]{0,30}\.)?(exec(File)?(Sync)?|spawn(Sync)?|fork)\s*=\s*(async\s+)?(function\b|\()'
+      type: tree-sitter
+      language: javascript
+      query: |
+        ((_
+          [(lexical_declaration (variable_declarator
+            name: (identifier) @module
+            value: (call_expression function: (identifier) @loader
+              arguments: (arguments (string (string_fragment) @package)))))
+           (variable_declaration (variable_declarator
+            name: (identifier) @module
+            value: (call_expression function: (identifier) @loader
+              arguments: (arguments (string (string_fragment) @package)))))]
+          (expression_statement (assignment_expression
+            left: (member_expression object: (identifier) @receiver
+              property: (property_identifier) @method)
+            right: [(function_expression) (arrow_function)])) @evidence)
+          (#eq? @loader "require")
+          (#match? @package "^(node:)?child_process$")
+          (#eq? @module @receiver)
+          (#match? @method "^(exec(File)?(Sync)?|spawn(Sync)?|fork)$"))
+        ((program
+          (import_statement (import_clause
+            [(identifier) @module (namespace_import (identifier) @module)])
+            source: (string (string_fragment) @package))
+          (expression_statement (assignment_expression
+            left: (member_expression object: (identifier) @receiver
+              property: (property_identifier) @method)
+            right: [(function_expression) (arrow_function)])) @evidence)
+          (#match? @package "^(node:)?child_process$")
+          (#eq? @module @receiver)
+          (#match? @method "^(exec(File)?(Sync)?|spawn(Sync)?|fork)$"))
 
   - id: node-computed-method-wrapped
     desc: Wraps a method chosen by name
