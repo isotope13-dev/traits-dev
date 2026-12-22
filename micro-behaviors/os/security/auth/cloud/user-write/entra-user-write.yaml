@@ -1,0 +1,209 @@
+# Neutral Entra ID user provisioning and password-profile update operations
+# across Graph REST, SDKs, PowerShell, and Azure CLI. Provisioning scripts
+# create users and reset passwords legitimately; objectives combine these
+# writes with admin role elevation, TAP MFA bypass, or GDAP pivoting.
+defaults:
+  platforms: [unix, windows]
+  for: [scripts, source]
+  crit: notable
+  conf: 0.95
+
+traits:
+  - id: entra-password-profile-field
+    desc: Sets Entra user passwordProfile payload
+    for: [scripts, source, json]
+    if:
+      type: text
+      exclude_comments: true
+      regex: '(?i)(["'']passwordProfile["'']|\bpasswordProfile\s*[:=]|-PasswordProfile\b)'
+
+  - id: entra-no-forced-password-change
+    desc: Disables forced Entra password change
+    for: [scripts, source, json]
+    if:
+      type: text
+      exclude_comments: true
+      regex: '(?i)forceChangePasswordNextSignIn["'']?\s*[:=]\s*(false|\$false)'
+
+  - id: graph-user-post-or-patch-call
+    desc: Writes Entra user via Graph HTTP client
+    for: [python, javascript, typescript, ruby, php, go, csharp]
+    if:
+      type: symbol
+      kind: call
+      regex: '(?i)(^|\.)(post|patch|postasync|patchasync|postasjsonasync)$'
+      arg:
+        index: 0
+        kind: string
+        regex: '/(v1\.0|beta)/users(/[^/?]{1,128})?/?$'
+
+  - id: graph-user-urllib-request
+    desc: urllib Graph user endpoint request
+    for: [python]
+    if:
+      type: symbol
+      kind: call
+      exact: urllib.request.Request
+      arg:
+        index: 0
+        kind: string
+        regex: '/(v1\.0|beta)/users(/[^/?]{1,128})?/?$'
+
+  - id: graph-user-urllib-patch-verb
+    desc: urllib Request uses PATCH HTTP method
+    for: [python]
+    if:
+      type: symbol
+      kind: call
+      exact: urllib.request.Request
+      arg:
+        from:
+          field: method
+          whole_value: '^PATCH$'
+
+  - id: graph-user-python-helper-write
+    desc: Helper call writes Graph user endpoint
+    for: [python]
+    if:
+      type: tree-sitter
+      language: python
+      query: |
+        ((call
+          arguments: (argument_list
+            (string) @url
+            (keyword_argument
+              name: (identifier) @kw
+              value: (string) @verb)))
+          (#eq? @kw "method")
+          (#match? @verb "^[\"'](POST|PATCH)[\"']$")
+          (#match? @url "/(v1\\.0|beta)/users(/[^/?]{1,128})?/?[\"']$"))
+
+  - id: graph-user-ps-cmdlet
+    desc: Calls Graph PowerShell user write cmdlet
+    for: [powershell]
+    if:
+      type: symbol
+      kind: call
+      regex: '(?i)^(New|Update)-Mg(Beta)?User$'
+
+  - id: graph-user-ps-rest-write
+    desc: PowerShell REST call writes Graph user
+    for: [powershell]
+    if:
+      type: tree-sitter
+      language: powershell
+      query: |
+        ((command (command_name) @client) @request
+          (#match? @client "(?i)^Invoke-(RestMethod|WebRequest)$")
+          (#match? @request "(?i)-Method\\s+(POST|PATCH)\\b")
+          (#match? @request "(?i)/(v1\\.0|beta)/users"))
+
+  - id: graph-user-request-method-call
+    desc: HTTP request method writes Graph user
+    for: [python, javascript, typescript, go]
+    if:
+      type: symbol
+      kind: call
+      regex: '(?i)(^|\.)(request|newrequest(withcontext)?)$'
+      args:
+        - index: 0
+          kind: string
+          regex: '^(POST|PATCH)$'
+        - index: 1
+          kind: string
+          regex: '/(v1\.0|beta)/users(/[^/?]{1,128})?/?$'
+
+  - id: graph-user-sdk-call
+    desc: Calls Graph SDK user write method
+    for: [python, csharp]
+    if:
+      type: symbol
+      kind: call
+      regex: '(?i)\.users(\.by_user_id)?\.(post|patch)(async)?$'
+
+  - id: graph-user-js-sdk-endpoint
+    desc: Builds Graph SDK user write request
+    for: [javascript, typescript]
+    if:
+      type: symbol
+      kind: call
+      regex: '(^|\.)api$'
+      arg:
+        index: 0
+        kind: string
+        regex: '^(/v1\.0|/beta)?/users(/[^/?]{1,128})?/?$'
+
+  - id: graph-user-fetch-write
+    desc: fetch writes Graph user endpoint
+    for: [javascript, typescript]
+    if:
+      type: symbol
+      kind: call
+      exact: fetch
+      args:
+        - index: 0
+          kind: string
+          regex: '/(v1\.0|beta)/users(/[^/?]{1,128})?/?$'
+        - index: 1
+          from:
+            field: method
+            whole_value: '^(POST|PATCH)$'
+
+  - id: az-ad-user-write-cmd
+    desc: Azure CLI creates or resets Entra user
+    for: [shell, powershell, batch]
+    if:
+      type: text
+      exclude_comments: true
+      regex: '\baz\s+ad\s+user\s+(create|update)\b'
+
+  - id: graph-user-password-reset-endpoint
+    desc: Graph auth-method password reset path
+    if:
+      type: text
+      exclude_comments: true
+      regex: '(?i)/authentication/methods/[^/\s"''`]{1,128}/resetPassword\b'
+
+composite_rules:
+  - id: graph-user-urllib-write
+    desc: urllib POST or PATCH to Graph user endpoint
+    for: [python]
+    near_bytes: 1
+    all:
+      - id: graph-user-urllib-request
+    any:
+      - id: micro-behaviors/communications/http/request/verb::urllib-request-post
+      - id: graph-user-urllib-patch-verb
+
+  - id: graph-user-js-sdk-write
+    desc: Writes Graph SDK user endpoint
+    for: [javascript, typescript]
+    near_bytes: 1
+    all:
+      - id: graph-user-js-sdk-endpoint
+    any:
+      - id: micro-behaviors/communications/http/post/call::http-post-call
+      - id: micro-behaviors/communications/http/patch::http-patch-client-call
+
+  - id: entra-user-password-profile-write
+    desc: Creates Entra user or updates user passwordProfile
+    near_bytes: 2048
+    all:
+      - id: entra-password-profile-field
+    any:
+      - id: graph-user-post-or-patch-call
+      - id: graph-user-urllib-write
+      - id: graph-user-python-helper-write
+      - id: graph-user-ps-cmdlet
+      - id: graph-user-ps-rest-write
+      - id: graph-user-request-method-call
+      - id: graph-user-sdk-call
+      - id: graph-user-js-sdk-write
+      - id: graph-user-fetch-write
+
+  - id: entra-user-account-or-password-write
+    desc: Creates Entra user or resets Entra user password
+    any:
+      - id: entra-user-password-profile-write
+      - id: az-ad-user-write-cmd
+      - id: graph-user-password-reset-endpoint
