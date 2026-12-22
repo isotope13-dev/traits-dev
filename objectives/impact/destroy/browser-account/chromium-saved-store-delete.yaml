@@ -1,6 +1,6 @@
 defaults:
   platforms: [windows, unix]
-  for: [javascript, typescript]
+  for: [javascript, typescript, python, shell, powershell, batch]
   attack: T1485
 
 traits:
@@ -11,17 +11,21 @@ traits:
     if:
       type: text
       # Profile-relative paths: the saved-password and autofill stores of a
-      # Chromium-family profile. Journal sidecars are the same stores.
-      regex: 'Default/(Login Data|Web Data)(-journal)?'
+      # Chromium-family profile. Journal sidecars are the same stores. The
+      # separator class admits path.join("Default", "Login Data") and the
+      # Windows backslash spelling as well as the slash form.
+      regex: 'Default[''"\\/, ]{1,12}(Login Data|Web Data)(-journal)?'
 
-  - id: js-recursive-force-remove-call
-    desc: Calls a Node recursive removal function
+  - id: file-removal-call
+    desc: Calls a file or tree removal function
     crit: component
     conf: 0.9
+    for: [javascript, typescript, python]
     if:
       type: symbol
       kind: call
-      regex: '(^|\.)(rm|rmSync)$'
+      # Node fs.rm/rmSync, Python os.remove/os.unlink/shutil.rmtree, Path unlink.
+      regex: '(^|\.)(rm|unlink|remove)[A-Za-z]{0,4}$'
 
   # The store must sit in a real user browser root. Automation workers launch
   # Chromium with their own --user-data-dir and wipe that private profile's
@@ -39,59 +43,73 @@ traits:
     crit: component
     conf: 0.85
     platforms: [unix]
+    # Unix roots never appear in a batch or PowerShell path; those file types
+    # require Windows.
+    for: [javascript, typescript, python, shell]
     if:
       type: text
-      regex: '(?i)\.config[\\/]{1,2}(google-chrome|chromium|microsoft-edge|BraveSoftware)'
+      regex: '(?i)\.config[''"\\/, ]{1,12}(google-chrome|chromium|microsoft-edge|BraveSoftware)'
 
   - id: chromium-macos-chrome-support
     desc: Names the macOS Google Chrome support root
     crit: component
     conf: 0.85
     platforms: [macos]
+    for: [javascript, typescript, python, shell]
     if:
       type: text
-      regex: 'Application Support[\\/]{1,2}Google[\\/]{1,2}Chrome'
+      regex: 'Application Support[''"\\/, ]{1,12}Google[''"\\/, ]{1,12}Chrome'
 
   - id: chromium-macos-edge-support
     desc: Names the macOS Microsoft Edge support root
     crit: component
     conf: 0.85
     platforms: [macos]
+    for: [javascript, typescript, python, shell]
     if:
       type: text
-      regex: 'Application Support[\\/]{1,2}Microsoft Edge'
+      regex: 'Application Support[''"\\/, ]{1,12}Microsoft Edge'
 
   - id: chromium-macos-brave-support
     desc: Names the macOS Brave support root
     crit: component
     conf: 0.85
     platforms: [macos]
+    for: [javascript, typescript, python, shell]
     if:
       type: text
-      regex: 'Application Support[\\/]{1,2}BraveSoftware'
+      regex: 'Application Support[''"\\/, ]{1,12}BraveSoftware'
 
   - id: chromium-macos-chromium-support
     desc: Names the macOS Chromium support root
     crit: component
     conf: 0.85
     platforms: [macos]
+    for: [javascript, typescript, python, shell]
     if:
       type: text
-      regex: 'Application Support[\\/]{1,2}Chromium'
+      regex: 'Application Support[''"\\/, ]{1,12}Chromium'
 
 composite_rules:
   # Deleting the saved-password store of a browser profile destroys the
   # user's credentials, not a cache. Clearing regenerable profile data is
-  # ordinary maintenance; the same removal call naming the login and autofill
+  # ordinary maintenance; the same removal naming the login and autofill
   # stores is the destructive case. The installed-browser root leg keeps a
   # tool's private --user-data-dir profile (wiped per run) out of the claim.
+  #
+  # The legs must fall within one 512-byte window. Co-occurrence alone is not
+  # enough: a package can list the store in a sync whitelist, call rm for an
+  # unrelated temp directory, and name a Chrome root in its installer, all
+  # in one file, with no removal of the store.
   - id: chromium-saved-store-deletion
     desc: Removal call targets a user's Chromium saved-login or autofill store
     crit: suspicious
     conf: 0.9
+    for: [javascript, typescript, python]
+    near_bytes: 512
     all:
       - id: chromium-saved-store-path
-      - id: js-recursive-force-remove-call
+      - id: file-removal-call
     any:
       - id: chromium-windows-user-data-segment
       - id: chromium-linux-config-root
@@ -102,3 +120,35 @@ composite_rules:
     unless:
       - id: metadata/package/testing/security-tests/scanner/cases::js-scanner-rule-id-test-context
       - id: metadata/package/testing/security-tests/scanner/quoted-source::quoted-payload-from-js-scanner-test
+
+  # File-removal command per shell, PowerShell, and batch, taken from the
+  # command-level traits that already own each syntax. Each leg is scoped to
+  # its own file type, so a shell rm cannot satisfy a batch file.
+  - id: shell-file-removal-command
+    desc: Runs a file removal command
+    crit: component
+    conf: 0.85
+    any:
+      - id: micro-behaviors/fs/delete/directory::shell-rm-command-unshadowed-or-absolute
+      - id: micro-behaviors/fs/delete/command::powershell-remove-item-command
+      - id: micro-behaviors/fs/delete/file/command::batch-del-call
+
+  # The same deletion written as a shell, PowerShell, or batch command. The
+  # command word stands in for the call, so the proximity window does the
+  # same job as in the source-language form.
+  - id: chromium-saved-store-command-deletion
+    desc: Removal command targets a Chromium saved-login or autofill store
+    crit: suspicious
+    conf: 0.88
+    for: [shell, powershell, batch]
+    near_bytes: 512
+    all:
+      - id: chromium-saved-store-path
+      - id: shell-file-removal-command
+    any:
+      - id: chromium-windows-user-data-segment
+      - id: chromium-linux-config-root
+      - id: chromium-macos-chrome-support
+      - id: chromium-macos-edge-support
+      - id: chromium-macos-brave-support
+      - id: chromium-macos-chromium-support
