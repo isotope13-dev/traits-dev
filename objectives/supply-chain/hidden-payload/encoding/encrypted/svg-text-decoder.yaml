@@ -1,0 +1,168 @@
+# Scripts that treat an SVG as a container: read text out of an element, decode
+# it, then decrypt or run it. Each role accepts any spelling (regex, offset, or
+# DOM lookup; any cipher or XOR; any key source), because those are what an
+# author changes between campaigns. Proximity keeps unrelated parts of a large
+# bundle from combining.
+#
+# Decoding alone is suspicious: a licensed-asset loader could do it. Shipping
+# the key is hostile, since whoever has the package has the key and it protects
+# nothing from them. So is running the result.
+defaults:
+  platforms: [unix, windows]
+  for: [javascript, typescript, python]
+  attack: T1027.003,T1027.013,T1140
+  mbc: B0032.001
+
+composite_rules:
+  - id: svg-element-text-read
+    desc: Script reads element text from an SVG
+    crit: component
+    conf: 0.8
+    near_bytes: 3000
+    all:
+      - id: micro-behaviors/data/embedded/payload/image::script-names-svg
+    any:
+      - id: micro-behaviors/data/embedded/payload/image::markup-element-body-capture
+      - id: micro-behaviors/data/embedded/payload/image::markup-attribute-value-capture
+      - id: micro-behaviors/data/embedded/payload/image::markup-element-index-slice
+      - id: micro-behaviors/data/embedded/payload/image::svg-metadata-element-lookup
+
+  - id: svg-element-decode
+    desc: Script decodes encoded text read from an SVG
+    crit: notable
+    conf: 0.85
+    near_bytes: 3000
+    all:
+      - id: svg-element-text-read
+    any:
+      - id: micro-behaviors/data/decode/base64/call::buffer-from-base64
+      - id: micro-behaviors/data/decode/base64/call::atob-decode
+      - id: micro-behaviors/data/decode/base64/call::b64decode-call
+      - id: micro-behaviors/data/decode/hex::buffer-from-hex-call
+      - id: micro-behaviors/data/decode/hex::python-fromhex
+      # Fernet decodes its own Base64.
+      - id: micro-behaviors/crypto/decrypt/transform/symmetric::fernet-decrypt-call-context
+
+  - id: script-data-decryption
+    desc: Script decrypts or unmasks data
+    crit: component
+    conf: 0.8
+    any:
+      - id: micro-behaviors/crypto/decrypt/initialize::createDecipheriv
+      - id: micro-behaviors/crypto/decrypt/initialize::node-aliased-aes-gcm-indicators
+      - id: micro-behaviors/crypto/provider/webcrypto::webcrypto-aes-gcm-decrypt
+      - id: micro-behaviors/crypto/provider/webcrypto::webcrypto-decrypt-source-call
+      - id: micro-behaviors/crypto/decrypt/initialize::python-aesgcm-decrypt-call
+      - id: micro-behaviors/crypto/decrypt/transform/symmetric::python-symmetric-decrypt-layer
+      - id: micro-behaviors/data/arithmetic::xor-modulo-loop-observation
+      - id: micro-behaviors/data/bitwise/xor-forms/indexed
+
+  # Named atoms, not the process directory: a regex `.exec()` reads as a launch
+  # there, and every extractor here uses one.
+  - id: script-process-launch
+    desc: Script starts a process
+    crit: component
+    conf: 0.9
+    any:
+      - id: micro-behaviors/process/create/exec::node-process-launch-call
+      - id: micro-behaviors/process/create/subprocess/launch::node-spawn-or-fork-call
+      - id: micro-behaviors/process/create/subprocess/launch::python-subprocess-launch-calls
+      - id: micro-behaviors/os/handler/open::os-startfile-call
+
+  - id: script-shipped-cipher-key
+    desc: Script decrypts with a key it ships
+    crit: notable
+    conf: 0.85
+    near_bytes: 6000
+    all:
+      - id: script-data-decryption
+    any:
+      - id: metadata/encoding/hex/blob::hex-64-literal
+      - id: micro-behaviors/crypto/decrypt/initialize::node-static-key-decipher
+      - id: micro-behaviors/crypto/symmetric/fernet::fernet-symbol-base64-literal
+
+  - id: svg-concealed-data-decoder
+    desc: Script decrypts data hidden in an SVG
+    crit: suspicious
+    conf: 0.85
+    near_bytes: 6000
+    all:
+      - id: svg-element-decode
+      - id: script-data-decryption
+
+  - id: svg-shipped-key-decoder
+    desc: Script decrypts data hidden in an SVG with a key it ships
+    crit: hostile
+    conf: 0.9
+    near_bytes: 6000
+    all:
+      - id: svg-element-decode
+      - id: script-shipped-cipher-key
+
+  - id: svg-concealed-data-execution
+    desc: Script decrypts data hidden in an SVG and starts a process
+    crit: hostile
+    conf: 0.92
+    near_bytes: 10000
+    all:
+      - id: svg-element-decode
+      - id: script-data-decryption
+      - id: script-process-launch
+
+  - id: svg-decoded-executable-launch
+    desc: Script writes an executable decoded from an SVG and starts it
+    crit: hostile
+    conf: 0.92
+    near_bytes: 10000
+    all:
+      - id: svg-element-decode
+      - id: micro-behaviors/fs/write/file
+      - id: script-process-launch
+    any:
+      - id: micro-behaviors/fs/path/extension::js-executable-filename-literal
+      - id: micro-behaviors/fs/chmod/executable
+      - id: micro-behaviors/process/daemonize
+
+  - id: svg-decoded-code-execution
+    desc: Script runs code decoded from an SVG
+    crit: hostile
+    conf: 0.88
+    near_bytes: 4000
+    all:
+      - id: svg-element-decode
+    any:
+      - id: micro-behaviors/metaprogramming/generation/function::new-function-constructor-call
+      - id: micro-behaviors/process/interpreter/eval/python-builtins::exec-builtin
+
+  # The carrier does not have to be an SVG. Without the extraction step this is
+  # weaker evidence, so it stays suspicious.
+  - id: media-shipped-key-decoder
+    desc: Script decrypts image or font data with a key it ships
+    crit: suspicious
+    conf: 0.8
+    near_bytes: 4000
+    all:
+      - id: micro-behaviors/data/embedded/payload/image::script-names-image-or-font
+      - id: script-shipped-cipher-key
+
+  # The same roles divided between modules of one package.
+  - id: svg-split-shipped-key-decoder
+    desc: Package splits SVG data extraction from fixed-key decryption
+    for: [npm, whl, python-sdist, zip, tar, javascript, typescript, python]
+    crit: suspicious
+    conf: 0.85
+    scope: package
+    all:
+      - id: svg-element-decode
+      - id: script-shipped-cipher-key
+
+  - id: svg-carrier-with-decryptor
+    desc: Package pairs an SVG holding ciphertext with a decryptor
+    for: [npm, whl, python-sdist, zip, tar, svg, javascript, typescript, python]
+    crit: hostile
+    conf: 0.9
+    scope: package
+    all:
+      - id: metadata/encoding/base64/blob::document-unrecognized-encoded-data
+      - id: metadata/encoding/base64/blob::document-encoded-high-entropy-block
+      - id: script-data-decryption
