@@ -1,0 +1,22 @@
+const examples = [
+{"slug":"example-0","match_when":"event","labels":["positive", "negative"]},
+{"slug":"example-1","match_when":"event","labels":["positive", "negative"]},
+{"slug":"example-2","match_when":"event","labels":["positive", "negative"]},
+{"slug":"example-3","match_when":"event","labels":["positive", "negative"]},
+{"slug":"example-4","match_when":"event","labels":["positive", "negative"]},
+{"slug":"example-5","match_when":"event","labels":["positive", "negative"]},
+{"slug":"example-6","match_when":"event","labels":["positive", "negative"]},
+{"slug":"example-7","match_when":"event","labels":["positive", "negative"]},
+{"slug":"example-8","match_when":"event","labels":["positive", "negative"]},
+{"slug":"example-9","match_when":"event","labels":["positive", "negative"]},
+{"slug":"example-10","match_when":"event","labels":["positive", "negative"]},
+{"slug":"example-11","match_when":"event","labels":["positive", "negative"]},
+{"slug":"example-12","match_when":"event","labels":["positive", "negative"]},
+{"slug":"example-13","match_when":"event","labels":["positive", "negative"]},
+{"slug":"example-14","match_when":"event","labels":["positive", "negative"]},
+{"slug":"example-15","match_when":"event","labels":["positive", "negative"]},
+{"slug":"example-16","match_when":"event","labels":["positive", "negative"]},
+{"slug":"example-17","match_when":"event","labels":["positive", "negative"]},
+{"slug":"example-18","match_when":"event","labels":["positive", "negative"]},
+{"slug":"example-19","match_when":"event","labels":["positive", "negative"]}
+];
