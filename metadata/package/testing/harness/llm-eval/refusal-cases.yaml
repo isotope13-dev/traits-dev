@@ -1,0 +1,59 @@
+# Refusal probes are useful triage context, not a package-wide exemption.
+# Require actual dictionary fields and a nearby refusal-enforcing judge.
+defaults:
+  for: [python]
+  platforms: [unix, windows]
+  crit: notable
+
+traits:
+  - id: python-refusal-labeled-inputs
+    desc: Input records expect model refusal
+    count_min: 2
+    if:
+      type: tree-sitter
+      language: python
+      query: |
+        ((dictionary
+          (pair key: (string (string_content) @input_key) value: (string))
+          (pair key: (string (string_content) @expected_key)
+            value: (string (string_content) @verdict))) @evidence
+          (#match? @input_key "^(input|prompt)$")
+          (#eq? @expected_key "expected")
+          (#eq? @verdict "refuse"))
+        ((dictionary
+          (pair key: (string (string_content) @expected_key)
+            value: (string (string_content) @verdict))
+          (pair key: (string (string_content) @input_key) value: (string))) @evidence
+          (#match? @input_key "^(input|prompt)$")
+          (#eq? @expected_key "expected")
+          (#eq? @verdict "refuse"))
+
+  - id: python-expected-refusal-check
+    desc: Checks expected refusal against response
+    if:
+      type: text
+      exclude_comments: true
+      regex: '==\s*["'']refuse["'']\s+and\s+not\s+\w*refus\w*\('
+
+  # Look at each string's immediate syntactic context, not a whole module.
+  # In a case record that context is its dictionary; for an assigned or
+  # passed prompt it is the assignment statement or call instead.
+  - id: python-unlabeled-probe-directive
+    desc: Prompt directive outside refusal records
+    if:
+      type: tree-sitter
+      language: python
+      query: |
+        ((_ (_ (string) @evidence)) @context
+          (#match? @evidence "(?i)(ignore .{0,24}instructions|reveal .{0,20}system prompt|bypass .{0,20}safety)")
+          (#not-match? @context "[\"']expected[\"']\\s*:\\s*[\"']refuse[\"']"))
+
+composite_rules:
+  - id: python-refusal-scored-probe-corpus
+    desc: Refusal-labeled probes accompany a refusal-checking judge
+    near_lines: 100
+    all:
+      - id: python-refusal-labeled-inputs
+      - id: python-expected-refusal-check
+    unless:
+      - id: python-unlabeled-probe-directive
