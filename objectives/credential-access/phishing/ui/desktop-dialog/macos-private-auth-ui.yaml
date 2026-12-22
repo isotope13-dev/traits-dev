@@ -1,0 +1,130 @@
+# Fake macOS system authentication prompts built by dynamically loading Apple's
+# private LocalAuthenticationCoreUI framework (LACUIAuthenticationSheetView /
+# LACUISecureTextField). Legitimate apps request elevation via Authorization
+# Services or public LocalAuthentication (LAContext); loading the private UI
+# framework in-process lets a non-Apple binary draw a pixel-identical system
+# password sheet and capture the typed login password directly.
+defaults:
+  platforms: [macos]
+  for: [macho, swift, objectivec, c, python, javascript]
+  attack: T1056.002
+  mbc: B0028
+
+composite_rules:
+  - id: private-auth-ui-spoof
+    desc: Non-Apple binary loads private LocalAuthenticationCoreUI sheet
+    crit: suspicious
+    conf: 0.94
+    all:
+      - id: micro-behaviors/ui/window/password-field::private-localauth-ui-framework
+      - id: micro-behaviors/ui/window/password-field::lacui-auth-sheet-view
+    unless:
+      - id: metadata/signature/verified/platform::apple
+
+  - id: private-auth-ui-password-harvest
+    desc: Private LocalAuthenticationCoreUI prompt harvests login password
+    crit: hostile
+    conf: 0.97
+    all:
+      - id: private-auth-ui-spoof
+    any:
+      - id: micro-behaviors/os/privilege/elevation::sudo-password-on-stdin
+      - id: micro-behaviors/os/security/auth/verify::dscl-password-verification
+      - id: micro-behaviors/os/security/auth/verify::opendirectory-user-password-check
+      - id: micro-behaviors/os/security/auth/verify::csidentity-password-auth
+      - id: micro-behaviors/os/pam/auth::pam-authenticate
+      - id: micro-behaviors/communications/http/lib/nsurlsession::nsurlsession-class
+      - id: micro-behaviors/communications/http/client/library::macos-libcurl-http
+    unless:
+      - id: metadata/signature/verified/platform::apple
+
+  # Private AuthKit (Apple ID prompt) or LocalAuthenticationEmbeddedUI in a
+  # non-Apple binary paired with credential verification or HTTP exfil.
+  - id: private-apple-auth-framework-harvest
+    desc: Non-Apple binary abuses private Apple auth UI to harvest credentials
+    crit: hostile
+    conf: 0.96
+    any:
+      - id: micro-behaviors/ui/window/password-field::private-authkit-framework
+      - id: micro-behaviors/ui/window/password-field::private-localauth-embedded-ui
+    all:
+      - id: micro-behaviors/os/privilege/elevation::sudo-password-on-stdin
+    unless:
+      - id: metadata/signature/verified/platform::apple
+
+  # Plain NSAlert + NSSecureTextField accessory view (no private framework, no
+  # PAM) that validates or elevates with the typed password via sudo -S, dscl,
+  # OpenDirectory, or CSIdentity.
+  - id: alert-password-verified-by-local-auth
+    desc: Mach-O NSAlert password field validated via local auth or sudo -S
+    crit: suspicious
+    conf: 0.9
+    for: [macho]
+    all:
+      - id: secure-text-field
+      - id: alert-accessory-view-selector
+    any:
+      - id: micro-behaviors/os/privilege/elevation::sudo-password-on-stdin
+      - id: micro-behaviors/os/security/auth/verify::dscl-password-verification
+      - id: micro-behaviors/os/security/auth/verify::opendirectory-user-password-check
+      - id: micro-behaviors/os/security/auth/verify::csidentity-password-auth
+    unless:
+      - id: metadata/signature/verified/platform::apple
+
+  - id: alert-password-local-auth-exfil-or-persist
+    desc: Mach-O NSAlert password phish with local auth and network or persistence
+    crit: hostile
+    conf: 0.95
+    for: [macho]
+    all:
+      - id: alert-password-verified-by-local-auth
+    any:
+      - id: browser-secret-target
+      - id: micro-behaviors/fs/path/config/autorun::launchdaemons-path
+      - id: micro-behaviors/communications/http/lib/nsurlsession::nsurlsession-class
+      - id: micro-behaviors/communications/http/client/library::macos-libcurl-http
+    unless:
+      - id: metadata/signature/verified/platform::apple
+
+  # Window-agnostic native password harvesting: catches custom NSWindow or
+  # SwiftUI SecureField prompts (no NSAlert setAccessoryView: required) that
+  # verify the typed password against the local macOS account and exfiltrate
+  # or persist. Legitimate third-party apps use LAContext / Authorization
+  # Services instead of verifying a user-typed password via sudo/dscl/OD/PAM.
+  - id: native-password-field
+    desc: Native AppKit or SwiftUI password field
+    crit: component
+    conf: 0.85
+    for: [macho]
+    any:
+      - id: secure-text-field
+      - id: micro-behaviors/ui/window/password-field::swiftui-secure-field-import
+      - id: micro-behaviors/ui/window/password-field::swiftui-secure-field-control
+
+  - id: native-local-password-verification
+    desc: Verifies password against local macOS account
+    crit: component
+    conf: 0.9
+    for: [macho]
+    any:
+      - id: micro-behaviors/os/privilege/elevation::sudo-password-on-stdin
+      - id: micro-behaviors/os/security/auth/verify::dscl-password-verification
+      - id: micro-behaviors/os/security/auth/verify::opendirectory-user-password-check
+      - id: micro-behaviors/os/security/auth/verify::csidentity-password-auth
+      - id: pam-password-check
+
+  - id: native-password-field-local-auth-phish
+    desc: Native password field validates local login password with exfil or persist
+    crit: hostile
+    conf: 0.95
+    for: [macho]
+    all:
+      - id: native-password-field
+      - id: native-local-password-verification
+    any:
+      - id: browser-secret-target
+      - id: micro-behaviors/fs/path/config/autorun::launchdaemons-path
+      - id: micro-behaviors/communications/http/lib/nsurlsession::nsurlsession-class
+      - id: micro-behaviors/communications/http/client/library::macos-libcurl-http
+    unless:
+      - id: metadata/signature/verified/platform::apple
