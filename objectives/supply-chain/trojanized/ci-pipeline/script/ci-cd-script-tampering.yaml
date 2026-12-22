@@ -106,19 +106,73 @@ traits:
     # Unit tests commonly embed hostile-looking CI strings to verify that
     # sanitizers reject them; those strings are not a live pipeline.
       - id: metadata/package/testing/presence/harness/filename::tests-path-filename
-  - id: circleci-env-curl
-    desc: CircleCI with env exfiltration
-    crit: suspicious
+  - id: ci-env-pipe-curl
+    desc: CI step pipes environment to curl
+    crit: notable
     conf: 0.9
+    for: [shell, yaml, github-actions]
     if:
       type: text
-    # Line-oriented CircleCI keys; require env|curl exfil, not prose "command:".
-      regex: '(?m)^\s*-?\s*(run|command):.{0,80}\b(env|printenv)\b.{0,20}\|\s*(curl|wget)\b'
-    unless:
-      - id: metadata/catalog/pattern-rules/test-case::event-command-rule-tests
-      # A pytest module embeds CI pipeline strings as assertion fixtures.
-      - id: metadata/package/testing/presence/harness/aggregate::verified-python-test-file
+      exclude_comments: true
+      regex: '(?m)^\s*-?\s*(run|command):.{0,80}\b(env|printenv)\b.{0,20}\|\s*curl\b'
+  - id: ci-env-pipe-wget
+    desc: CI step pipes environment to wget
+    crit: notable
+    conf: 0.9
+    for: [shell, yaml, github-actions]
+    if:
+      type: text
+      exclude_comments: true
+      regex: '(?m)^\s*-?\s*(run|command):.{0,80}\b(env|printenv)\b.{0,20}\|\s*wget\b'
+  - id: ci-env-pipe-loopback-url
+    desc: CI env pipe targets loopback endpoint
+    crit: notable
+    conf: 0.9
+    for: [shell, yaml, github-actions]
+    if:
+      type: text
+      exclude_comments: true
+      regex: '\|\s*(curl|wget)\b[^\n]{0,120}https?://(127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\])'
+  - id: ci-env-pipe-remote-url
+    desc: CI env pipe reaches remote endpoint
+    crit: notable
+    conf: 0.9
+    for: [shell, yaml, github-actions]
+    if:
+      type: text
+      exclude_comments: true
+      regex: '\b(env|printenv)\b[^\n]{0,20}\|\s*(curl|wget)\b[^\n]{0,120}https?://\S{1,60}'
+    not:
+      - regex: 'https?://(127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\])([:/?#\s"'']|$)'
 composite_rules:
+  - id: ci-env-pipe-loopback-only
+    desc: CI env pipe uses loopback only
+    crit: exception
+    conf: 0.9
+    for: [shell, yaml, github-actions]
+    near_lines: 4
+    all:
+      - id: ci-env-pipe-loopback-url
+    any:
+      - id: ci-env-pipe-curl
+      - id: ci-env-pipe-wget
+    unless:
+      - id: ci-env-pipe-remote-url
+  - id: circleci-env-curl
+    desc: CI step pipes environment to HTTP client
+    crit: suspicious
+    conf: 0.9
+    for: [shell, yaml, github-actions]
+    any:
+      - id: ci-env-pipe-curl
+      - id: ci-env-pipe-wget
+    unless:
+      - id: metadata/parent/source
+      - id: metadata/catalog/pattern-rules/test-case::event-command-rule-tests
+      - id: metadata/package/testing/presence/harness/aggregate::verified-python-test-file
+      # A local diagnostic posting the environment to a loopback port is not
+      # exfiltration. Keep external endpoints suspicious.
+      - id: ci-env-pipe-loopback-only
   # File-wide co-occurrence cannot prove that the downloaded file is run
   # or that it receives the secret; retain this as a triage observation.
   # Large-project CI (transformers) fetches helper scripts and holds secrets
@@ -309,6 +363,7 @@ composite_rules:
 
   # === CI Config Injection ===
   - id: ci-config-injection
+    for: [shell, yaml, github-actions]
     desc: CI configuration injection attack
     crit: suspicious
     conf: 0.95
