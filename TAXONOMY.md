@@ -839,8 +839,9 @@ alternatives span classes.
   (`package.json` name, PKG-INFO name). `listed-archive-name` holds the name
   inside a package archive (npm tarball member, `.nupkg`, wheel distribution, and
   the sklern wheel/sdist composite). A package with both a loose and an archived
-  name carries one rule in each leaf. `listed-release` holds version evidence and composites requiring affected
-  coordinates. A name with a different version can retain name evidence without matching
+  name carries one rule in each leaf. `listed-release` holds version evidence and loose-manifest composites requiring affected
+  coordinates. `listed-archive-release` holds the `scope: archive` composites for the same coordinates, so a release with both a
+  loose and an archived manifest carries one rule in each leaf. A name with a different version can retain name evidence without matching
   the listed-release composite.
 - `supply-chain/security-hold` records an explicit policy verdict on a held
   dependency, including an inert replacement. Require authoritative registry
