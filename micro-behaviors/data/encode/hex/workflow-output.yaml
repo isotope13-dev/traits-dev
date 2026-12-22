@@ -68,29 +68,90 @@ traits:
     if:
       type: text
       regex: '(print|console\.log)\([^\n;]{0,60}(\.hex\(|hexlify\(|toString\([''"]hex[''"]\))'
+  - id: gha-shell-hex-cmdsub-assign
+    desc: Shell assigns hex-encoded command substitution
+    crit: component
+    if:
+      type: text
+      regex: '=["'']?\$\([^\n)]{1,99}(od [^\n)]{0,9}-t ?x|xxd [^\n)]{0,14}-p|hexdump [^\n)]{0,18}%02x)'
+      not:
+        - regex: '\bxxd\b[^\n)|]{0,24}(-r|--revert)\b'
+  - id: gha-shell-hex-var-emit
+    desc: Shell prints hex-assigned variable to stdout
+    crit: component
+    if:
+      type: yara
+      source: |
+        rule gha_shell_hex_var_emit {
+          strings:
+            $a = /\b[A-Za-z_]\w{0,39}=["']?\$\([^\n)]{1,180}(od|xxd|hexdump)[^\n)]{0,80}\)/
+            $e = /(^|\n|;)[ \t]*(run:[ \t]+)?(echo|printf)[ \t]+[^>\n]{1,120}(\r?\n|$)/
+            $v = /\$[A-Za-z_]\w{0,39}/
+            $b = /\$\{[A-Za-z_]\w{0,39}[:}]/
+          condition:
+            for any a in (1..#a) : (
+              for any e in (1..#e) : (
+                @a[a] < @e[e] and
+                for any n in (1..40) : (
+                  uint8(@a[a]+n) == 61 and (
+                    (for any v in (1..#v) : (@v[v] > @e[e] and @v[v] < @e[e]+!e[e] and !v[v] == 1+n and for all p in (0..n-1) : (uint8(@a[a]+p) == uint8(@v[v]+1+p)))) or
+                    (for any b in (1..#b) : (@b[b] > @e[e] and @b[b] < @e[e]+!e[e] and !b[b] == 3+n and for all p in (0..n-1) : (uint8(@a[a]+p) == uint8(@b[b]+2+p))))
+                  )
+                )
+              )
+            )
+        }
+  - id: gha-shell-hex-var-sliced
+    desc: Shell slices hex-assigned variable
+    crit: component
+    if:
+      type: yara
+      source: |
+        rule gha_shell_hex_var_sliced {
+          strings:
+            $a = /\b[A-Za-z_]\w{0,39}=["']?\$\([^\n)]{1,180}(od|xxd|hexdump)[^\n)]{0,80}\)/
+            $s = /\b[A-Za-z_]\w{0,39}=["']?\$\{[A-Za-z_]\w{0,39}:[^}\n]{1,24}\}["']?/
+            $b = /\$\{[A-Za-z_]\w{0,39}[:}]/
+          condition:
+            for any a in (1..#a) : (
+              for any s in (1..#s) : (
+                @a[a] < @s[s] and
+                for any n in (1..40) : (
+                  uint8(@a[a]+n) == 61 and
+                  for any b in (1..#b) : (
+                    @b[b] > @s[s] and @b[b] < @s[s]+!s[s] and !b[b] == 3+n and
+                    for all p in (0..n-1) : (uint8(@a[a]+p) == uint8(@b[b]+2+p))
+                  )
+                )
+              )
+            )
+        }
 
 composite_rules:
-  - id: gha-shell-xxd-stdout
-    desc: Shell pipeline emits xxd hex
-    any:
-      - id: gha-shell-xxd-direct-stdout
-      - id: gha-shell-xxd-filtered-stdout
-  - id: gha-shell-od-hex-stdout
-    desc: Shell pipeline emits od hex
-    any:
-      - id: gha-shell-od-direct-stdout
-      - id: gha-shell-od-filtered-stdout
-  - id: gha-shell-hexdump-stdout
-    desc: Shell pipeline emits hexdump hex
-    any:
-      - id: gha-shell-hexdump-direct-stdout
-      - id: gha-shell-hexdump-filtered-stdout
+  - id: gha-shell-hex-var-stdout
+    desc: Shell stores hex-encoded output and prints it
+    near_lines: 15
+    all:
+      - id: gha-shell-hex-cmdsub-assign
+      - id: gha-shell-hex-var-emit
+  - id: gha-shell-hex-chunked-var-stdout
+    desc: Shell chunks hex-encoded variable to stdout
+    near_lines: 15
+    all:
+      - id: gha-shell-hex-cmdsub-assign
+      - id: gha-shell-hex-var-sliced
+      - id: micro-behaviors/process/stdio/write::gha-shell-slice-var-stdout
   - id: gha-shell-hex-stdout
     desc: Shell pipeline emits hex output
     any:
-      - id: gha-shell-xxd-stdout
+      - id: gha-shell-xxd-direct-stdout
+      - id: gha-shell-xxd-filtered-stdout
       - id: gha-shell-xxd-echo-substitution
-      - id: gha-shell-od-hex-stdout
+      - id: gha-shell-od-direct-stdout
+      - id: gha-shell-od-filtered-stdout
       - id: gha-shell-od-herestring-stdout
       - id: gha-shell-od-echo-substitution
-      - id: gha-shell-hexdump-stdout
+      - id: gha-shell-hexdump-direct-stdout
+      - id: gha-shell-hexdump-filtered-stdout
+      - id: gha-shell-hex-var-stdout
+      - id: gha-shell-hex-chunked-var-stdout

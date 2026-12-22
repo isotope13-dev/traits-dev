@@ -5,11 +5,72 @@ defaults:
   conf: 0.96
 
 traits:
-  - id: gha-shell-base64-stdout
+  - id: gha-shell-base64-pipe-stdout
     desc: Shell pipeline logs Base64 output
     if:
       type: text
       regex: '(?m)\|[ \t]*(/\S+/)?base64( +(-w *|--wrap[= ])\d+)?( *\| *(tr|fold|sed)[^<>)\n]{1,80})? *$'
+
+  - id: gha-shell-base64-cmdsub-assign
+    desc: Shell assigns Base64 command substitution
+    crit: component
+    if:
+      type: text
+      regex: '=["'']?\$\([^\n)]{1,99}\b(base64\b|openssl [^\n)]{0,16}-?base64\b)'
+      not:
+        - regex: '\b(base64|openssl)\b[^\n)|]{0,24}(-[A-Za-z]*[dD][A-Za-z]*|--decode)\b'
+
+  - id: gha-shell-base64-var-emit
+    desc: Shell prints Base64-assigned variable to stdout
+    crit: component
+    if:
+      type: yara
+      source: |
+        rule gha_shell_base64_var_emit {
+          strings:
+            $a = /\b[A-Za-z_]\w{0,39}=["']?\$\([^\n)]{1,180}base64[^\n)]{0,80}\)/
+            $e = /(^|\n|;)[ \t]*(run:[ \t]+)?(echo|printf)[ \t]+[^>\n]{1,120}(\r?\n|$)/
+            $v = /\$[A-Za-z_]\w{0,39}/
+            $b = /\$\{[A-Za-z_]\w{0,39}[:}]/
+          condition:
+            for any a in (1..#a) : (
+              for any e in (1..#e) : (
+                @a[a] < @e[e] and
+                for any n in (1..40) : (
+                  uint8(@a[a]+n) == 61 and (
+                    (for any v in (1..#v) : (@v[v] > @e[e] and @v[v] < @e[e]+!e[e] and !v[v] == 1+n and for all p in (0..n-1) : (uint8(@a[a]+p) == uint8(@v[v]+1+p)))) or
+                    (for any b in (1..#b) : (@b[b] > @e[e] and @b[b] < @e[e]+!e[e] and !b[b] == 3+n and for all p in (0..n-1) : (uint8(@a[a]+p) == uint8(@b[b]+2+p))))
+                  )
+                )
+              )
+            )
+        }
+
+  - id: gha-shell-base64-var-sliced
+    desc: Shell slices Base64-assigned variable
+    crit: component
+    if:
+      type: yara
+      source: |
+        rule gha_shell_base64_var_sliced {
+          strings:
+            $a = /\b[A-Za-z_]\w{0,39}=["']?\$\([^\n)]{1,180}base64[^\n)]{0,80}\)/
+            $s = /\b[A-Za-z_]\w{0,39}=["']?\$\{[A-Za-z_]\w{0,39}:[^}\n]{1,24}\}["']?/
+            $b = /\$\{[A-Za-z_]\w{0,39}[:}]/
+          condition:
+            for any a in (1..#a) : (
+              for any s in (1..#s) : (
+                @a[a] < @s[s] and
+                for any n in (1..40) : (
+                  uint8(@a[a]+n) == 61 and
+                  for any b in (1..#b) : (
+                    @b[b] > @s[s] and @b[b] < @s[s]+!s[s] and !b[b] == 3+n and
+                    for all p in (0..n-1) : (uint8(@a[a]+p) == uint8(@b[b]+2+p))
+                  )
+                )
+              )
+            )
+        }
 
   - id: gha-shell-base64-herestring-stdout
     desc: Shell here-string logs Base64 output
@@ -179,6 +240,28 @@ traits:
       regex: '(urlsafe_)?b64encode\(\s*[A-Za-z_]\w*\s*[^''\"\w]'
 
 composite_rules:
+  - id: gha-shell-base64-var-stdout
+    desc: Shell stores Base64 output and prints it
+    near_lines: 15
+    all:
+      - id: gha-shell-base64-cmdsub-assign
+      - id: gha-shell-base64-var-emit
+
+  - id: gha-shell-base64-chunked-var-stdout
+    desc: Shell chunks Base64 variable to stdout
+    near_lines: 15
+    all:
+      - id: gha-shell-base64-cmdsub-assign
+      - id: gha-shell-base64-var-sliced
+      - id: micro-behaviors/process/stdio/write::gha-shell-slice-var-stdout
+
+  - id: gha-shell-base64-stdout
+    desc: Shell logs Base64 encoded output
+    any:
+      - id: gha-shell-base64-pipe-stdout
+      - id: gha-shell-base64-var-stdout
+      - id: gha-shell-base64-chunked-var-stdout
+
   - id: gha-shell-encrypted-stdout
     desc: Shell pipeline logs armored encrypted output
     any:
