@@ -26,3 +26,93 @@ traits:
     if:
       type: text
       regex: '^[A-Za-z0-9+/]{100,}={0,2}\s*$'
+
+  # Base64 stored directly as element text, a comment, or an attribute value.
+  # Image data URIs never qualify: a MIME prefix separates the quote from the
+  # data. Editors do store private data as element text, so a block with an
+  # editor's own label and matching header is skipped (Illustrator PGF, XMP
+  # thumbnail, C2PA manifest, Excalidraw scene). Each block is judged alone, so
+  # a decoy editor block does not excuse a second payload. Element names,
+  # attributes, and container magic are free for an author to change, so none
+  # is required. Illustrator splits its data into adjacent CDATA sections;
+  # `[^\]]>` skips the continuations.
+  - id: svg-unrecognized-base64-text
+    desc: SVG element text holds unrecognized Base64
+    crit: notable
+    conf: 0.9
+    size_min: 16384
+    if:
+      type: yara
+      source: |
+        rule svg_unrecognized_base64_text {
+          strings:
+            $text = /[^\]]>\s{0,40}(<!\[CDATA\[\s{0,40})?[A-Za-z0-9+\/]{64}/
+            $pgf = /_pgf"[^>]{0,90}>\s{0,40}(<!\[CDATA\[\s{0,40})?(KLUv|eJ)/
+            $thumbnail = /xmpGImg:image>\s{0,40}\/9j\//
+            $c2pa = /<c2pa:manifest[^>]{0,90}>\s{0,40}AA/
+            $excalidraw = /payload-start -->\s{0,40}eyJ/
+            $close = "</"
+          condition:
+            for any i in (1..#text) : (
+              @text[i] + 16384 < filesize and
+              not $close in (@text[i]+1..@text[i]+16384) and
+              not any of ($pgf, $thumbnail, $c2pa, $excalidraw) in (@text[i]-110..@text[i])
+            )
+        }
+
+  - id: svg-comment-base64-block
+    desc: SVG comment holds a large Base64 block
+    crit: notable
+    conf: 0.9
+    size_min: 16384
+    if:
+      type: yara
+      source: |
+        rule svg_comment_base64_block {
+          strings:
+            $open = /<!--\s{0,40}[A-Za-z0-9+\/]{64}/
+            $end = "-->"
+          condition:
+            for any i in (1..#open) : (
+              @open[i] + 16384 < filesize and
+              not $end in (@open[i]..@open[i]+16384)
+            )
+        }
+
+  - id: svg-attribute-base64-block
+    desc: SVG attribute holds a large Base64 block
+    crit: notable
+    conf: 0.9
+    size_min: 16384
+    if:
+      type: yara
+      source: |
+        rule svg_attribute_base64_block {
+          strings:
+            $open = /=["'][A-Za-z0-9+\/]{64}/
+            $quote = /["']/
+          condition:
+            for any i in (1..#open) : (
+              @open[i] + 16384 < filesize and
+              not $quote in (@open[i]+2..@open[i]+16384)
+            )
+        }
+
+  # Encoded MZ, ELF, 7z and RAR magics at the start of a value or line.
+  - id: svg-base64-executable-header
+    desc: SVG holds a Base64 executable header
+    crit: notable
+    conf: 0.95
+    if:
+      type: text
+      regex: '(^|>|<!--|A\[|=["''])\s{0,40}(TV(qQ|pQ|p4|oA|qA)AA|TVpBUlVI|f0VMRg|N3q8rycc|UmFyIRoH)'
+
+composite_rules:
+  - id: svg-unexplained-base64-block
+    desc: SVG stores a large Base64 block no known editor writes
+    crit: notable
+    conf: 0.9
+    any:
+      - id: svg-unrecognized-base64-text
+      - id: svg-comment-base64-block
+      - id: svg-attribute-base64-block
