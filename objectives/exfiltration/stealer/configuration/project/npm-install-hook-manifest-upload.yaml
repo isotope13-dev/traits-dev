@@ -11,17 +11,19 @@ defaults:
   attack: T1195.002,T1041
 
 traits:
-  # Tools that read their own package.json (join(__dirname, 'package.json'))
-  # are not consumer manifests. A root starting with an underscore (__dirname)
-  # is therefore excluded; any other root, or a bare relative path, counts.
-  - id: project-manifest-path-resolve
-    desc: Resolves a package.json path outside the module
+  # Tools that read their own package.json (join(__dirname, 'package.json') or
+  # ESM join(packageRoot, 'package.json')) or anchor createRequire(...) are not
+  # consumer manifest leaks. Require an actual file read targeting the invoking
+  # consumer project (process.cwd(), INIT_CWD, bare relative path, or parent
+  # traversal out of node_modules).
+  - id: project-manifest-read-resolved
+    desc: Reads a resolved package.json path
     crit: component
     conf: 0.85
     for: [javascript, typescript]
     if:
       type: text
-      regex: '(resolve|join)\(\s*([''"]package\.json|[a-zA-Z][\w.()]{0,40}\s*,[^)]{0,80}package\.json)'
+      regex: 'readFile(Sync)?\s*\([^;\n]{0,60}(resolve|join)\([^)]{0,80}package\.json'
 
   - id: project-manifest-read-literal
     desc: Reads a package.json path literal
@@ -30,27 +32,76 @@ traits:
     for: [javascript, typescript]
     if:
       type: text
-      regex: 'readFile(Sync)?\s*\(\s*[''\"]package\.json[''\"]'
+      regex: 'readFile(Sync)?\s*\(\s*[''"]package\.json[''"]'
 
-  - id: project-manifest-cwd-join
-    desc: Joins cwd with package.json filename
+  - id: project-manifest-invocation-join
+    desc: Joins cwd or INIT_CWD with package.json
     crit: component
     conf: 0.85
     for: [javascript, typescript]
     if:
       type: text
-      regex: 'cwd\s*\(\s*\)\s*,\s*[''\"]package\.json[''\"]'
+      regex: '(resolve|join)\(\s*(process\.cwd\(\)|process\.env\.INIT_CWD)[^)]{0,80}package\.json'
+
+  - id: project-manifest-parent-require
+    desc: Requires a parent package.json
+    crit: component
+    conf: 0.85
+    for: [javascript, typescript]
+    if:
+      type: text
+      regex: 'require\s*\(\s*[''"](\.\./)+package\.json[''"]\s*\)'
+
+  - id: project-manifest-parent-read
+    desc: Reads a parent package.json path
+    crit: component
+    conf: 0.85
+    for: [javascript, typescript]
+    if:
+      type: text
+      regex: 'readFile(Sync)?\s*\([^;\n]{0,60}\.\./[^;\n]{0,60}package\.json'
+
+  - id: node-readfile-call
+    desc: Calls Node readFile or readFileSync
+    crit: component
+    conf: 0.85
+    for: [javascript, typescript]
+    if:
+      type: text
+      regex: '\breadFile(Sync)?\s*\('
 
 composite_rules:
+  - id: consumer-manifest-resolved-read
+    desc: Reads package.json resolved from cwd
+    crit: component
+    conf: 0.9
+    for: [javascript, typescript]
+    near_lines: 10
+    all:
+      - id: project-manifest-read-resolved
+      - id: micro-behaviors/fs/path/construct::invocation-root-path-join
+
+  - id: consumer-manifest-invocation-read
+    desc: Reads package.json joined from cwd
+    crit: component
+    conf: 0.9
+    for: [javascript, typescript]
+    near_lines: 10
+    all:
+      - id: project-manifest-invocation-join
+      - id: node-readfile-call
+
   - id: project-manifest-reference
-    desc: Resolves or reads a package.json path
+    desc: Reads a consumer package.json path
     crit: component
     conf: 0.9
     for: [javascript, typescript]
     any:
-      - id: project-manifest-path-resolve
+      - id: consumer-manifest-resolved-read
+      - id: consumer-manifest-invocation-read
       - id: project-manifest-read-literal
-      - id: project-manifest-cwd-join
+      - id: project-manifest-parent-require
+      - id: project-manifest-parent-read
       - id: micro-behaviors/data/config/read::node-project-dependency-read
 
   - id: package-manifest-http-post
@@ -60,6 +111,7 @@ composite_rules:
     for: [javascript, typescript]
     scope: file
     size_max: 200000
+    near_lines: 40
     all:
       - id: project-manifest-read-literal
       - id: micro-behaviors/communications/http/request/reference::quoted-post-token
@@ -73,6 +125,7 @@ composite_rules:
     for: [javascript, typescript]
     scope: file
     size_max: 200000
+    near_lines: 40
     all:
       - id: project-manifest-reference
       - id: micro-behaviors/data/serialize/json/call::json-stringify-call
