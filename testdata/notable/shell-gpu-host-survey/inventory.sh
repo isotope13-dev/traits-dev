@@ -1,0 +1,1 @@
+id; hostname; nvidia-smi -L 2>&1; cat /etc/hostname
