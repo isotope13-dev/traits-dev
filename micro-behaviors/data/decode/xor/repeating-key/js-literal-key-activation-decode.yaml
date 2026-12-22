@@ -2,7 +2,13 @@ defaults:
   platforms: [windows]
   for: [javascript, typescript]
 traits:
-  - id: js-buffer-alloc-charcode-xor-decoder
+  # The literal key is the decoder's own state: a minified bundle keeps it
+  # inline next to `fromCharCode(x ^ "KEY".charCodeAt(i % n))`. Array-built
+  # keys and variable keys do not match. Split the member and bracket
+  # spellings into one query each: a mixed member/bracket alternation per
+  # position defeats the engine's literal anchor, which then degrades to a
+  # whole-tree walk on large bundles.
+  - id: js-buffer-alloc-charcode-xor-member
     desc: Buffer decoder XORs cycling string key
     crit: component
     if:
@@ -12,15 +18,43 @@ traits:
           parameters: (formal_parameters . (identifier) @input . (identifier) @key .)
           body: (statement_block
             . (lexical_declaration (variable_declarator name: (identifier) @key_length
-                value: [(member_expression object: (identifier) @klr property: (property_identifier) @length) (subscript_expression object: (identifier) @klr index: (string (string_fragment) @length))]) .)
+                value: (member_expression object: (identifier) @klr property: (property_identifier) @length)) .)
             . (lexical_declaration (variable_declarator name: (identifier) @output
-                value: (call_expression function: [(member_expression object: (identifier) @buffer property: (property_identifier) @alloc) (subscript_expression object: (identifier) @buffer index: (string (string_fragment) @alloc))])) .)
+                value: (call_expression function: (member_expression object: (identifier) @buffer property: (property_identifier) @alloc))) .)
             . (for_statement body: (statement_block . (expression_statement (assignment_expression
                 left: (subscript_expression object: (identifier) @xor_output index: (identifier) @i)
                 right: (binary_expression
                   left: (subscript_expression object: (identifier) @xor_input)
                   operator: "^"
-                  right: (call_expression function: [(member_expression object: (identifier) @xor_key property: (property_identifier) @charcode) (subscript_expression object: (identifier) @xor_key index: (string (string_fragment) @charcode))]
+                  right: (call_expression function: (member_expression object: (identifier) @xor_key property: (property_identifier) @charcode)
+                    arguments: (arguments . (binary_expression left: (identifier) @key_index
+                      operator: "%" right: (identifier) @modulus) .))))) .))
+            . (return_statement (identifier) @returned) .))
+          (#eq? @charcode "charCodeAt")
+          (#eq? @buffer "Buffer") (#eq? @alloc "alloc") (#eq? @length "length")
+          (#eq? @key @klr) (#eq? @key @xor_key) (#eq? @input @xor_input)
+          (#eq? @output @xor_output) (#eq? @output @returned)
+          (#eq? @i @key_index) (#eq? @key_length @modulus)
+          (#set! cleave.ignore-comments "true"))
+  - id: js-buffer-alloc-charcode-xor-bracket
+    desc: Bracket-spelled decoder XORs cycling key
+    crit: component
+    if:
+      type: tree-sitter
+      query: |
+        ((function_declaration name: (identifier)
+          parameters: (formal_parameters . (identifier) @input . (identifier) @key .)
+          body: (statement_block
+            . (lexical_declaration (variable_declarator name: (identifier) @key_length
+                value: (subscript_expression object: (identifier) @klr index: (string (string_fragment) @length))) .)
+            . (lexical_declaration (variable_declarator name: (identifier) @output
+                value: (call_expression function: (subscript_expression object: (identifier) @buffer index: (string (string_fragment) @alloc)))) .)
+            . (for_statement body: (statement_block . (expression_statement (assignment_expression
+                left: (subscript_expression object: (identifier) @xor_output index: (identifier) @i)
+                right: (binary_expression
+                  left: (subscript_expression object: (identifier) @xor_input)
+                  operator: "^"
+                  right: (call_expression function: (subscript_expression object: (identifier) @xor_key index: (string (string_fragment) @charcode))
                     arguments: (arguments . (binary_expression left: (identifier) @key_index
                       operator: "%" right: (identifier) @modulus) .))))) .))
             . (return_statement (identifier) @returned) .))
@@ -53,3 +87,11 @@ traits:
           (#eq? @bytes @bytes_use) (#eq? @key @key_use)
           (#eq? @tostring "toString") (#eq? @utf8 "utf8")
           (#set! cleave.ignore-comments "true"))
+
+composite_rules:
+  - id: js-buffer-alloc-charcode-xor-decoder
+    desc: Buffer decoder XORs cycling string key
+    crit: component
+    any:
+      - id: js-buffer-alloc-charcode-xor-member
+      - id: js-buffer-alloc-charcode-xor-bracket
