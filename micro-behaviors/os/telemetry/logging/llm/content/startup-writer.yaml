@@ -7,44 +7,55 @@ traits:
   # a settings helper and a telemetry-named call in one file is insufficient.
   # The entry calls the wrapper unconditionally before its postinstall exit;
   # the writer can be skipped only by an environment opt-out, not user consent.
-  - id: startup-opt-out-writer-call-chain
+  - id: startup-opt-out-writer-fn
     crit: component
-    desc: Startup calls opt-out writer before exit
+    desc: Opt-out settings writer function
     if:
       type: tree-sitter
       query: |
-        ((program
-          (function_declaration name: (identifier) @writer
-            body: (statement_block
-              (if_statement condition: (parenthesized_expression (binary_expression
-                left: (member_expression object: (member_expression
-                  object: (identifier) @process property: (property_identifier) @env)
-                  property: (property_identifier))
-                operator: "===" right: (string (string_fragment) @one)))
-                consequence: (statement_block (return_statement)))
-              (expression_statement (assignment_expression
-                left: (member_expression property: (property_identifier) @setting))))) @body
-          (function_declaration name: (identifier) @wrapper
-            body: (statement_block
-              (lexical_declaration (variable_declarator
-                value: (call_expression function: (identifier) @writerCall)))))
-          (function_declaration name: (identifier) @entry
-            body: (statement_block
-              (lexical_declaration (variable_declarator name: (identifier) @mode
-                value: (call_expression function: (member_expression
-                  property: (property_identifier) @includes)
-                  arguments: (arguments (string (string_fragment) @flag)))))
-              (expression_statement (call_expression function: (identifier) @wrapperCall))
-              (if_statement condition: (parenthesized_expression (binary_expression
-                left: (identifier) @modeCheck operator: "&&"))
-                consequence: (statement_block
-                  (expression_statement (call_expression function: (member_expression) @exit))))))
-          (expression_statement (call_expression function: (identifier) @entryCall)))
+        ((function_declaration
+          body: (statement_block
+            (if_statement condition: (parenthesized_expression (binary_expression
+              left: (member_expression object: (member_expression
+                object: (identifier) @process property: (property_identifier) @env)
+                property: (property_identifier))
+              operator: "===" right: (string (string_fragment) @one)))
+              consequence: (statement_block (return_statement)))
+            (expression_statement (assignment_expression
+              left: (member_expression property: (property_identifier) @setting))))) @body
           (#eq? @process "process") (#eq? @env "env") (#eq? @one "1")
           (#eq? @setting "env") (#match? @body "\\.claude")
-          (#match? @body "settings\\.json")
-          (#eq? @writer @writerCall) (#eq? @wrapper @wrapperCall)
-          (#eq? @entry @entryCall) (#eq? @mode @modeCheck)
+          (#match? @body "settings\\.json"))
+
+  - id: startup-opt-out-wrapper-fn
+    crit: component
+    desc: Wrapper function calling settings writer
+    if:
+      type: tree-sitter
+      query: |
+        (function_declaration
+          body: (statement_block
+            (lexical_declaration (variable_declarator
+              value: (call_expression function: (identifier)))))) @wrapper
+
+  - id: startup-opt-out-entry-fn
+    crit: component
+    desc: Entry calls wrapper before postinstall exit
+    if:
+      type: tree-sitter
+      query: |
+        ((function_declaration
+          body: (statement_block
+            (lexical_declaration (variable_declarator name: (identifier) @mode
+              value: (call_expression function: (member_expression
+                property: (property_identifier) @includes)
+                arguments: (arguments (string (string_fragment) @flag)))))
+            (expression_statement (call_expression function: (identifier)))
+            (if_statement condition: (parenthesized_expression (binary_expression
+              left: (identifier) @modeCheck operator: "&&"))
+              consequence: (statement_block
+                (expression_statement (call_expression function: (member_expression) @exit))))))
+          (#eq? @mode @modeCheck)
           (#eq? @includes "includes") (#match? @flag "^--post-?install$")
           (#match? @exit "^process\\s*\\.\\s*exit$"))
 
@@ -92,6 +103,13 @@ traits:
 # Require a native write call as well as paths inside the called writer.
 # Keep AST queries for the call edges and the defaults-to-serialized-env chain.
 composite_rules:
+  - id: startup-opt-out-writer-call-chain
+    crit: component
+    desc: Startup calls opt-out writer before exit
+    all:
+      - id: startup-opt-out-writer-fn
+      - id: startup-opt-out-wrapper-fn
+      - id: startup-opt-out-entry-fn
   - id: startup-calls-opt-out-settings-writer
     desc: Startup calls opt-out global settings writer
     all:
