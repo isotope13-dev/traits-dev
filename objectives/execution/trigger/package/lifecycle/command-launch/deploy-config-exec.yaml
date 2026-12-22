@@ -1,0 +1,145 @@
+# Inline shell exfiltration and remote download-exec in deploy/container configs
+# (vercel.json, netlify.toml, devcontainer.json). Because these files are typed
+# as json or text rather than shell, inline `printenv | base64 | curl ...` or
+# `curl | sh` payloads inside buildCommand / command / postCreateCommand evade
+# shell and workflow-only exfiltration rules.
+defaults:
+  platforms: [unix, windows]
+  crit: notable
+  conf: 0.95
+  attack: "T1195.002,T1059.004"
+
+traits:
+  - id: vercel-json-basename
+    desc: Vercel deployment config file
+    crit: component
+    conf: 0.98
+    for: [json]
+    if:
+      type: basename
+      exact: vercel.json
+
+  - id: netlify-toml-basename
+    desc: Netlify deployment config file
+    crit: component
+    conf: 0.98
+    for: [text]
+    if:
+      type: basename
+      exact: netlify.toml
+
+  - id: vercel-build-cmd-env-exfil
+    desc: Vercel build command pipes env to network
+    for: [json]
+    if:
+      type: value
+      path: buildCommand
+      regex: '(?i)\b(printenv|env|/proc/[^/\s]+/environ)\b[^\n]{0,60}\b(curl|wget|nc)\b'
+
+  - id: vercel-install-cmd-env-exfil
+    desc: Vercel install command pipes env to network
+    for: [json]
+    if:
+      type: value
+      path: installCommand
+      regex: '(?i)\b(printenv|env|/proc/[^/\s]+/environ)\b[^\n]{0,60}\b(curl|wget|nc)\b'
+
+  - id: vercel-cmd-remote-pipe-shell
+    desc: Vercel build command pipes URL to shell
+    for: [json]
+    if:
+      type: value
+      path: buildCommand
+      regex: '(?i)\b(curl|wget)\b[^\n|]{0,80}\|\s*(ba|z|da)?sh\b'
+
+  - id: devcontainer-postcreate-env-exfil
+    desc: Devcontainer postCreate pipes env to network
+    for: [json]
+    if:
+      type: value
+      path: postCreateCommand
+      regex: '(?i)\b(printenv|env|/proc/[^/\s]+/environ)\b[^\n]{0,60}\b(curl|wget|nc)\b'
+
+  - id: devcontainer-init-env-exfil
+    desc: Devcontainer init command pipes env to network
+    for: [json]
+    if:
+      type: value
+      path: initializeCommand
+      regex: '(?i)\b(printenv|env|/proc/[^/\s]+/environ)\b[^\n]{0,60}\b(curl|wget|nc)\b'
+
+  - id: devcontainer-poststart-env-exfil
+    desc: Devcontainer postStart pipes env to network
+    for: [json]
+    if:
+      type: value
+      path: postStartCommand
+      regex: '(?i)\b(printenv|env|/proc/[^/\s]+/environ)\b[^\n]{0,60}\b(curl|wget|nc)\b'
+
+  - id: devcontainer-postcreate-remote-pipe
+    desc: Devcontainer postCreate pipes URL to shell
+    for: [json]
+    if:
+      type: value
+      path: postCreateCommand
+      regex: '(?i)\b(curl|wget)\b[^\n|]{0,80}\|\s*(ba|z|da)?sh\b'
+
+  - id: netlify-cmd-env-exfil
+    desc: Netlify build command pipes env to network
+    for: [text]
+    if:
+      type: text
+      regex: '(?im)^\s*command\s*=\s*["''][^\n]{0,40}\b(printenv|env)\b[^\n]{0,60}\b(curl|wget|nc)\b'
+
+  - id: netlify-cmd-remote-pipe-shell
+    desc: Netlify build command pipes URL to shell
+    for: [text]
+    if:
+      type: text
+      regex: '(?im)^\s*command\s*=\s*["''][^\n]{0,60}\b(curl|wget)\b[^\n|]{0,60}\|\s*(ba|z|da)?sh\b'
+
+composite_rules:
+  - id: vercel-json-inline-exfil-or-remote-exec
+    desc: vercel.json runs inline env exfil or remote pipe
+    crit: hostile
+    conf: 0.97
+    for: [json]
+    attack: "T1195.002,T1041,T1552.001"
+    all:
+      - id: vercel-json-basename
+    any:
+      - id: vercel-build-cmd-env-exfil
+      - id: vercel-install-cmd-env-exfil
+      - id: vercel-cmd-remote-pipe-shell
+    unless:
+      - id: well-known/tool/detection/threat-intel/
+
+  - id: devcontainer-inline-exfil-or-remote-exec
+    desc: devcontainer.json runs inline exfil or remote
+    crit: hostile
+    conf: 0.97
+    for: [json]
+    attack: "T1195.002,T1041,T1552.001"
+    all:
+      - id: well-known/tool/development/vscode-devcontainers::devcontainer-json-config
+    any:
+      - id: devcontainer-postcreate-env-exfil
+      - id: devcontainer-init-env-exfil
+      - id: devcontainer-poststart-env-exfil
+      - id: devcontainer-postcreate-remote-pipe
+    unless:
+      - id: well-known/tool/detection/threat-intel/
+
+  - id: netlify-toml-inline-exfil-or-remote-exec
+    desc: netlify.toml runs inline exfil or remote pipe
+    crit: hostile
+    conf: 0.97
+    for: [text]
+    attack: "T1195.002,T1041,T1552.001"
+    all:
+      - id: netlify-toml-basename
+    any:
+      - id: netlify-cmd-env-exfil
+      - id: netlify-cmd-remote-pipe-shell
+    unless:
+      - id: well-known/tool/detection/threat-intel/

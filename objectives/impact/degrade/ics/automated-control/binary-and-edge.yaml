@@ -1,0 +1,134 @@
+# Compiled PE/ELF OT binaries, SIS/grid/edge sweeps, serial RS-485 RTU bus
+# sabotage, and xOT gateway NAT/port-forwarding exposure rules.
+# ATT&CK for ICS: T0831, T0839, T0855, T0883, T0886
+defaults:
+  platforms: [windows, linux, macos]
+  conf: 0.96
+
+traits:
+  - id: serial-rtu-tty-path
+    desc: References Linux serial or Modbus RTU port
+    crit: notable
+    conf: 0.92
+    for: [python, shell, c, cpp, go]
+    if:
+      type: text
+      regex: '(/dev/tty(S|USB|AMA|ACM)[0-9]|ModbusSerialClient|method\s*=\s*["'']rtu["''])'
+
+  - id: modbus-rtu-bus-sweep
+    desc: Iterates Modbus slave IDs or broadcast 0
+    crit: notable
+    conf: 0.94
+    for: [python]
+    if:
+      type: text
+      regex: '(range\(\s*1\s*,\s*24[78]\s*\)|\b(slave|unit)\s*=\s*0\b)'
+
+  - id: gateway-nat-forward-cmd
+    desc: Adds firewall NAT or portproxy rule
+    crit: notable
+    conf: 0.94
+    for: [shell, python]
+    if:
+      type: text
+      regex: '(iptables[^\n]{0,120}(-j\s+DNAT|--to-destination)|netsh[^\n]{0,40}portproxy|uci\s+add)'
+
+  - id: gateway-ot-port-arg
+    desc: Targets ICS/OT port in firewall rule
+    crit: notable
+    conf: 0.94
+    for: [shell, python]
+    if:
+      type: text
+      regex: '(--dport|listenport|src_dport)[=\s]{1,3}(44818|502|102|20000|2404|4840|20256|47808)\b'
+
+composite_rules:
+  - id: native-binary-ot-write
+    desc: Compiled PE/ELF writes or controls OT PLC
+    crit: notable
+    conf: 0.96
+    for: [pe, elf]
+    platforms: [windows, linux]
+    any:
+      - id: micro-behaviors/communications/modbus::go-binary-modbus-write
+      - id: micro-behaviors/communications/ethernet-ip::go-binary-logix-write
+      - id: micro-behaviors/communications/s7::go-binary-s7-write
+      - id: micro-behaviors/communications/socket/port::bin-lib60870-control-sym
+      - id: micro-behaviors/communications/socket/port::bin-libiec61850-control-sym
+
+  - id: binary-ics-sweep-or-search-write
+    desc: Compiled PE/ELF sweeps or searches OT PLCs
+    crit: hostile
+    conf: 0.98
+    for: [pe, elf]
+    platforms: [windows, linux]
+    attack: T0855
+    all:
+      - id: native-binary-ot-write
+    any:
+      - id: micro-behaviors/communications/ip/parse::bin-go-net-parsecidr
+      - id: micro-behaviors/communications/socket/dial::go-net-dialtimeout-text
+
+  - id: tristation-sis-tamper
+    desc: Sends Triconex TriStation SIS commands
+    crit: hostile
+    conf: 0.98
+    for: [python, c, cpp, go, pe, elf]
+    platforms: [windows, linux]
+    attack: T0839
+    all:
+      - id: micro-behaviors/communications/socket/port::tristation-control-operation
+    any:
+      - id: micro-behaviors/communications/socket/send
+      - id: micro-behaviors/communications/socket/connect
+
+  - id: ics-edge-protocol-write
+    desc: Writes grid, DER, EV, or middleware OT
+    crit: notable
+    conf: 0.95
+    for: [python]
+    any:
+      - id: micro-behaviors/communications/socket/port::iec61850-control-operation
+      - id: micro-behaviors/communications/socket/port::codesys-control-operation
+      - id: micro-behaviors/communications/opcua::opcda-control-operation
+      - id: micro-behaviors/communications/modbus::sunspec-control-operation
+      - id: micro-behaviors/communications/websocket/admin-operation-message::ocpp-control-operation
+      - id: micro-behaviors/communications/messaging/mqtt::sparkplug-b-cmd-topic
+      - id: micro-behaviors/communications/http/services/scada-web::historian-ot-api
+
+  - id: ics-edge-sweep-or-search-tamper
+    desc: Sweeps or searches to tamper edge/grid OT
+    crit: hostile
+    conf: 0.98
+    for: [python]
+    attack: T0855
+    unless:
+      - id: micro-behaviors/communications/ip/literal::rfc5737-documentation-ipv4-cidr
+    all:
+      - id: ics-edge-protocol-write
+    any:
+      - id: micro-behaviors/communications/http/services/asset-search::internet-asset-search-api
+      - id: objectives/discovery/network/scan/ics::ics-port-sweep
+      - id: objectives/discovery/network/scan/port/probe::python-cidr-tcp-probe
+      - id: micro-behaviors/communications/ip/parse::cidr-host-expansion
+
+  - id: serial-modbus-rtu-bus-sabotage
+    desc: Broadcasts or sweeps Modbus RTU serial writes
+    crit: hostile
+    conf: 0.97
+    for: [python]
+    attack: T0855
+    all:
+      - id: serial-rtu-tty-path
+      - id: micro-behaviors/communications/modbus::python-modbus-write-call
+      - id: modbus-rtu-bus-sweep
+
+  - id: gateway-ot-port-exposure
+    desc: Exposes OT PLC port via NAT or portproxy
+    crit: hostile
+    conf: 0.98
+    for: [shell, python]
+    attack: T0883
+    all:
+      - id: gateway-nat-forward-cmd
+      - id: gateway-ot-port-arg

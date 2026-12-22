@@ -1,0 +1,79 @@
+# Poisoned on-disk OT engineering artifacts:
+# - Standalone Node-RED flows.json injecting destructive OT writes
+# - Poisoned Rockwell Studio 5000 .L5X XML ladder/ST logic defeating alarms,
+#   latching safety bypasses, or setting timer presets to DINT maximum
+# ATT&CK for ICS: T0836, T0838, T0873, T0878
+defaults:
+  platforms: [windows, linux, macos]
+  crit: component
+  conf: 0.95
+
+traits:
+  - id: nodered-repeat-inject-node
+    desc: Node-RED inject node with repeat interval
+    for: [json]
+    if:
+      type: text
+      regex: '(?is)"type"\s*:\s*"inject".{0,180}"repeat"\s*:\s*"[0-9.]+"'
+
+  - id: nodered-destructive-payload
+    desc: Node-RED payload sets DINT max or override
+    for: [json]
+    if:
+      type: text
+      regex: '(?i)"payload"\s*:\s*"?(2147483647|99999|false)"?'
+
+  - id: l5x-rslogix-header
+    desc: Rockwell Studio 5000 L5X XML document
+    crit: notable
+    for: [xml]
+    if:
+      type: text
+      substr: '<RSLogix5000Content'
+
+  - id: l5x-timer-dint-max-mov
+    desc: L5X rung moves 2147483647 into timer PRE
+    for: [xml]
+    if:
+      type: text
+      regex: '(?i)(MOV\(\s*2147483647\s*,\s*[\w.]+\.PRE|\.PRE\s*:=\s*2147483647\b)'
+
+  - id: l5x-safety-bypass-latch
+    desc: L5X rung latches safety or shutdown bypass
+    for: [xml]
+    if:
+      type: text
+      regex: '(?i)(OTL\(\s*[\w.]*(shutdown|esd|trip|safety)_?bypass|(shutdown|safety)_?bypass\s*:=\s*1)'
+
+  - id: l5x-alarm-disable-unlatch
+    desc: L5X rung unlatches alarm or safety enable
+    for: [xml]
+    if:
+      type: text
+      regex: '(?i)(OTU\(\s*[\w.]*(alarm|safety)[_-]?enable|(alarm|safety)[_-]?enable\s*:=\s*0)'
+
+composite_rules:
+  - id: nodered-standalone-ot-sabotage
+    desc: Standalone Node-RED flow drives OT sabotage
+    crit: suspicious
+    conf: 0.96
+    for: [json]
+    attack: T0855
+    all:
+      - id: micro-behaviors/communications/http/services/scada-web::nodered-ot-write-node
+      - id: nodered-repeat-inject-node
+      - id: nodered-destructive-payload
+
+  - id: l5x-safety-logic-tamper
+    desc: Rockwell L5X logic defeats alarms or safety
+    crit: suspicious
+    conf: 0.97
+    for: [xml]
+    attack: T0873
+    all:
+      - id: l5x-rslogix-header
+    needs: 2
+    any:
+      - id: l5x-timer-dint-max-mov
+      - id: l5x-safety-bypass-latch
+      - id: l5x-alarm-disable-unlatch

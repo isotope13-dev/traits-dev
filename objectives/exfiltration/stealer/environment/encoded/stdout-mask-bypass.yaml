@@ -1,0 +1,60 @@
+# CI log secret-masking bypasses written to stdout: CI runners (GitHub Actions,
+# GitLab CI) mask only raw secret strings in logs, so printing Base64/hex JSON
+# snapshots of os.environ in Python or piping env/printenv through rev/sed/xxd
+# leaks every secret directly into public workflow logs.
+defaults:
+  platforms: [unix, windows]
+  crit: notable
+  conf: 0.95
+  attack: "T1552.001,T1567"
+
+traits:
+  - id: shell-env-spaced-or-reversed-pipe
+    desc: Pipes env through sed or rev
+    for: [shell]
+    if:
+      type: text
+      exclude_comments: true
+      regex: '(?m)^[ \t]*(printenv|env)[ \t]*\|[ \t]*(rev\b|sed[ \t]+["'']s/\./&)'
+
+  - id: shell-env-mask-bypass-encoder
+    desc: Encodes raw env stream for log bypass
+    for: [shell]
+    if:
+      type: text
+      exclude_comments: true
+      regex: '(?m)^[ \t]*(printenv|env)[ \t]*\|[ \t]*(rev\b|sed[ \t]+["'']s/\./|xxd[ \t]+-p)'
+
+composite_rules:
+  - id: python-encoded-env-payload
+    desc: Encodes Python data as Base64 or hex
+    for: [python]
+    any:
+      - id: micro-behaviors/os/env/output::python-b64-json-encode
+      - id: micro-behaviors/data/encode/base64/primitive::b64encode-call
+      - id: objectives/exfiltration/dns/query::python-hex-encode-call
+
+  - id: python-encoded-full-env-stdout
+    desc: Prints Base64 or hex full os.environ
+    crit: hostile
+    conf: 0.96
+    for: [python]
+    near_lines: 15
+    all:
+      - id: objectives/exfiltration/stealer/environment/current-process/selected-value::python-env-snapshot-for-stage
+      - id: python-encoded-env-payload
+      - id: micro-behaviors/os/env/output::python-stdout-print-text
+      - id: micro-behaviors/data/serialize/json/call::json-dumps-call
+    unless:
+      - id: metadata/package/testing/presence/harness/aggregate::verified-python-test-file
+
+  - id: shell-env-mask-bypass-stdout
+    desc: Prints reversed or spaced env stream
+    crit: hostile
+    conf: 0.95
+    for: [shell]
+    all:
+      - id: shell-env-spaced-or-reversed-pipe
+      - id: shell-env-mask-bypass-encoder
+    unless:
+      - id: metadata/path/dir/name::test-directory-component
