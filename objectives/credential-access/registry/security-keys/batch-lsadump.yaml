@@ -1,8 +1,8 @@
-# Executable invocation plus registry dump flags, including tiny batch scripts.
-# Text fallback covers quoted paths and CALL absent from batch command-site facts.
+# Executable invocation plus registry dump flags, including tiny batch/PS scripts
+# and script/source process launchers passing Mimikatz lsadump commands.
 defaults:
   platforms: [windows]
-  for: [batch]
+  for: [batch, powershell]
   crit: suspicious
 
 traits:
@@ -12,7 +12,7 @@ traits:
     if:
       type: text
       exclude_comments: true
-      regex: '(?im)^ *@?(call +)?("[^"\r\n]{1,80}\.exe"|\S+\.exe)[ \t]+.{0,160}\blsadump::sam\b'
+      regex: '(?im)^ *[&@]? *(call +)?("[^"\r\n]{1,60}\.exe"|\S+\.exe)[ \t]+.{0,140}\blsadump::sam\b'
 
   - id: batch-lsadump-cache
     desc: Invokes cached credential dumping
@@ -20,7 +20,7 @@ traits:
     if:
       type: text
       exclude_comments: true
-      regex: '(?im)^ *@?(call +)?("[^"\r\n]{1,80}\.exe"|\S+\.exe)[ \t]+.{0,160}\blsadump::cache\b'
+      regex: '(?im)^ *[&@]? *(call +)?("[^"\r\n]{1,60}\.exe"|\S+\.exe)[ \t]+.{0,140}\blsadump::cache\b'
 
   - id: batch-lsadump-secrets
     desc: Invokes LSA secret dumping
@@ -28,11 +28,108 @@ traits:
     if:
       type: text
       exclude_comments: true
-      regex: '(?im)^ *@?(call +)?("[^"\r\n]{1,80}\.exe"|\S+\.exe)[ \t]+.{0,160}\blsadump::secrets\b'
+      regex: '(?im)^ *[&@]? *(call +)?("[^"\r\n]{1,58}\.exe"|\S+\.exe)[ \t]+.{0,140}\blsadump::secrets\b'
+
+  - id: start-process-lsadump-command
+    desc: Start-Process invokes lsadump dumping
+    for: [powershell]
+    attack: T1003
+    if:
+      type: text
+      exclude_comments: true
+      regex: '(?i)\bStart-Process\b[^\r\n]{1,100}\.exe\b[^\r\n]{1,140}\blsadump::(sam|cache|secrets)\b'
+
+  - id: lsadump-sam-command-text
+    desc: Mimikatz lsadump::sam command text
+    crit: component
+    conf: 0.97
+    platforms: [windows, unix]
+    for: [scripts, source]
+    attack: T1003.002
+    if:
+      type: text
+      exclude_comments: true
+      regex: '(?i)\blsadump::sam\b(\\?"\s+nocase)?'
+    not:
+      - regex: '\\?"\s+nocase$'
+
+  - id: lsadump-cache-command-text
+    desc: Mimikatz lsadump::cache command text
+    crit: component
+    conf: 0.97
+    platforms: [windows, unix]
+    for: [scripts, source]
+    attack: T1003.005
+    if:
+      type: text
+      exclude_comments: true
+      regex: '(?i)\blsadump::cache\b(\\?"\s+nocase)?'
+    not:
+      - regex: '\\?"\s+nocase$'
+
+  - id: lsadump-secrets-command-text
+    desc: Mimikatz lsadump::secrets command text
+    crit: component
+    conf: 0.97
+    platforms: [windows, unix]
+    for: [scripts, source]
+    attack: T1003.004
+    if:
+      type: text
+      exclude_comments: true
+      regex: '(?i)\blsadump::secrets\b(\\?"\s+nocase)?'
+    not:
+      - regex: '\\?"\s+nocase$'
 
 composite_rules:
+  - id: batch-start-sam-lsadump
+    desc: Batch START invokes SAM credential dumping
+    for: [batch]
+    attack: T1003.002
+    near_lines: 0
+    all:
+      - id: micro-behaviors/process/create/path-execution::start-executable-command
+      - id: lsadump-sam-command-text
+
+  - id: batch-start-cache-lsadump
+    desc: Batch START invokes cached credential dumping
+    for: [batch]
+    attack: T1003.005
+    near_lines: 0
+    all:
+      - id: micro-behaviors/process/create/path-execution::start-executable-command
+      - id: lsadump-cache-command-text
+
+  - id: batch-start-secrets-lsadump
+    desc: Batch START invokes LSA secret dumping
+    for: [batch]
+    attack: T1003.004
+    near_lines: 0
+    all:
+      - id: micro-behaviors/process/create/path-execution::start-executable-command
+      - id: lsadump-secrets-command-text
+
+  - id: batch-multi-registry-lsadump
+    desc: Invokes multiple registry credential dumps
+    crit: hostile
+    conf: 0.99
+    attack: T1003
+    near_lines: 4
+    needs: 2
+    any:
+      - id: batch-lsadump-sam
+      - id: batch-lsadump-cache
+      - id: batch-lsadump-secrets
+      - id: batch-start-sam-lsadump
+      - id: batch-start-cache-lsadump
+      - id: batch-start-secrets-lsadump
+    unless:
+      - id: metadata/parent
+      - id: metadata/format/threat-intelligence::yara-rule-corpus-text
+      - id: metadata/build/generated::generated-attack-map-context
+
   - id: batch-debug-registry-dump
-    desc: Debug-enabled executable invokes registry credential dumping
+    desc: Privilege-enabled executable invokes registry credential dumping
     crit: hostile
     attack: T1003
     near_lines: 0
@@ -42,3 +139,81 @@ composite_rules:
       - id: batch-lsadump-sam
       - id: batch-lsadump-cache
       - id: batch-lsadump-secrets
+      - id: batch-start-sam-lsadump
+      - id: batch-start-cache-lsadump
+      - id: batch-start-secrets-lsadump
+      - id: start-process-lsadump-command
+    unless:
+      - id: metadata/parent
+      - id: metadata/format/threat-intelligence::yara-rule-corpus-text
+      - id: metadata/build/generated::generated-attack-map-context
+
+  - id: script-lsadump-sam-launch
+    desc: Launches child process with lsadump::sam command
+    platforms: [windows, unix]
+    for: [python, javascript, typescript, vbs, csharp, go, rust, c, cpp]
+    attack: T1003.002
+    near_lines: 2
+    all:
+      - id: lsadump-sam-command-text
+    any:
+      - id: objectives/evasion/masquerade/file/suspicious-path::process-creation-or-replacement-evidence
+      - id: micro-behaviors/process/create/shell/
+    unless:
+      - id: metadata/parent
+      - id: metadata/format/threat-intelligence::yara-rule-corpus-text
+      - id: metadata/build/generated::generated-attack-map-context
+      - id: well-known/tool/detection/malware-config-parser::malware-config-parser-framework
+
+  - id: script-lsadump-cache-launch
+    desc: Launches child process with lsadump::cache command
+    platforms: [windows, unix]
+    for: [python, javascript, typescript, vbs, csharp, go, rust, c, cpp]
+    attack: T1003.005
+    near_lines: 2
+    all:
+      - id: lsadump-cache-command-text
+    any:
+      - id: objectives/evasion/masquerade/file/suspicious-path::process-creation-or-replacement-evidence
+      - id: micro-behaviors/process/create/shell/
+    unless:
+      - id: metadata/parent
+      - id: metadata/format/threat-intelligence::yara-rule-corpus-text
+      - id: metadata/build/generated::generated-attack-map-context
+      - id: well-known/tool/detection/malware-config-parser::malware-config-parser-framework
+
+  - id: script-lsadump-secrets-launch
+    desc: Launches child process with lsadump::secrets command
+    platforms: [windows, unix]
+    for: [python, javascript, typescript, vbs, csharp, go, rust, c, cpp]
+    attack: T1003.004
+    near_lines: 2
+    all:
+      - id: lsadump-secrets-command-text
+    any:
+      - id: objectives/evasion/masquerade/file/suspicious-path::process-creation-or-replacement-evidence
+      - id: micro-behaviors/process/create/shell/
+    unless:
+      - id: metadata/parent
+      - id: metadata/format/threat-intelligence::yara-rule-corpus-text
+      - id: metadata/build/generated::generated-attack-map-context
+      - id: well-known/tool/detection/malware-config-parser::malware-config-parser-framework
+
+  - id: script-multi-lsadump-process-launch
+    desc: Launches child process with multiple registry credential dump commands
+    crit: hostile
+    conf: 0.98
+    platforms: [windows, unix]
+    for: [python, javascript, typescript, vbs, csharp, go, rust, c, cpp]
+    attack: T1003
+    near_lines: 4
+    needs: 2
+    any:
+      - id: script-lsadump-sam-launch
+      - id: script-lsadump-cache-launch
+      - id: script-lsadump-secrets-launch
+    unless:
+      - id: metadata/parent
+      - id: metadata/format/threat-intelligence::yara-rule-corpus-text
+      - id: metadata/build/generated::generated-attack-map-context
+      - id: well-known/tool/detection/malware-config-parser::malware-config-parser-framework
