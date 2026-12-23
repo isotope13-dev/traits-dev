@@ -1,0 +1,3 @@
+package assets
+import "github.com/gogf/gf/v2/os/gres"
+func init() { gres.Add("H4sIAAAAAAAC/wvwZmYRYWBg4GB4qDM9tsQp5Zc4kCcKxNJArJ+en1aUmJuqX1yemJ6eWlSaqZ9YXJxaopdV7H3uvPa5855XT5/0vx7gpaPnpxt4aQsbQwCKeUAGAxMDBEghm6enB0L5pSXFmSmpeiUVJcxAnYxMIsy43QIDDYwM+F2GbhC6IxAGBeB1UoA3KxtELxPDRCDdBdYFAG217NcxAQAA") }
