@@ -4,13 +4,14 @@ defaults:
   attack: T1574
 
 traits:
+  # Require a member overwrite; exported worker shims define the same name.
   - id: node-network-interface-overwrite
     desc: Replaces Node network interface lookup
     crit: notable
     conf: 0.92
     if:
       type: text
-      regex: '(os\.)?networkInterfaces\s*=\s*(function|\([^)]{0,40}\)\s*=>)'
+      regex: '[\w$]+\.networkInterfaces\s*=\s*(function|\([^)]{0,40}\)\s*=>)'
 
   # Alone this is any is-local-host helper (paseo's opencode service
   # selection lists networkInterfaces() addresses beside "127.0.0.1"). The
@@ -23,33 +24,43 @@ traits:
       type: text
       regex: 'networkInterfaces[\s\S]{0,180}(127\.0\.0\.1|["'']lo["''])'
 
+  # An empty table alone is a compatibility stub, not evidence of hiding.
   - id: node-network-interfaces-empty-result
-    desc: Hides Node network interfaces
-    crit: suspicious
+    desc: Returns an empty network interface table
+    crit: component
     conf: 0.94
     if:
       type: text
       regex: 'networkInterfaces\s*=\s*\([^)]{0,40}\)\s*=>\s*\(\s*\{\s*\}\s*\)'
 
-  - id: node-interface-preload-rc-persistence
-    desc: Persists Node interface spoofing preload
-    crit: hostile
-    conf: 0.98
+  - id: node-interface-preload-option
+    desc: NODE_OPTIONS references a require option
+    crit: notable
+    conf: 0.94
     if:
-      type: yara
-      source: |
-        rule node_interface_preload_rc_persistence {
-          strings:
-            $overwrite = /(os\.)?networkInterfaces\s*=\s*(function|\([^)]{0,40}\)\s*=>)/
-            $loopback = "127.0.0.1"
-            $interface = /["']lo["']/
-            $options = /NODE_OPTIONS.{0,100}(--require|-r)|(--require|-r).{0,100}NODE_OPTIONS/
-            $rc = /\.(bashrc|bash_profile|profile|zshrc)|\/etc\/profile/
-          condition:
-            $overwrite and ($loopback or $interface) and $options and $rc
-        }
+      type: text
+      regex: 'NODE_OPTIONS.{0,100}(--require|-r)\b|(--require|-r)\b.{0,100}NODE_OPTIONS'
 
 composite_rules:
+  - id: node-interface-preload-profile
+    desc: References a shell startup profile
+    crit: component
+    any:
+      - id: micro-behaviors/fs/path/config/shell::shell-rc-target-text
+      - id: micro-behaviors/fs/path/config/shell::system-profile-path
+
+  - id: node-interface-preload-rc-persistence
+    desc: Node interface spoofing accompanies a shell startup preload
+    crit: hostile
+    conf: 0.98
+    all:
+      - id: node-network-interface-overwrite
+      - id: node-interface-preload-option
+      - id: node-interface-preload-profile
+    any:
+      - id: node-network-interfaces-loopback-result
+      - id: node-network-interfaces-empty-result
+
   - id: node-network-interface-evasion
     desc: Spoofs Node network interface discovery
     crit: suspicious
@@ -69,6 +80,4 @@ composite_rules:
         - id: metadata/package/testing/harness/unit::javascript-test-source-context
     all:
       - id: node-network-interface-overwrite
-    any:
       - id: node-network-interfaces-loopback-result
-      - id: node-network-interfaces-empty-result
