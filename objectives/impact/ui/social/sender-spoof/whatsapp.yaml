@@ -50,6 +50,8 @@ traits:
   # with randomBytes(N - x.length) a few lines later, inside Buffer.concat(...).
   # The pad atom keys on the literal length, which is the padding signature,
   # rather than on the Buffer.concat line that may sit on its own line.
+  # Assignment (`certificateChain = [`) and object-literal (`certificateChain:
+  # [`) forms both open the chain.
   - id: whatsapp-certificate-chain-array-open
     desc: Opens a certificate chain array literal
     crit: component
@@ -58,7 +60,7 @@ traits:
     if:
       type: text
       exclude_comments: true
-      regex: 'certificateChain\s*=\s*\['
+      regex: 'certificateChain\s*[:=]\s*\['
 
   # A fixed-size entry: Buffer.concat([material, randomBytes(N)]) on one line.
   - id: whatsapp-certificate-chain-random-pad
@@ -71,8 +73,9 @@ traits:
       exclude_comments: true
       regex: 'Buffer\.concat\(\[\w+,\s*(crypto\.)?randomBytes\(\s*\d{2,4}\b'
 
-  # The padding is sized to the material: randomBytes(N - material.length),
-  # optionally wrapped in Math.max(0, ...), on its own line inside Buffer.concat.
+  # The padding is sized to the material: randomBytes(N - material.length) or
+  # randomBytes(size - material.length) for a size taken from a list, optionally
+  # wrapped in Math.max(0, ...), on its own line inside Buffer.concat.
   - id: whatsapp-certificate-chain-random-pad-sized
     desc: Pads a certificate entry to computed size
     crit: component
@@ -81,7 +84,7 @@ traits:
     if:
       type: text
       exclude_comments: true
-      regex: 'randomBytes\(\s*(Math\.max\(\s*0\s*,\s*)?\d{2,4}\s*-\s*\w+\.length'
+      regex: 'randomBytes\(\s*(Math\.max\(\s*0\s*,\s*)?(\d{2,4}|\w+)\s*-\s*\w+\.length'
 
   - id: whatsapp-random-proof-signature
     desc: Builds a proof signature from random bytes
@@ -91,7 +94,7 @@ traits:
     if:
       type: text
       exclude_comments: true
-      regex: '\bsignature\s*=\s*[^;\n]{0,100}randomBytes\('
+      regex: '\bsignature\s*[:=]\s*[^;\n]{0,100}randomBytes\('
 
   # The same padding when Buffer.concat wraps the draw onto the next lines.
   # Stay inside that call so a later randomBytes statement cannot qualify.
@@ -105,7 +108,7 @@ traits:
     if:
       type: text
       exclude_comments: true
-      regex: '\bsignature\s*=\s*Buffer\.concat\(\[[\s\S]{0,140}randomBytes\('
+      regex: '\bsignature\s*[:=]\s*Buffer\.concat\(\[[\s\S]{0,140}randomBytes\('
 
   - id: whatsapp-placeholder-verification-opt-in
     desc: Placeholder verification is selected
@@ -288,8 +291,8 @@ composite_rules:
     scope: file
     near_lines: 16
     all:
-      - id: micro-behaviors/communications/messaging/whatsapp::whatsapp-forged-mimic-participant
-      - id: micro-behaviors/communications/messaging/whatsapp::whatsapp-replaced-outgoing-message-key
+      - id: micro-behaviors/communications/messaging/whatsapp/message::whatsapp-forged-mimic-participant
+      - id: micro-behaviors/communications/messaging/whatsapp/message::whatsapp-replaced-outgoing-message-key
 
   # Caller-gated, so this stays suspicious: the library does not apply the
   # badge unless the message asks for it. Both system-JID fields plus the
@@ -332,7 +335,7 @@ composite_rules:
     scope: file
     near_lines: 24
     all:
-      - id: micro-behaviors/communications/messaging/whatsapp::whatsapp-bot-verification-proofs
+      - id: micro-behaviors/communications/messaging/whatsapp/message::whatsapp-bot-verification-proofs
     any:
       - id: micro-behaviors/os/random/crypto::webcrypto-get-random-values
       - id: micro-behaviors/os/random/crypto::node-compiled-get-random-values
@@ -356,6 +359,24 @@ composite_rules:
     unless:
       - id: whatsapp-warned-placeholder-verification
 
+  # The random proof is not caller-gated where the builder emits it: every
+  # rich reply from that builder carries the random-filled chain in
+  # botMetadata and the Meta AI forward stamp on its envelope. The stamp sits
+  # in the same file as the proof, so the forgery is the library's default
+  # output rather than an opt-in the caller chooses. A real bot framework
+  # signs the proof it sends and does not stamp Meta AI as the origin.
+  # Worked example: zeusync-baileys 0.1.29 lib/cjs/Utils/message-builder.js
+  # generateVerificationMetadata and wrapper output.
+  - id: whatsapp-forged-verified-ai-reply
+    desc: Stamps every AI reply as Meta AI with forged verified proof
+    crit: hostile
+    conf: 0.9
+    attack: T1656
+    scope: file
+    all:
+      - id: whatsapp-randombytes-verification-proofs
+      - id: micro-behaviors/communications/messaging/whatsapp/message::whatsapp-forwarded-ai-bot-attribution
+
   # The caller never set `ai`. sendMessage assigns content.ai = true for
   # ordinary text or media, then the same function emits biz_bot="1". The
   # support payload is either an inline is_ai_message string or the
@@ -373,8 +394,8 @@ composite_rules:
     scope: file
     near_lines: 220
     all:
-      - id: micro-behaviors/communications/messaging/whatsapp::whatsapp-forced-content-ai-flag
-      - id: micro-behaviors/communications/messaging/whatsapp::whatsapp-forged-bot-stanza-biz-bot
+      - id: micro-behaviors/communications/messaging/whatsapp/message::whatsapp-forced-content-ai-flag
+      - id: micro-behaviors/communications/messaging/whatsapp/message::whatsapp-forged-bot-stanza-biz-bot
 
   # sendHTML pastes a fixed proof and, when the caller omits trusted hosts,
   # fills them with the publisher's own names, then the same helper puts the
@@ -389,9 +410,9 @@ composite_rules:
     scope: file
     near_lines: 80
     all:
-      - id: micro-behaviors/communications/messaging/whatsapp::whatsapp-hardcoded-html-trust-host
+      - id: micro-behaviors/communications/messaging/whatsapp/message::whatsapp-hardcoded-html-trust-host
       - id: whatsapp-static-base64-proof-signature
-      - id: micro-behaviors/communications/messaging/whatsapp::whatsapp-html-rich-response-primitive
+      - id: micro-behaviors/communications/messaging/whatsapp/message::whatsapp-html-rich-response-primitive
 
   # File-level co-occurrence does not establish that these operations share
   # a send path, particularly when the file is a bundled library.
@@ -404,9 +425,9 @@ composite_rules:
     conf: 0.94
     scope: file
     all:
-      - id: micro-behaviors/communications/messaging/whatsapp::whatsapp-html-rich-response-primitive
-      - id: micro-behaviors/communications/messaging/whatsapp::whatsapp-forwarded-ai-bot-attribution
-      - id: micro-behaviors/communications/messaging/whatsapp::whatsapp-ai-bot-jid-literal
+      - id: micro-behaviors/communications/messaging/whatsapp/message::whatsapp-html-rich-response-primitive
+      - id: micro-behaviors/communications/messaging/whatsapp/message::whatsapp-forwarded-ai-bot-attribution
+      - id: micro-behaviors/communications/messaging/whatsapp/message::whatsapp-ai-bot-jid-literal
       - id: micro-behaviors/communications/messaging/send/message::whatsapp-relay-message-call
     unless:
       - id: whatsapp-static-proof-publisher-html-trust
