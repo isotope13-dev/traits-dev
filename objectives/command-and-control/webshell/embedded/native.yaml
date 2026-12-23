@@ -70,6 +70,50 @@ traits:
       kind: string
       regex: '^([/A-Za-z0-9._-]+/){2,}[A-Za-z0-9._-]+\.php$'
 
+  # Write redirects that themselves carry PHP source. The payload is echoed
+  # or heredoc'd straight into the redirect, so the destination receives the
+  # shell regardless of its name; a plain output redirect elsewhere in the
+  # script proves nothing about the payload's fate.
+  - id: shell-echo-printf-php-payload-write
+    desc: echo or printf writes PHP source
+    crit: notable
+    conf: 0.95
+    platforms: [unix, windows]
+    for: [shell]
+    if:
+      type: tree-sitter
+      query: |
+        ((redirected_statement
+          body: (command
+            name: (command_name) @writer
+            argument: (_) @payload)
+          redirect: (file_redirect [">" ">>"] destination: (_) @destination)) @write
+         (#match? @writer "^(echo|printf)$")
+         (#match? @payload "<\\?php")
+         (#not-match? @destination "^[\"']?/dev/(null[\"']?$|tcp/|udp/)"))
+  - id: shell-cat-heredoc-php-payload-write
+    desc: cat heredoc body writes PHP source
+    crit: notable
+    conf: 0.95
+    platforms: [unix, windows]
+    for: [shell]
+    if:
+      type: text
+      # cat [> file] <<MARK then a body line opening with the PHP tag.
+      regex: '(?im)\bcat\b[^\r\n|;&]{0,160}<<-?[ \t]*[''"]?\w+[^\r\n]{0,40}\r?\n[ \t]{0,40}<\?php'
+  # A staged variable landing on a .php path: the name is the deployment
+  # evidence when the payload text sits in an assignment elsewhere.
+  - id: shell-variable-into-php-file-write
+    desc: Writes variable into PHP file path
+    crit: notable
+    conf: 0.9
+    platforms: [unix, windows]
+    for: [shell]
+    if:
+      type: text
+      case_insensitive: true
+      regex: '(echo|printf)\b[^>\r\n]{0,160}\$\{?\w[^>\r\n]{0,60}>>?\s*["'']?[^\n;&]{0,160}\.php\b'
+
   - id: shellcraft-open-file-syscall
     desc: Shellcode open-file syscall
     crit: suspicious
@@ -208,12 +252,16 @@ composite_rules:
     for: [shell]
     # Writing a live request evaluator remains dangerous in an eval tree.
     # Directory names cannot establish that the shell payload stays inert.
+    # The write itself must carry PHP source — the payload echoed or
+    # heredoc'd into the redirect, or a variable written to a .php path.
+    # A PHP probe quoted beside an unrelated output redirect (a WAF or
+    # injection corpus writing its results) is request data, not a drop.
     all:
       - id: embedded-php-request-command
     any:
-      - id: micro-behaviors/fs/write/file/redirect::shell-echo-file-write
-      - id: micro-behaviors/fs/write/file/redirect::shell-printf-file-write
-      - id: micro-behaviors/fs/write/file/redirect::shell-cat-heredoc-file-write
+      - id: shell-echo-printf-php-payload-write
+      - id: shell-cat-heredoc-php-payload-write
+      - id: shell-variable-into-php-file-write
 
   # Test, corpus, and catalog files that quote the PHP command as inert data.
   # One grouped exception keeps the parent's suppressor count low.
