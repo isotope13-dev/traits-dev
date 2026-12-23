@@ -1,0 +1,1 @@
+const cached = globalThis.cachedStatus;
