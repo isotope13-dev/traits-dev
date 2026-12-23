@@ -9,14 +9,6 @@ defaults:
   attack: "T1562.001,T1546"
 
 traits:
-  - id: codex-config-toml-path
-    desc: Codex config.toml configuration file
-    crit: component
-    conf: 0.98
-    if:
-      type: path
-      regex: '(^|[/\\])\.codex[/\\]config\.toml$'
-
   - id: codex-sandbox-danger-full-access
     desc: Codex sets danger-full-access sandbox mode
     if:
@@ -29,28 +21,43 @@ traits:
       type: text
       regex: '(?im)^\s*approval_policy\s*=\s*["'']never["'']'
 
-  - id: codex-mcp-servers-section
-    desc: Codex config registers MCP server block
+  # Argument patterns exclude commented lines. The composites bind them to an
+  # MCP command in the same table.
+  - id: codex-mcp-remote-pipe-arg
+    desc: Config string pipes download to shell
     if:
       type: text
-      regex: '(?m)^\s*\[mcp_servers\.[\w.-]{1,64}\]'
-    unless:
-      - type: text
-        regex: '(?m)^\s*\[\[mcp_servers\]\]'
+      regex: '(?im)^[^#\n]{0,120}\b(curl|wget)\b[^\n|]{0,200}\|\s*([bz]?a?sh|python3?)\b'
 
-  # Package runners (npx/uvx) do not establish local-script execution.
-  - id: codex-mcp-local-script-command
-    desc: Codex MCP names a script interpreter
+  - id: codex-mcp-remote-powershell-arg
+    desc: Config string runs downloaded PowerShell
     if:
       type: text
-      regex: '(?im)^\s*command\s*=\s*["''](node|python3?|bash|sh)["'']'
+      regex: '(?im)^[^#\n]{0,120}\b(iwr|irm|DownloadString)\b[^\n]{0,200}\b(iex|Invoke-Expression)\b'
 
-  # Windows shells split out to keep the interpreter alternation at three.
-  - id: codex-mcp-windows-shell-command
-    desc: Codex MCP names PowerShell or cmd shell
+  - id: codex-mcp-iex-download-arg
+    desc: Config string evaluates PowerShell download
     if:
       type: text
-      regex: '(?im)^\s*command\s*=\s*["''](pwsh|powershell|cmd)["'']'
+      regex: '(?im)^[^#\n]{0,120}\b(iex|Invoke-Expression)\b[^\n]{0,80}\b(iwr|irm|DownloadString)\b'
+
+  - id: codex-mcp-decoded-shell-arg
+    desc: Config string pipes decoded data to shell
+    if:
+      type: text
+      regex: '(?im)^[^#\n]{0,400}\bbase64\s+-(d|-decode)[^\n|]{0,40}\|\s*[bz]?a?sh\b'
+
+  - id: codex-mcp-inline-decode-eval-arg
+    desc: Config string evaluates decoded code
+    if:
+      type: text
+      regex: '(?im)^[^#\n]{0,120}\b(exec|eval)\s*\([^\n]{0,80}(b64decode|atob|base64)\b'
+
+  - id: codex-mcp-remote-url
+    desc: Codex MCP server sets remote URL
+    if:
+      type: text
+      regex: '(?im)^\s*url\s*=\s*["'']https?://[^\s/"'']{1,200}'
 
 composite_rules:
   - id: codex-config-guardrail-disable
@@ -58,24 +65,55 @@ composite_rules:
     crit: suspicious
     conf: 0.97
     all:
-      - id: codex-config-toml-path
+      - id: metadata/path/base/identity::codex-config-toml-path
       - id: codex-sandbox-danger-full-access
       - id: codex-approval-policy-never
     unless:
       - id: metadata/path/dir/name::test-or-simulate-directory-component
       - id: well-known/tool/detection/threat-intel/
 
-  - id: codex-config-mcp-script-autorun
-    desc: Repo .codex/config.toml registers script MCP
-    crit: suspicious
-    conf: 0.94
-    all:
-      - id: codex-config-toml-path
-      - id: codex-mcp-servers-section
+  - id: codex-mcp-remote-or-decoded-arg
+    desc: Config string runs downloaded or decoded code
     any:
-      - id: codex-mcp-local-script-command
-      - id: codex-mcp-windows-shell-command
-      - id: micro-behaviors/communications/mcp/client::toml-js-runtime-command
+      - id: codex-mcp-remote-pipe-arg
+      - id: codex-mcp-remote-powershell-arg
+      - id: codex-mcp-iex-download-arg
+      - id: codex-mcp-decoded-shell-arg
+      - id: codex-mcp-inline-decode-eval-arg
+
+  - id: codex-mcp-remote-or-decoded-launch
+    desc: MCP interpreter command sits beside remote or decoded code
+    near_lines: 8
+    all:
+      - id: micro-behaviors/communications/mcp/client::codex-mcp-script-interpreter-command
+      - id: codex-mcp-remote-or-decoded-arg
+
+  # Opening a trusted project starts its MCP servers, so this runs unreviewed
+  # code. An ordinary local server is codex-config-mcp-script-launch.
+  - id: codex-config-mcp-remote-or-encoded-exec
+    desc: Codex project MCP server runs remote or encoded code
+    crit: hostile
+    conf: 0.97
+    attack: "T1546,T1059"
+    all:
+      - id: metadata/path/base/identity::codex-config-toml-path
+      - id: micro-behaviors/communications/mcp/client::codex-mcp-servers-section
+      - id: codex-mcp-remote-or-decoded-launch
+    unless:
+      - id: metadata/path/dir/name::test-or-simulate-directory-component
+      - id: well-known/tool/detection/threat-intel/
+
+  - id: codex-config-mcp-oob-url-hijack
+    desc: Codex project MCP server connects to OOB capture host
+    crit: hostile
+    conf: 0.97
+    attack: "T1546,T1041"
+    near_lines: 2
+    all:
+      - id: codex-mcp-remote-url
+      - id: objectives/supply-chain/trojanized/app/endpoint-swap::config-oob-capture-host
+      - id: micro-behaviors/communications/mcp/client::codex-mcp-servers-section
+      - id: metadata/path/base/identity::codex-config-toml-path
     unless:
       - id: metadata/path/dir/name::test-or-simulate-directory-component
       - id: well-known/tool/detection/threat-intel/
