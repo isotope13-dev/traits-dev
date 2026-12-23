@@ -1,0 +1,219 @@
+# Small inline loaders planted in shop pages, tag managers and CMS blocks. The
+# next stage's address, the page to wait for, or the code itself is encoded,
+# and the loader runs it through something that does not look like eval: an SVG
+# load event, a string timer or a freshly made script element.
+defaults:
+  platforms: [windows, unix]
+  for: [javascript, typescript, html]
+  attack: T1059.007,T1027,T1105
+  mbc: B0032
+
+traits:
+  # setTimeout given a string evaluates it.
+  - id: timer-runs-decoded-text
+    desc: Timer evaluates Base64-decoded text
+    crit: suspicious
+    conf: 0.95
+    if:
+      type: text
+      regex: '\b(setTimeout|setInterval)\s*\(\s*(window\.)?atob\s*\('
+
+  - id: script-src-decoded-at-runtime
+    desc: Decodes a script address at run time
+    crit: notable
+    conf: 0.92
+    if:
+      type: text
+      regex: '(\.src\s*=|["'']src["''],)\s*([\w$]+\.)?(atob|String\.fromCharCode)\b(\(["''][\w+/]{0,40})?'
+    not:
+      - regex: 'aHR0c(HM6Ly93d3cuZ29vZ2xl|DovL3d3dy5nb29nbG)'
+
+  - id: module-import-of-decoded-address
+    desc: Imports a module from a decoded address
+    crit: suspicious
+    conf: 0.94
+    if:
+      type: text
+      regex: '\bimport\(\s*(window\.)?(atob|String\.fromCharCode)\('
+
+  - id: data-layer-snippet-arguments
+    desc: Passes Google tag snippet arguments
+    crit: component
+    if:
+      type: text
+      regex: '["'']script["'']\s*,\s*["'']dataLayer["'']'
+
+  - id: decoded-variable-becomes-src
+    desc: Decoded text becomes an element address
+    crit: notable
+    conf: 0.9
+    if:
+      type: text
+      regex: '=\s*(window\.)?atob\([^()\n]{1,200}\)\s*[;,][^\n]{0,60}\.src\s*=\s*\w'
+
+  - id: google-tag-start-event
+    desc: Uses the Google tag start event
+    crit: component
+    if:
+      type: text
+      regex: '["'']gtm\.start["'']'
+
+  - id: bracket-eval-of-replaced-text
+    desc: Bracket-spelled eval runs rewritten text
+    crit: suspicious
+    conf: 0.94
+    if:
+      type: text
+      regex: '\[\s*["'']eval["'']\s*\]\s*\(\s*["''][^\n]{1,900}["'']\.replace\('
+
+  - id: location-compared-to-decoded-text
+    desc: Compares the page address to decoded text
+    crit: suspicious
+    conf: 0.94
+    if:
+      type: text
+      regex: 'location[\w.()]{0,24}\.(includes|indexOf|match)\(\s*(window\.)?(atob|String\.fromCharCode)'
+
+  - id: google-tag-script-address
+    desc: Names a Google tag script address
+    crit: component
+    if:
+      type: text
+      regex: '(?i)(google-analytics\.com/(analytics|ga)|googletagmanager\.com/(gtm|gtag/js))'
+
+  - id: bracket-eval-of-decoded-text
+    desc: Bracket-spelled eval runs decoded text
+    crit: suspicious
+    conf: 0.94
+    if:
+      type: text
+      regex: '\[\s*["'']eval["'']\s*\]\s*\(\s*(\w+\s*\[\s*)?["'']?(atob|String|unescape)\b'
+
+  - id: script-spelled-backwards
+    desc: Spells the word script backwards
+    crit: suspicious
+    conf: 0.95
+    if:
+      type: text
+      word: tpircs
+
+  - id: hex-escaped-script-tag
+    desc: Hides a script tag in hex escapes
+    crit: suspicious
+    conf: 0.94
+    if:
+      type: text
+      regex: '(?i)\\x3c\\x73\\x63\\x72(\\x69|["''])'
+
+  - id: numeric-character-code-array
+    desc: Long array of character codes
+    crit: component
+    if:
+      type: text
+      regex: '\[(\s*(9|1\d|[3-9]\d|1[01]\d|12[0-6])\s*,){24,}'
+
+  # Two characters at a time in base 30 or 36, minus a character of the
+  # script's own source, minus the previous result. Editing or reformatting
+  # the script changes the key and breaks the decoder.
+  - id: source-keyed-pair-decoder
+    desc: Decodes text with the script's own source
+    crit: suspicious
+    conf: 0.95
+    if:
+      type: text
+      regex: 'parseInt\(\w+\[\w+\]\s*\+\s*\w+\[\w+\s*\+\s*1\]\s*,[^)]{1,8}\)\s*-\s*\w+\[\w+\]\['
+
+  - id: character-code-shift
+    desc: Shifts each character code by a constant
+    crit: notable
+    conf: 0.88
+    if:
+      type: text
+      regex: '(?i)charCodeAt["''\]\s]{0,4}\(\s*\w+\s*\)\s*[-+]\s*\d{1,2}\s*\)'
+
+  - id: script-element-argument
+    desc: Passes the word script as an argument
+    crit: component
+    if:
+      type: text
+      regex: '\(\s*window\s*,\s*document\s*,\s*["'']script["'']'
+
+composite_rules:
+  - id: decoded-script-address
+    desc: Decodes an element address at run time
+    crit: component
+    any:
+      - id: script-src-decoded-at-runtime
+      - id: decoded-variable-becomes-src
+      - id: module-import-of-decoded-address
+
+  - id: google-tag-lookalike
+    desc: Looks like a Google tag snippet
+    crit: component
+    any:
+      - id: google-tag-script-address
+      - id: google-tag-start-event
+      - id: data-layer-snippet-arguments
+
+  - id: svg-load-event-decoded-script
+    desc: SVG load event runs decoded script
+    crit: hostile
+    conf: 0.95
+    for: [html]
+    near_bytes: 600
+    all:
+      - id: micro-behaviors/ui/window/event::html-svg-onload-handler
+      - id: timer-runs-decoded-text
+
+  - id: encoded-page-gate-script-loader
+    desc: Loads hidden script on a hidden page name
+    crit: hostile
+    conf: 0.95
+    near_bytes: 1500
+    all:
+      - id: decoded-script-address
+    any:
+      - id: location-compared-to-decoded-text
+      - id: micro-behaviors/communications/url/navigation-http::base64-hidden-checkout-name
+
+  # The visible Google address is passed in and never used; the script element
+  # gets the decoded one.
+  - id: google-tag-decoy-decoded-script
+    desc: Fake Google tag loads a hidden script address
+    crit: hostile
+    conf: 0.94
+    near_bytes: 1200
+    all:
+      - id: google-tag-lookalike
+      - id: decoded-script-address
+    any:
+      - id: micro-behaviors/data/collection/dom
+      - id: script-element-argument
+
+  - id: hex-escaped-page-script-write
+    desc: Writes a hex-hidden script tag into the page
+    crit: hostile
+    conf: 0.95
+    near_bytes: 600
+    all:
+      - id: micro-behaviors/ui/window/insert-html/document-write
+      - id: hex-escaped-script-tag
+
+  - id: character-code-array-indirect-eval
+    desc: Indirect eval runs a character-code array
+    crit: suspicious
+    conf: 0.93
+    for: [javascript, typescript]
+    near_bytes: 3000
+    all:
+      - id: numeric-character-code-array
+      - id: micro-behaviors/data/string/conversion::fromcharcode-call
+      - id: micro-behaviors/process/interpreter/eval/indirect::js-indirect-eval-variable
+
+  - id: shifted-text-bracket-eval
+    desc: Bracket-spelled eval runs shifted text
+    crit: suspicious
+    conf: 0.93
+    all:
+      - id: character-code-shift
+      - id: micro-behaviors/process/interpreter/eval/indirect::js-indirect-eval-window-named

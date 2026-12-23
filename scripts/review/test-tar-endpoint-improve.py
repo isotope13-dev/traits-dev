@@ -68,7 +68,7 @@ def main():
             assert LOCALE + "trojanized-locale-resource" in ids, (name, ids)
         native_attacks = {"socket-relay.c", "socket-relay.cpp", "argv-relay.cpp"}
         for name in native_attacks:
-            assert any(t["id"] == "objectives/command-and-control/reverse-shell/fd-redirect::source-execve-fd-redirect-shell"
+            assert any(t["id"] == "objectives/command-and-control/reverse-shell/fd-redirect/own-stdio::source-execve-fd-redirect-shell"
                        and t["crit"] == 5 for t in files[name]["traits"]), name
         for name in ("comment-relay.c", "wrong-descriptor.c", "other-argv.cpp"):
             assert not [t for t in files[name]["traits"] if t["crit"] >= 4], name

@@ -23,6 +23,10 @@ test-supply-chain-regressions:
 test-supply-chain-policy:
 	python3 scripts/review/test-supply-chain-regressions.py --cleave "$(CLEAVE)" --atomscan "$(ATOMSCAN)"
 
+.PHONY: test-reverse-shell-blocking
+test-reverse-shell-blocking:
+	python3 scripts/review/test-reverse-shell-blocking.py --atomscan "$(ATOMSCAN)"
+
 .PHONY: test-cpan-release-review
 test-cpan-release-review:
 	python3 scripts/review/test-cpan-release-review.py --atomscan "$(ATOMSCAN)"

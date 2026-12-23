@@ -1,0 +1,73 @@
+# Signs the visitor in as whichever administrator the site already has. No new
+# account appears and no password changes. Hosting panels offer the same login,
+# but only after checking a one-time token with the panel.
+defaults:
+  platforms: [windows, unix]
+  for: [php]
+  attack: T1078.003,T1550.004
+
+traits:
+  - id: wordpress-administrator-query
+    desc: Queries for WordPress administrators
+    crit: notable
+    if:
+      type: text
+      regex: '(?i)WP_User_Query\s*\([^;]{0,60}["'']role["'']\s*=>\s*["'']administrator'
+
+  - id: wordpress-administrator-sql-lookup
+    desc: Finds an administrator by SQL
+    crit: notable
+    if:
+      type: text
+      regex: '(?i)SELECT user_id FROM [^;\n]{0,120}LIKE\s*["'']%[^"''\n]{0,8}administrator'
+
+  - id: php-request-equals-fixed-key
+    desc: Compares a parameter with a fixed key
+    crit: notable
+    if:
+      type: text
+      regex: '\$_(GET|POST|COOKIE|REQUEST)\[[^\]]{1,30}\][^;=!{}]{0,8}[!=]={1,2}\s*["'']\w{8,}["'']'
+
+composite_rules:
+  - id: wordpress-administrator-looked-up
+    desc: Looks up existing administrators
+    crit: component
+    any:
+      - id: wordpress-administrator-query
+      - id: wordpress-administrator-sql-lookup
+      - id: micro-behaviors/os/user/lookup::wordpress-get-users-administrators
+
+  - id: wordpress-existing-admin-session
+    desc: Signs in as an existing administrator
+    crit: notable
+    near_bytes: 1200
+    all:
+      - id: wordpress-administrator-looked-up
+      - id: micro-behaviors/os/security/auth/session::wordpress-auth-cookie
+
+  # The caller proves nothing: no parameter is read anywhere in the file.
+  - id: wordpress-unchecked-admin-session
+    desc: Opens an administrator session unasked
+    crit: hostile
+    ref: https://blog.sucuri.net/2025/12/wordpress-auto-login-backdoor-disguised-as-javascript-data-file.html
+    all:
+      - id: wordpress-existing-admin-session
+      - id: micro-behaviors/fs/path/credential/application::wordpress-config-path
+    unless:
+      - id: micro-behaviors/communications/http/request/superglobal::php-request-parameter-access
+
+  - id: php-hardcoded-request-gate
+    desc: Fixed value in the file unlocks it
+    crit: notable
+    any:
+      - id: php-request-equals-fixed-key
+      - id: objectives/command-and-control/webshell/upload::php-request-hash-gate
+
+  - id: wordpress-hardcoded-key-admin-session
+    desc: Fixed key opens an administrator session
+    crit: hostile
+    ref: https://blog.sucuri.net/2025/12/wordpress-auto-login-backdoor-disguised-as-javascript-data-file.html
+    near_bytes: 1200
+    all:
+      - id: wordpress-existing-admin-session
+      - id: php-hardcoded-request-gate

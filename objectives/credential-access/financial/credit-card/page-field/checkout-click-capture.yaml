@@ -1,0 +1,139 @@
+# Card details taken off the checkout form at the moment the shopper orders,
+# and kept in the browser for a later page to pick up. Nothing here sends them.
+# A payment plugin reads the same fields, but it hooks its own form and passes
+# the card straight to its processor. Card rules forbid keeping the security
+# code at all.
+defaults:
+  platforms: [windows, unix]
+  for: [javascript, typescript]
+  attack: T1056.003
+  mbc: B0028
+
+traits:
+  # The theme's own button. Magento's payment modules never look it up: the
+  # framework calls their placeOrder method.
+  - id: magento-order-button-selector
+    desc: Looks up Magento's place-order button
+    crit: notable
+    if:
+      type: text
+      regex: '[(,]\s*["''][^"''\n]{0,30}\.action\.primary\.checkout\b'
+      exclude_comments: true
+
+  - id: values-joined-with-separator
+    desc: Joins a list with a separator mark
+    crit: component
+    if:
+      type: text
+      regex: '\.join\(\s*["''][^\w\s,./-]{1,3}["'']\s*\)'
+
+  - id: values-added-around-separator
+    desc: Adds values around a separator mark
+    crit: component
+    if:
+      type: text
+      regex: '\+\s*["''][|;:~*]["'']\s*\+'
+
+  - id: values-templated-around-separator
+    desc: Fills a template with separator marks
+    crit: component
+    if:
+      type: text
+      regex: '\}[|;~]\$\{'
+
+  # The security code is itself one of the values in the line, at any place in
+  # it: skimmers often add the name and address after the card.
+  - id: security-code-in-joined-list
+    desc: Joins the security code into a line
+    crit: component
+    if:
+      type: text
+      regex: '(?i)(cv[vcn]|csc|cid)\w{0,4}\b[^;{}]{0,400}\]\s*\.join\('
+      exclude_comments: true
+
+  - id: security-code-added-to-line
+    desc: Adds the security code to a line
+    crit: component
+    if:
+      type: text
+      regex: '(?i)["''][|;:~*]["'']\s*\+\s*[^\s+;]{1,60}(cv[vcn]|csc|_cid)'
+
+  - id: security-code-in-template-line
+    desc: Templates the security code into a line
+    crit: component
+    if:
+      type: text
+      regex: '(?i)[|;:~*#]\$\{[^}\n]{0,60}(cv[vcn]|csc|_cid)'
+
+composite_rules:
+  - id: security-code-packed-into-line
+    desc: Packs the security code into one line
+    crit: component
+    any:
+      - id: security-code-in-joined-list
+      - id: security-code-added-to-line
+      - id: security-code-in-template-line
+
+  - id: order-button-click-hook
+    desc: Hooks clicks on a looked-up button
+    crit: component
+    any:
+      - id: micro-behaviors/ui/window/click::found-element-click-listener
+      - id: micro-behaviors/ui/window/click::browser-click-listener
+      - id: micro-behaviors/ui/window/click::jquery-delegated-click-handler
+
+  - id: values-packed-into-one-line
+    desc: Packs values into one separated line
+    crit: component
+    any:
+      - id: values-joined-with-separator
+      - id: values-added-around-separator
+      - id: values-templated-around-separator
+
+  - id: browser-storage-write
+    desc: Writes to the browser's own storage
+    crit: component
+    any:
+      - id: micro-behaviors/data/db/write::dom-storage-setitem
+      - id: micro-behaviors/data/db/write::web-storage-property-write
+      - id: micro-behaviors/data/db/write::indexeddb-record-put
+
+  - id: card-read-on-order-click
+    desc: Reads card fields when the shopper orders
+    crit: suspicious
+    ref: https://sansec.io/research/stripe-api-skimmer-infrastructure
+    near_bytes: 1200
+    all:
+      - id: magento-order-button-selector
+      - id: order-button-click-hook
+      - id: micro-behaviors/ui/window/banking-field::security-code-read-by-selector
+      - id: micro-behaviors/ui/window/banking-field::card-expiry-selector-as-argument
+    unless:
+      # A payment plugin swaps the card for its processor's token on the spot.
+      - id: micro-behaviors/communications/http/services/payment::card-tokenize-call
+
+  - id: card-record-kept-in-browser
+    desc: Keeps the card and security code in browser
+    crit: hostile
+    attack: T1056.003,T1074.001
+    ref: https://sansec.io/research/stripe-api-skimmer-infrastructure
+    near_bytes: 1500
+    all:
+      - id: micro-behaviors/ui/window/banking-field::security-code-read-by-selector
+      - id: micro-behaviors/ui/window/banking-field::card-expiry-selector-as-argument
+      - id: security-code-packed-into-line
+      - id: browser-storage-write
+
+  # The stored line may be about something else, such as the checkout step.
+  - id: card-read-beside-stored-line
+    desc: Reads a card and stores a packed line
+    crit: suspicious
+    attack: T1056.003,T1074.001
+    near_bytes: 900
+    all:
+      - id: micro-behaviors/ui/window/banking-field::security-code-read-by-selector
+      - id: micro-behaviors/ui/window/banking-field::card-expiry-selector-as-argument
+      - id: values-packed-into-one-line
+      - id: browser-storage-write
+    unless:
+      - id: card-record-kept-in-browser

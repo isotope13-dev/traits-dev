@@ -1,0 +1,130 @@
+# Browser skimmers that take everything typed on a checkout page: they wait for
+# a checkout URL, read every form control, join the values and send them to
+# another host. Field names change with each shop, so the skimmer skips them;
+# the rules depend on the sweep, the page gate and the outside address.
+defaults:
+  platforms: [windows, unix]
+  for: [javascript, typescript, html]
+  attack: T1056.003,T1041
+  mbc: B0028
+
+traits:
+  # A URL written as numeric HTML entities and recovered through a detached
+  # element: $("<div />").html("&#104;&#116;...").text().
+  - id: entity-coded-text-decoded-in-dom
+    desc: Decodes entity-coded text through the page
+    crit: suspicious
+    conf: 0.94
+    if:
+      type: text
+      regex: '\.(html\(|innerHTML\s*=)\s*["''](&#\d{2,3};){8,}'
+
+  - id: request-to-literal-host
+    desc: Sends a request to a literal host
+    crit: component
+    if:
+      type: text
+      regex: '(\burl\s*[:=]|POST["'']\s*,|\b(fetch|post|sendBeacon)\()\s*["''](https?:)?//[\w.-]{4,60}'
+
+  - id: remote-script-endpoint-string
+    desc: Names a script endpoint on another host
+    crit: component
+    if:
+      type: text
+      regex: '[:=(,]\s*["''](https?:)?//[\w.-]{4,60}/[\w./-]{0,60}\.(php|min\.js)["''?]'
+
+  - id: checkout-name-regex-literal
+    desc: Regex literal lists checkout page names
+    crit: component
+    if:
+      type: text
+      regex: '(?i)/\(?(\w+\|){0,5}(onepage|checkout|onestep)(\|\w+){1,6}\)?/[gi]{0,2}'
+
+  # url: scheme + "host.tld/path": the scheme is added at run time.
+  - id: request-url-joined-to-bare-host
+    desc: Joins a scheme to a bare hostname
+    crit: component
+    if:
+      type: text
+      regex: '\burl\s*:\s*[\w$.]{1,30}\s*\+\s*["''][\w-]{2,40}(\.[\w-]{2,24}){1,3}/'
+
+  - id: checkout-location-match-text
+    desc: Matches the page address against checkout names
+    crit: component
+    if:
+      type: text
+      regex: '(?i)\.(match|search)\(\s*/[^/\n]{0,30}(onepage|checkout)[^/\n]{0,30}/'
+
+  # Analytics also binds to every field, but reports the name, not the value.
+  - id: form-values-collected
+    desc: Collects field values into a list
+    crit: component
+    if:
+      type: text
+      regex: '(\.push\([^;\n]{0,60}|\[\s*\w+(\.\w+)?(\s*\|\|\s*\w+(\.\w+)?)?\s*\]\s*=\s*\w+)\.value\b'
+
+  - id: form-values-joined-from-variables
+    desc: Joins name and value variables
+    crit: component
+    if:
+      type: text
+      regex: '\bname\s*\+\s*["'']=["'']\s*\+\s*value\s*\+\s*["'']&'
+
+  - id: location-indexof-checkout
+    desc: Searches the page address for checkout
+    crit: component
+    if:
+      type: text
+      regex: '(?i)location(\.\w+)?\.indexOf\(\s*["''][^"''\n]{0,30}(onepage|checkout)'
+
+composite_rules:
+  - id: multi-platform-checkout-gate
+    desc: Runs on checkout pages only
+    crit: component
+    any:
+      - id: micro-behaviors/communications/url/navigation-http::checkout-page-name-alternation
+      - id: micro-behaviors/communications/url/navigation-http::location-checkout-regexp-object-test
+      - id: micro-behaviors/communications/url/navigation-http::checkout-path-gate
+      - id: checkout-location-match-text
+      - id: checkout-name-regex-literal
+
+  - id: checkout-page-test
+    desc: Tests whether this is a checkout page
+    crit: component
+    any:
+      - id: multi-platform-checkout-gate
+      - id: location-indexof-checkout
+
+  - id: outside-host-destination
+    desc: Names an outside destination
+    crit: component
+    any:
+      - id: request-to-literal-host
+      - id: remote-script-endpoint-string
+      - id: request-url-joined-to-bare-host
+      - id: entity-coded-text-decoded-in-dom
+
+  - id: checkout-form-sweep-remote-send
+    desc: Sends every checkout form field to another host
+    crit: hostile
+    conf: 0.95
+    near_bytes: 5000
+    all:
+      - id: checkout-page-test
+      - id: micro-behaviors/ui/window/form-input::all-form-controls-selector
+      - id: outside-host-destination
+    any:
+      - id: micro-behaviors/ui/window/form-input::field-name-value-pair-join
+      - id: form-values-joined-from-variables
+      - id: form-values-collected
+
+  # Card fields are never named; every control goes out in an image address,
+  # so nothing appears in the page's own request log.
+  - id: page-form-sweep-image-beacon
+    desc: Sends every form field in an image address
+    crit: hostile
+    conf: 0.95
+    near_bytes: 3000
+    all:
+      - id: micro-behaviors/ui/window/form-input::all-form-controls-selector
+      - id: objectives/exfiltration/stealer/financial/card-payload/encoded::image-src-carries-encoded-data

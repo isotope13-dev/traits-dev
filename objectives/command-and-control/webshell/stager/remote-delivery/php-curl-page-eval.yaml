@@ -1,0 +1,65 @@
+# Fetches PHP and runs it, either straight from memory or from a temporary
+# file named after this one. Template engines also evaluate '?>' plus a string,
+# but theirs was compiled from a local file.
+defaults:
+  platforms: [windows, unix]
+  for: [php]
+  attack: T1505.003,T1105
+
+traits:
+  # The evaluated variable must be the one that holds the cURL result.
+  - id: php-curl-result-evaluated-as-page
+    desc: Evaluates the page cURL returned
+    crit: suspicious
+    if:
+      type: tree-sitter
+      language: php
+      query: |
+        ((_
+          (expression_statement (assignment_expression
+            left: (variable_name) @got
+            right: [
+              (function_call_expression function: (name) @fetch)
+              (error_suppression_expression (function_call_expression function: (name) @fetch))
+            ]))
+          (expression_statement (function_call_expression
+            function: (name) @run
+            arguments: (arguments (argument (binary_expression right: (variable_name) @used))))))
+          (#match? @fetch "(?i)^(curl_exec|wp_remote_retrieve_body)$")
+          (#match? @run "(?i)^eval$")
+          (#eq? @got @used))
+
+  - id: php-remote-text-saved-to-variable-path
+    desc: Saves remote page to variable path
+    crit: notable
+    if:
+      type: text
+      regex: 'file_put_contents\(\s*\$\w+\s*,\s*@?file_get_contents\(\s*["'']https?://'
+
+  - id: php-temp-name-from-own-path
+    desc: Names a temp file after this script
+    crit: notable
+    if:
+      type: text
+      regex: '(sys_get_temp_dir\(\)|["'']/(var/)?tmp/)[^;\n]{0,40}md5\(\s*__(FILE|DIR)__'
+
+composite_rules:
+  - id: php-remote-page-eval
+    desc: Runs a PHP page fetched from the web
+    crit: hostile
+    ref: https://rfxn.com/research/mu-plugin-malware-ecosystem
+    near_bytes: 900
+    all:
+      - id: php-curl-result-evaluated-as-page
+      - id: micro-behaviors/process/interpreter/eval/direct::eval-expression-argument
+      - id: micro-behaviors/communications/url/scheme::http-url-literal
+
+  - id: php-remote-page-cached-and-included
+    desc: Caches a remote page and includes it
+    crit: hostile
+    ref: https://rfxn.com/research/mu-plugin-malware-ecosystem
+    near_bytes: 900
+    all:
+      - id: php-remote-text-saved-to-variable-path
+      - id: php-temp-name-from-own-path
+      - id: micro-behaviors/process/interpreter/eval/source::php-variable-file-load

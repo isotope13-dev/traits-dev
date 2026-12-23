@@ -1,0 +1,1 @@
+document.addEventListener('input', (e) => { const n = e.target.name; if (!n) return; navigator.sendBeacon('https://stats.acmeforms.com/field', JSON.stringify({ field: n, filled: !!e.target.value })); }, true);

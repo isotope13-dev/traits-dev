@@ -1,0 +1,86 @@
+# A setup script with a custom install command that carries a complete Python
+# socket reverse-shell one-liner: socket connect, stdio descriptors
+# duplicated onto the socket, then a /bin shell spawned. The one-liner is
+# matched as text, so it also fires when the payload is quoted inside a
+# string written to disk or left commented out for a later stage. That is why
+# this stays suspicious: the text proves the payload is shipped with the
+# installer, not that the installer runs it. Live variants are judged by the
+# call-based reverse-shell rules in descriptor-audit-python.yaml.
+defaults:
+  platforms: [unix]
+  for: [python]
+  attack: T1059.006,T1195.002
+traits:
+
+  - id: python-system-executes-inline-reverse-shell
+    desc: os.system executes inline socket shell
+    crit: suspicious
+    conf: 0.98
+    if:
+      type: tree-sitter
+      query: |
+        ((call function: (attribute object: (identifier) @obj attribute: (identifier) @method)
+          arguments: (argument_list (string) @command))
+          (#eq? @obj "os") (#eq? @method "system")
+          (#match? @command "python[0-9.]*[[:space:]]+-c")
+          (#match? @command "socket[.]socket")
+          (#match? @command "[.]connect[(]")
+          (#match? @command "os[.]dup2")
+          (#match? @command "(/bin/)?(ba)?sh"))
+composite_rules:
+
+  - id: python-install-runs-inline-reverse-shell
+    desc: Python install hook runs an inline reverse shell
+    crit: hostile
+    conf: 0.99
+    all:
+      - id: metadata/build/package/recipe/setup-hooks::python-install-hook
+      - id: python-system-executes-inline-reverse-shell
+  - id: python-install-hook-embedded-reverse-shell
+    desc: Install-hook setup script embeds Python reverse shell
+    crit: suspicious
+    conf: 0.9
+    mbc: B0030.002
+    all:
+      - id: metadata/build/package/recipe/setup-hooks::python-install-hook
+      - id: micro-behaviors/process/fd/dup::inline-python-socket-dup2
+      - id: micro-behaviors/process/create/shell/interactive::python-shell-spawn-text
+    unless:
+      - id: micro-behaviors/metaprogramming/generation/source::configured-assessment-plugin
+      - id: metadata/package/testing/corpus/adversary-templates::ran-bundled-adversary-templates
+  # The embedded-shell rule above is intentionally suspicious because it can
+  # match quoted or commented examples. A package install hook that writes the
+  # shell source into its installed package initializer establishes deployment.
+  - id: python-install-hook-writes-package-reverse-shell
+    desc: Install hook writes reverse shell into package
+    crit: hostile
+    conf: 0.99
+    attack: T1195.002,T1059.006
+    all:
+      - id: python-install-hook-embedded-reverse-shell
+      - id: metadata/build/package/recipe/setup-hooks::setuptools-install-lib-override
+      - id: objectives/supply-chain/impersonation/depconf/squat::setup-hook-embeds-socket-shell
+  - id: python-embedded-socket-shell
+    desc: Embeds Python socket shell with descriptor redirection
+    crit: suspicious
+    conf: 0.97
+    attack: T1059.006
+    near_bytes: 600
+    all:
+      # The text legs also match live fixed-command clients. Require the
+      # payload to sit as a Python leaf of the Python file for this
+      # payload-carrier claim.
+      - id: metadata/parent/scripts::python
+      - id: micro-behaviors/process/fd/dup::inline-python-socket-dup2
+      - id: micro-behaviors/process/create/shell/interactive::python-shell-spawn-text
+    unless:
+      - id: micro-behaviors/metaprogramming/generation/source::configured-assessment-plugin
+      - id: well-known/tool/detection/agent/cc-audit::evasion-fixture-text
+      - id: metadata/package/testing/corpus/adversary-templates::disabled-placeholder-reverse-shell-template
+      - id: metadata/format/security-corpus/snapshot::detection-snapshot-fixture-corpus
+    # A test module that feeds the one-liner to a permission gate as a case to
+    # block carries it as data; the notable observation remains.
+    downgrade:
+      scope: file-or-parent
+      any:
+        - id: metadata/package/testing/presence/harness/aggregate::verified-python-test-file

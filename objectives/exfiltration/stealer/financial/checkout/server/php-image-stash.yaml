@@ -1,0 +1,70 @@
+# Server-side skimmers often hold stolen checkout data on the shop itself, in a
+# file named like a product image, and collect it later with an ordinary GET.
+# No outbound connection ever shows up. What gives them away is text appended
+# to an image path: real image code writes whole decoded images.
+defaults:
+  platforms: [windows, unix]
+  for: [php]
+  attack: T1056.003,T1074.001,T1036.008
+  mbc: B0028
+
+traits:
+  - id: php-decoded-write-path
+    desc: Writes to a Base64-hidden file path
+    crit: suspicious
+    conf: 0.94
+    if:
+      type: text
+      regex: '(?i)file_put_contents\s*\(\s*base64_decode\s*\(\s*["''][A-Za-z0-9+/=]{12,}["'']'
+
+  - id: php-framework-payment-post
+    desc: Reads posted payment fields
+    crit: component
+    if:
+      type: text
+      regex: '(?i)getPost\s*\(\s*["'']payment["'']'
+
+composite_rules:
+  - id: php-request-data-source
+    desc: Reads request fields or the whole request
+    crit: component
+    any:
+      - id: micro-behaviors/data/parse/payment::php-card-number-and-cvv-read
+      - id: php-framework-payment-post
+      - id: micro-behaviors/data/serialize/request-array::php-whole-request-serialized
+      - id: micro-behaviors/communications/http/request/superglobal::cookie
+      - id: micro-behaviors/communications/http/request/superglobal::post-dup
+      - id: micro-behaviors/communications/http/request/superglobal::request-dup
+
+  - id: php-request-data-stashed-in-image
+    desc: Stashes encoded request data in an image file
+    crit: hostile
+    conf: 0.97
+    near_bytes: 3000
+    all:
+      - id: php-request-data-source
+      - id: micro-behaviors/data/encode/base64/primitive::php-base64-encode
+    any:
+      - id: micro-behaviors/fs/write/file/image-path::php-append-open-image-path
+      - id: micro-behaviors/fs/write/file/image-path::php-encoded-text-to-image-path
+
+  # The path sits in a variable here, and records are sealed with a public key
+  # so that only the operator can read the stash.
+  - id: php-sealed-data-stashed-in-image
+    desc: Stashes public-key sealed data in an image file
+    crit: hostile
+    conf: 0.97
+    all:
+      - id: micro-behaviors/fs/write/file/image-path::php-image-path-assignment
+      - id: micro-behaviors/fs/write/file/image-path::php-append-encoded-text
+      - id: micro-behaviors/crypto/key/representation/encoded::pem-public-key-header
+      - id: php-request-data-source
+
+  - id: php-request-copy-to-hidden-path
+    desc: Appends the whole request to a decoded path
+    crit: hostile
+    conf: 0.96
+    near_bytes: 1200
+    all:
+      - id: php-decoded-write-path
+      - id: micro-behaviors/data/serialize/request-array::php-whole-request-serialized

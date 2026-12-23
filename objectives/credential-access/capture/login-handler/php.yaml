@@ -1,0 +1,79 @@
+# Code grafted into a shop's login handler that sends the username and password
+# elsewhere. It looks up where the visitor is and posts all of it to a fixed
+# address, and the real login carries on as if nothing had happened.
+defaults:
+  platforms: [windows, unix]
+  for: [php]
+  attack: T1056.003,T1041
+  mbc: B0028
+
+traits:
+  - id: php-login-handler-password-use
+    desc: Login handler holds the plain password
+    crit: component
+    if:
+      type: text
+      regex: '(?i)\$login\[\s*["'']password["'']\s*\]|getPost\s*\(\s*["'']login["'']\s*\)'
+
+  - id: php-login-call-or-definition
+    desc: Defines or calls login with a password
+    crit: component
+    if:
+      type: text
+      regex: '(?i)(->\s*|function\s+)login\s*\(\s*\$\w+\s*,\s*\$pass\w{0,8}\s*[,)]'
+
+  - id: php-password-variable-with-site-name
+    desc: Joins password variable with site name
+    crit: suspicious
+    conf: 0.92
+    if:
+      type: text
+      regex: '(?i)\$pass(word)?\s*\.[^;]{0,80}\$_SERVER\[["''](HTTP_HOST|SERVER_NAME|REMOTE_ADDR)'
+
+  - id: php-password-sent-with-site-name
+    desc: Joins password entry with site name
+    crit: suspicious
+    conf: 0.92
+    if:
+      type: text
+      regex: '(?i)\[["'']pass(word)?["'']\][^;]{0,80}\$_SERVER\[["''](HTTP_HOST|SERVER_NAME|REMOTE_ADDR)'
+
+composite_rules:
+  - id: php-login-code
+    desc: Runs inside a login handler
+    crit: component
+    any:
+      - id: php-login-handler-password-use
+      - id: php-login-call-or-definition
+
+  - id: php-password-and-site-record
+    desc: Builds a record of password and site
+    crit: component
+    any:
+      - id: php-password-sent-with-site-name
+      - id: php-password-variable-with-site-name
+
+  - id: php-login-password-remote-post
+    desc: Login handler copies the password elsewhere
+    crit: suspicious
+    conf: 0.92
+    near_bytes: 1500
+    all:
+      - id: php-login-code
+      - id: php-password-and-site-record
+      - id: micro-behaviors/communications/url/scheme::http-url-literal
+    any:
+      - id: micro-behaviors/communications/http/client/file-read::file-get-contents-url
+      - id: micro-behaviors/communications/http/post/body::php-curl-post-upload
+      - id: micro-behaviors/communications/http/post/call::php-stream-context-http-post
+
+  - id: php-login-password-with-location-post
+    desc: Login handler posts password and visitor location
+    crit: hostile
+    conf: 0.95
+    near_bytes: 4000
+    all:
+      - id: php-login-code
+      - id: micro-behaviors/communications/http/ip-discovery::geoplugin-net
+      - id: micro-behaviors/communications/http/post/body::php-curl-post-upload
+      - id: micro-behaviors/communications/http/request/cgi

@@ -1,0 +1,126 @@
+# PHP loaders whose payload is ordinary Base64 with every character swapped
+# through a lookup array: the decoder walks the string, replaces each character
+# it finds in the table, Base64-decodes the result and evaluates it. The text
+# is not valid Base64 until the table has been applied, so generic Base64
+# decoding gets nothing out of it.
+defaults:
+  platforms: [windows, unix]
+  for: [php]
+  attack: T1027,T1140
+  mbc: B0032
+
+traits:
+  - id: php-character-map-fallback-lookup
+    desc: Swaps characters through a lookup array
+    crit: notable
+    conf: 0.93
+    if:
+      type: text
+      regex: 'isset\s*\(\s*\$\w+\[\s*\$\w+\[\$\w+\]\s*\]\s*\)\s*\?\s*\$\w+\[\s*\$\w+\[\$\w+\]'
+
+  - id: php-alphabet-position-lookup
+    desc: Finds each character's place in an alphabet
+    crit: notable
+    conf: 0.9
+    if:
+      type: text
+      regex: '(?i)strpos\s*\(\s*\$\w+\s*,\s*\$\w+\[\$\w+\]\s*\)[^\n]{0,80}\bchr\s*\('
+
+  # Code that reads HTTP_USER_AGENT has no reason to spell it in escapes.
+  - id: php-escaped-server-variable-name
+    desc: Hides which request header it reads
+    crit: suspicious
+    conf: 0.95
+    if:
+      type: text
+      regex: '\$_(SERVER|POST|GET|COOKIE|REQUEST)\[\s*"(\\x[0-9a-fA-F]{2}|\\[0-7]{2,3}){3,}'
+
+  - id: php-character-map-key-lookup
+    desc: Swaps mapped characters, keeps the rest
+    crit: notable
+    conf: 0.9
+    if:
+      type: text
+      regex: 'array_key_exists\s*\(\s*\$\w+\s*,\s*\$\w+\s*\)\s*\?\s*\$\w+\[\$\w+\]\s*:\s*\$\w+\s*;'
+
+  # A comment between the keyword and its bracket does nothing except break
+  # up the text `eval(`.
+  - id: php-comment-split-eval
+    desc: Comment splits eval from its argument
+    crit: suspicious
+    conf: 0.94
+    if:
+      type: text
+      regex: '(?i)\beval\s*/\*[^*\r\n]{0,40}\*/\s*\('
+    unless:
+      - id: metadata/parent/source::go
+
+  - id: php-eval-keyed-decrypt-of-base64
+    desc: Evaluates Base64 text decrypted by key
+    crit: suspicious
+    conf: 0.95
+    if:
+      type: text
+      regex: '(?i)\beval\s*\(\s*\w*decrypt\w*\s*\(\s*base64_decode\s*\([^()]{1,80}\)\s*,\s*["'']'
+
+  - id: php-hex-then-octal-escape
+    desc: Hex escape followed by an octal escape
+    crit: notable
+    conf: 0.92
+    count_min: 3
+    if:
+      type: text
+      regex: '\\x[0-9a-fA-F]{2}\\[0-7]{2,3}'
+
+  - id: php-octal-then-hex-escape
+    desc: Octal escape followed by a hex escape
+    crit: notable
+    conf: 0.92
+    count_min: 3
+    if:
+      type: text
+      regex: '\\[0-7]{2,3}\\x[0-9a-fA-F]{2}'
+
+  # Unlike php-variable-function-chain, the result goes straight to eval.
+  - id: php-eval-of-variable-function-chain
+    desc: Evaluates output of variable-named functions
+    crit: suspicious
+    conf: 0.95
+    if:
+      type: text
+      regex: '(?i)\beval\s*\(\s*\$\w+\s*\(\s*\$\w+\s*\(\s*\$'
+
+composite_rules:
+  # Encoders emit one escape notation. Alternating two inside a string only
+  # frustrates pattern matching.
+  - id: php-mixed-hex-octal-escapes
+    desc: Mixes hex and octal escapes in strings
+    crit: notable
+    conf: 0.93
+    any:
+      - id: php-hex-then-octal-escape
+      - id: php-octal-then-hex-escape
+
+  # Commercial licence modules use the same escapes in ordinary strings. Here
+  # the escaped text is a set of function names, called one inside another.
+  - id: php-mixed-escape-function-chain
+    desc: Calls functions named in mixed escapes
+    crit: hostile
+    conf: 0.94
+    near_bytes: 4000
+    all:
+      - id: php-mixed-hex-octal-escapes
+    any:
+      - id: objectives/command-and-control/webshell/request/callback::php-variable-function-chain
+      - id: objectives/command-and-control/webshell/request/callback::php-nested-variable-calls-on-request
+
+  - id: php-substitution-alphabet-eval
+    desc: Evaluates payload hidden by a swapped alphabet
+    crit: hostile
+    conf: 0.97
+    any:
+      - id: php-character-map-fallback-lookup
+      - id: php-character-map-key-lookup
+      - id: php-alphabet-position-lookup
+    all:
+      - id: micro-behaviors/process/interpreter/eval/direct::eval-call-result-argument

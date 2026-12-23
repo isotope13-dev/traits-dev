@@ -1,0 +1,70 @@
+# Netcat commands that a shell script runs, read from the parsed command, so text
+# that prints, greps for or documents one has no match. A listener (`-l`) is a
+# different act and is left out.
+defaults:
+  attack: T1059.004,T1095
+  for: [shell]
+  platforms: [unix]
+  crit: notable
+  conf: 0.99
+traits:
+- id: netcat-command-dials-host
+  desc: Shell command dials out with Netcat
+  if:
+    type: tree-sitter
+    query: |
+      ((command) @cmd
+        (#match? @cmd "^((nohup|setsid|sudo|env|exec|busybox)[ \\t]+)*([^ \\t]*/)?(nc|ncat|netcat)(\\.[a-z]+)?[ \\t]")
+        (#match? @cmd "[ \\t][\"']?[$A-Za-z0-9][^ \\t]*[ \\t]+[\"']?([0-9]{1,5}|[$])")
+        (#not-match? @cmd "[ \\t](-[A-Za-z]*l|--listen)"))
+- id: netcat-command-attaches-shell
+  desc: Outbound Netcat command executes a shell
+  if:
+    type: tree-sitter
+    query: |
+      ((command) @cmd
+        (#match? @cmd "^((nohup|setsid|sudo|env|exec|busybox)[ \\t]+)*([^ \\t]*/)?(nc|ncat|netcat)(\\.[a-z]+)?[ \\t]")
+        (#match? @cmd "[ \\t](-[a-km-z]*[ec]|--(sh-)?exec)[ \\t=]+[\"']?(/(usr/)?bin/)?[bdzk]?a?sh([ \\t\"']|$)")
+        (#not-match? @cmd "[ \\t](-[A-Za-z]*l|--listen)"))
+# `nc -e /bin/sh HOST PORT`, in either order, as text a shell is told to run.
+# Every option before `-e` is spelled without an `l`.
+- id: shell-command-string-netcat-shell
+  desc: Shell -c string gives Netcat a shell
+  if:
+    type: symbol
+    kind: call
+    regex: '^(.*/)?([bdzk]?a?sh|su|nohup|setsid)$'
+    args:
+    - name_regex: '^-[a-z]*c$'
+    - regex: '\bn(et)?c(at)?(\s+(-[a-km-z]+|[^-\s|;&]\S*)){0,6}\s+-[a-km-z]*e\s+\S*sh\b'
+# `cat F | sh -i | nc HOST PORT > F`: Netcat writes the FIFO that feeds the
+# shell, and both ends must name the same file. `2>&1` after the shell nests the
+# first half of the pipeline in a statement of its own.
+- id: netcat-pipeline-feeds-own-shell
+  desc: Netcat output returns to piped shell input
+  if:
+    type: tree-sitter
+    query: |
+      ((redirected_statement
+        body: (pipeline . (command name: (command_name) @cat argument: (word) @in)) @pipe
+        redirect: (file_redirect destination: (word) @out))
+        (#eq? @cat "cat")
+        (#eq? @in @out)
+        (#match? @pipe "[|][ \\t]*(/(usr/)?bin/)?[bdzk]?a?sh([ \\t][^|]*)?[|][ \\t]*([^ \\t]*/)?(nc|ncat|netcat)[ \\t]"))
+- id: netcat-pipeline-feeds-own-merged-shell
+  desc: Netcat output returns to stderr-merged shell
+  if:
+    type: tree-sitter
+    query: |
+      ((redirected_statement
+        body: (pipeline . (redirected_statement body: (pipeline . (command name: (command_name) @cat argument: (word) @in)))) @pipe
+        redirect: (file_redirect destination: (word) @out))
+        (#eq? @cat "cat")
+        (#eq? @in @out)
+        (#match? @pipe "[|][ \\t]*(/(usr/)?bin/)?[bdzk]?a?sh([ \\t][^|]*)?[|][ \\t]*([^ \\t]*/)?(nc|ncat|netcat)[ \\t]"))
+composite_rules:
+- id: netcat-names-outbound-peer
+  desc: Shell names a peer for Netcat
+  any:
+  - id: netcat-command-dials-host
+  - id: nc-outbound-target

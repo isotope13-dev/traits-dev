@@ -1,0 +1,143 @@
+# A bare upload form that saves whatever it is sent, beside itself, under the
+# sender's filename. Tutorials and test pages do that much, so on its own it is
+# worth a look. Hiding the form unless a certain URL parameter is present, or
+# printing the host banner above it, makes it an operator's staging page.
+# The same block is often pasted at the top of a real shop file.
+defaults:
+  platforms: [windows, unix]
+  for: [php]
+  attack: T1505.003,T1105
+  mbc: B0030
+
+traits:
+  - id: php-url-parameter-gate
+    desc: Runs only with a URL parameter
+    crit: component
+    if:
+      type: text
+      regex: '(?i)if\s*\(\s*!?(isset|empty)\s*\(\s*\$_(GET|REQUEST)\s*\[[^\]\r\n]{1,40}\]\s*\)'
+
+  - id: php-include-parenthesized-variable
+    desc: Includes a file named by a variable
+    crit: component
+    if:
+      type: text
+      regex: '(?i)\b(include|require)(_once)?\s*\(?\s*\$\w+\s*\)?\s*;'
+
+  - id: php-request-hash-compared-to-variable
+    desc: Compares hashed request value to a variable
+    crit: component
+    if:
+      type: text
+      regex: '(?i)\b(md5|sha1)\s*\(\s*\$_\w+\[[^;{}]{1,60}\)\s*[!=]={1,2}\s*\$'
+
+  - id: php-digest-assigned
+    desc: Stores a fixed digest in a variable
+    crit: component
+    if:
+      type: text
+      regex: '\$\w+\s*=\s*["''][0-9a-f]{32,64}["'']\s*;'
+
+  - id: php-request-hash-gate
+    desc: Compares a hash to a fixed digest
+    crit: notable
+    if:
+      type: text
+      regex: '(?i)\b(md5|sha1|hash)\s*\([^;{}]{1,80}\)\s*[!=]={1,2}\s*["''][0-9a-f]{32,64}["'']'
+
+  - id: php-moves-uploaded-file
+    desc: Moves an uploaded file
+    crit: component
+    if:
+      type: text
+      regex: '(?i)\bmove_uploaded_file\s*\('
+
+composite_rules:
+  - id: php-upload-kept-under-client-name
+    desc: Keeps upload under the sender's filename
+    crit: component
+    any:
+      - id: micro-behaviors/fs/file/move::php-move-upload-to-client-filename
+      - id: copy-upload-to-client-filename
+
+  - id: php-bare-upload-page
+    desc: Upload form saves any file beside itself
+    crit: suspicious
+    conf: 0.9
+    near_bytes: 1500
+    all:
+      - id: micro-behaviors/communications/http/form::enctype-attr
+      - id: php-upload-kept-under-client-name
+
+  - id: php-parameter-gated-upload-page
+    desc: Hidden upload form behind a URL parameter
+    crit: hostile
+    conf: 0.95
+    near_bytes: 1500
+    all:
+      - id: php-bare-upload-page
+      - id: php-url-parameter-gate
+
+  # A fixed password digest guards a form that accepts any file under any name.
+  - id: php-assigned-digest-gate
+    desc: Checks a request value against a stored digest
+    crit: component
+    near_bytes: 600
+    all:
+      - id: php-request-hash-compared-to-variable
+      - id: php-digest-assigned
+
+  - id: php-fixed-password-gate
+    desc: Requires a hard-coded password
+    crit: component
+    any:
+      - id: php-request-hash-gate
+      - id: php-assigned-digest-gate
+
+  - id: php-password-gated-upload-page
+    desc: Upload form behind a hard-coded password hash
+    crit: hostile
+    conf: 0.94
+    near_bytes: 1500
+    all:
+      - id: micro-behaviors/communications/http/form::enctype-attr
+      - id: php-fixed-password-gate
+    any:
+      - id: php-upload-kept-under-client-name
+      - id: micro-behaviors/fs/file/move::php-move-upload-to-client-name-in-folder
+
+  - id: php-host-banner-upload-page
+    desc: Upload form printed under a host banner
+    crit: hostile
+    conf: 0.95
+    near_bytes: 1500
+    all:
+      - id: php-bare-upload-page
+      - id: php-uname-echo-banner
+
+  # The upload is stored under a script name and then loaded, so whoever can
+  # post the form can run code. Seen dressed up as a licence importer.
+  - id: php-upload-stored-then-included
+    desc: Stores upload as PHP and includes it
+    crit: hostile
+    conf: 0.94
+    near_bytes: 3000
+    all:
+      - id: micro-behaviors/fs/file/move::php-move-upload-to-php-path
+      - id: php-include-variable-path
+
+  - id: php-include-variable-path
+    desc: Includes a path held in a variable
+    crit: component
+    any:
+      - id: php-include-parenthesized-variable
+      - id: micro-behaviors/os/module/load/path::php-variable-script-include
+
+  - id: php-upload-anywhere-by-request
+    desc: Request picks the upload's folder and name
+    crit: suspicious
+    conf: 0.92
+    near_bytes: 300
+    all:
+      - id: micro-behaviors/fs/file/move::php-upload-path-from-request
+      - id: php-moves-uploaded-file

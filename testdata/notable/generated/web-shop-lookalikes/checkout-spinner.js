@@ -1,0 +1,1 @@
+const btn = document.querySelector('.btn-checkout'); const spinner = btn.cloneNode(true); btn.addEventListener('click', () => { btn.replaceWith(spinner); location.href = '/checkout?ref=' + btoa(location.pathname); });

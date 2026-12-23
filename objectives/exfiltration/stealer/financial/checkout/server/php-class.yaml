@@ -1,0 +1,122 @@
+# Skimmers grafted into the checkout or payment class of a PHP shop. Gateway
+# modules also read the card number and CVV there and send them to a processor.
+# None of them mails the pair, looks up where the shopper is first, or sends
+# the record as one pipe-joined line.
+defaults:
+  platforms: [windows, unix]
+  for: [php]
+  attack: T1056.003,T1041
+  mbc: B0028
+
+traits:
+  # Also reaches code an injector carries in a string, where there is no call.
+  - id: php-mail-to-literal-address
+    desc: Mails a fixed address
+    crit: component
+    if:
+      type: text
+      regex: '(?i)\bmail\s*\(\s*["''][\w.+-]{2,40}@[\w.-]{3,40}["'']\s*,'
+
+  # Basic-auth headers also use base64_encode; this is the body itself.
+  - id: php-curl-body-encoded-as-base64
+    desc: Encodes the cURL request body as Base64
+    crit: notable
+    conf: 0.92
+    if:
+      type: text
+      regex: '(?i)CURLOPT_POSTFIELDS\s*,[^;]{0,60}\bbase64_encode\s*\('
+
+  - id: php-card-code-joined-into-text
+    desc: Joins the card security code into text
+    crit: notable
+    conf: 0.92
+    if:
+      type: text
+      regex: '(?i)["'']\s*\.\s*(trim\()?\\?\$[\w>\[\]"''()-]{1,40}(cc_?cid|cc_?cvv|cvv2?)\b'
+
+  - id: php-card-code-label-in-text
+    desc: Labels a card security code
+    crit: notable
+    conf: 0.9
+    if:
+      type: text
+      regex: '(?i)[^&\w](cvv2?|cvc|security\s?code)\s{0,16}[:=]\s{0,3}(["'']\s*\.\s*)?\$'
+
+composite_rules:
+  - id: php-card-code-in-message
+    desc: Writes the card security code into text
+    crit: component
+    any:
+      - id: php-card-code-joined-into-text
+      - id: php-card-code-label-in-text
+
+  - id: php-card-and-cvv-posted-as-base64
+    desc: Posts card number and CVV as Base64
+    crit: suspicious
+    conf: 0.93
+    near_bytes: 3000
+    all:
+      - id: micro-behaviors/data/parse/payment::php-card-number-and-cvv-read
+      - id: php-curl-body-encoded-as-base64
+
+  - id: php-card-and-cvv-mailed
+    desc: Mails the full card number and CVV
+    crit: hostile
+    conf: 0.96
+    near_bytes: 9000
+    all:
+      - id: micro-behaviors/data/parse/payment::php-card-number-and-cvv-read
+      - id: php-card-code-in-message
+    any:
+      - id: micro-behaviors/communications/email/send/mail-func::mail-call
+      - id: php-mail-to-literal-address
+
+  - id: php-card-and-cvv-with-shopper-location
+    desc: Sends card and CVV with shopper geolocation
+    crit: hostile
+    conf: 0.96
+    near_bytes: 9000
+    all:
+      - id: micro-behaviors/data/parse/payment::php-card-number-and-cvv-read
+      - id: micro-behaviors/communications/http/ip-discovery::geoplugin-net
+    any:
+      - id: micro-behaviors/communications/email/send/mail-func::mail-call
+      - id: micro-behaviors/communications/http/post/body::php-curl-post-upload
+
+  - id: php-pipe-joined-card-remote-send
+    desc: Sends card and CVV as a pipe-joined line
+    crit: hostile
+    conf: 0.95
+    near_bytes: 6000
+    all:
+      - id: micro-behaviors/data/parse/payment::php-card-number-and-cvv-read
+      - id: micro-behaviors/data/parse/payment::php-pipe-joined-values
+      - id: micro-behaviors/data/encode/base64/primitive::php-base64-encode
+    any:
+      - id: micro-behaviors/communications/http/client/file-read
+      - id: micro-behaviors/communications/http/curl/binding::php-curl-request
+      - id: micro-behaviors/communications/http/cookies/server::setcookie-call
+      - id: micro-behaviors/fs/read/file/content/whole::php-file-get-variable-source
+
+  # Every parameter of every page view goes to an outside host, tagged with a
+  # visitor cookie so the pieces can be joined up later.
+  - id: php-request-mirror-with-visitor-cookie
+    desc: Mirrors every request to a remote host
+    crit: hostile
+    conf: 0.94
+    near_bytes: 2500
+    all:
+      - id: whole-request-copy
+      - id: micro-behaviors/data/encode/base64/primitive::php-base64-encode
+      - id: micro-behaviors/communications/http/cookies/server::setcookie-call
+      - id: micro-behaviors/communications/url/scheme::http-url-literal
+    any:
+      - id: micro-behaviors/communications/http/post/body::php-curl-post-upload
+      - id: micro-behaviors/communications/http/post/call::php-stream-context-http-post
+
+  - id: whole-request-copy
+    desc: Copies the whole request array
+    crit: component
+    any:
+      - id: micro-behaviors/data/serialize/request-array::php-whole-request-serialized
+      - id: micro-behaviors/data/serialize/request-array::php-whole-post-flattened

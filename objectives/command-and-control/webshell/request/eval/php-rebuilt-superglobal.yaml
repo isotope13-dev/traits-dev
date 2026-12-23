@@ -1,0 +1,79 @@
+# One-line backdoors that never spell out `$_POST`. They pick its letters out
+# of a scrambled string, then evaluate one element of the array that name
+# refers to: `eval(${$name}['key'])`, sometimes through a decoder built the
+# same way. Ordinary code has no reason to evaluate an element of an array
+# whose own name is computed.
+defaults:
+  platforms: [windows, unix]
+  for: [php]
+  attack: T1505.003,T1027
+  mbc: B0030
+
+traits:
+  - id: php-eval-variable-variable-element
+    desc: Evaluates an element of a variable-named array
+    crit: suspicious
+    conf: 0.96
+    if:
+      type: text
+      regex: '(?i)\b(eval|assert)\s*\(\s*(@?\$\w+\s*\(\s*)?@?\$\{\s*\$\w+\s*\}\s*\['
+    unless:
+      - id: metadata/parent/source::go
+
+  # The wrapper only undoes quoting or URL encoding; what runs is still the
+  # raw request value.
+  - id: php-eval-unwrapped-request-value
+    desc: Evaluates a request value after unquoting it
+    crit: hostile
+    conf: 0.97
+    if:
+      type: tree-sitter
+      language: php
+      query: |
+        ((function_call_expression
+          function: (name) @sink
+          arguments: (arguments . (argument (function_call_expression
+            function: (name) @unwrap
+            arguments: (arguments . (argument
+              (subscript_expression (variable_name (name) @source))))))))
+          (#match? @sink "(?i)^(eval|assert)$")
+          (#match? @unwrap "(?i)^(stripslashes|stripcslashes|urldecode|rawurldecode|trim|strrev|str_rot13)$")
+          (#any-of? @source "_GET" "_POST" "_REQUEST" "_COOKIE"))
+    unless:
+      - id: php-eval-test-or-fixture-context
+      - id: well-known/tool/detection/code-analysis/syntaxflow::syntaxflow-rule-pack-fixture
+
+  - id: php-request-value-to-variable
+    desc: Copies a request value to a variable
+    crit: notable
+    if:
+      type: text
+      regex: '\$\w+\s*=\s*@?\$_(GET|POST|REQUEST|COOKIE)\s*\[[^\]\r\n]{1,40}\]\s*;'
+
+  - id: php-eval-unwrapped-variable
+    desc: Evaluates a decoded or unescaped variable
+    crit: suspicious
+    conf: 0.93
+    if:
+      type: text
+      regex: '(?i)\beval\s*\(\s*((raw)?urldecode|stripslashes|hex2bin|str_rot13)\s*\(\s*\$\w+\s*\)'
+
+composite_rules:
+  - id: php-request-variable-decoded-eval
+    desc: Decodes a request value and evaluates it
+    crit: hostile
+    conf: 0.96
+    near_bytes: 200
+    all:
+      - id: php-request-value-to-variable
+      - id: php-eval-unwrapped-variable
+
+  - id: php-rebuilt-superglobal-eval
+    desc: Evaluates request input through a rebuilt array name
+    crit: hostile
+    conf: 0.98
+    near_bytes: 1500
+    all:
+      - id: php-eval-variable-variable-element
+      - id: micro-behaviors/metaprogramming/reflection/resolve::php-variable-variable-dereference
+      - id: micro-behaviors/data/string/assembly::php-character-index-concat

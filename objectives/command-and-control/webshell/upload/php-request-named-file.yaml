@@ -1,0 +1,99 @@
+# The sender supplies both the filename and the contents, and the page writes
+# them to disk unchecked. One request is enough to plant any script on the site.
+defaults:
+  platforms: [windows, unix]
+  for: [php]
+  attack: T1505.003,T1105
+  mbc: B0030
+
+traits:
+  - id: php-request-array-alias
+    desc: Copies the request array to a variable
+    crit: notable
+    if:
+      type: text
+      regex: '\$\w+\s*=\s*@?\$_(GET|POST|REQUEST|COOKIE)\s*;'
+
+  - id: php-write-path-and-body-from-one-array
+    desc: Write path and body share one array
+    crit: notable
+    conf: 0.92
+    if:
+      type: tree-sitter
+      language: php
+      query: |
+        ((function_call_expression
+          function: (name) @write
+          arguments: (arguments
+            . (argument (subscript_expression . (variable_name) @path_source))
+            . (argument (subscript_expression . (variable_name) @body_source))))
+          (#match? @write "(?i)^file_put_contents$")
+          (#eq? @path_source @body_source))
+
+  - id: php-opens-script-for-writing
+    desc: Opens a PHP file for writing
+    crit: notable
+    conf: 0.9
+    if:
+      type: text
+      regex: '(?i)fopen\s*\(\s*["''][^"''\r\n]{1,80}\.(php\d?|phtml)["'']\s*,\s*["''][wa]'
+
+  - id: php-opens-and-writes-variables
+    desc: Writes a variable to a variable path
+    crit: notable
+    conf: 0.9
+    if:
+      type: text
+      regex: '(?i)fopen\s*\(\s*\$\w+\s*,\s*["'']w[^;]{0,8};\s*fwrite\s*\(\s*\$\w+\s*,\s*\$\w+\s*\)'
+
+  - id: php-write-path-from-array-decoded-body
+    desc: Array names the path and encoded contents
+    crit: suspicious
+    conf: 0.93
+    if:
+      type: text
+      regex: '(?i)file_put_contents\s*\([^;]{0,60}\$\w+\[[^;]{1,24}\]\s*,\s*base64_decode\s*\(\s*\$\w+\['
+
+composite_rules:
+  - id: php-password-gated-file-write
+    desc: Password-gated page writes any sent file
+    crit: hostile
+    conf: 0.95
+    near_bytes: 600
+    all:
+      - id: php-request-hash-gate
+      - id: php-write-path-from-array-decoded-body
+
+  - id: php-extracted-request-file-write
+    desc: Request variables name and fill a file
+    crit: suspicious
+    conf: 0.9
+    near_bytes: 200
+    all:
+      - id: php-opens-and-writes-variables
+    any:
+      - id: micro-behaviors/communications/http/request/superglobal::extract-get
+      - id: micro-behaviors/communications/http/request/superglobal::extract-post
+      - id: micro-behaviors/communications/http/request/superglobal::extract-request
+      - id: micro-behaviors/communications/http/request/superglobal::extract-cookie
+
+  - id: php-request-chosen-file-write
+    desc: Request supplies both filename and contents
+    crit: hostile
+    conf: 0.96
+    near_bytes: 300
+    all:
+      - id: php-request-array-alias
+      - id: php-write-path-and-body-from-one-array
+
+  # Installers also save downloads as scripts, but over many lines with checks
+  # in between. Here the fetch, the open and the write sit side by side.
+  - id: php-fetched-page-saved-as-script
+    desc: Saves a fetched page as a PHP script
+    crit: suspicious
+    conf: 0.92
+    near_bytes: 260
+    all:
+      - id: micro-behaviors/communications/http/client/file-read::file-get-contents-url
+      - id: php-opens-script-for-writing
+      - id: micro-behaviors/fs/write/file/handle/call::php-fwrite

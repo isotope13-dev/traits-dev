@@ -1,0 +1,105 @@
+# A visitor's cookie or parameter names a URL. The page fetches it, saves it to
+# a temporary file, includes it and deletes it. The implant holds no payload
+# and leaves none behind.
+defaults:
+  platforms: [windows, unix]
+  for: [php]
+  attack: T1505.003,T1105,T1070.004
+  mbc: B0030
+
+traits:
+  - id: php-fetches-request-named-url
+    desc: Fetches a URL supplied by the request
+    crit: notable
+    conf: 0.93
+    if:
+      type: text
+      regex: '(?i)file_get_contents\s*\(\s*(base64_decode\s*\(\s*)?@?\$_(COOKIE|POST|REQUEST|GET)\s*\['
+
+  - id: php-includes-then-deletes-file
+    desc: Includes a file then deletes it
+    crit: notable
+    conf: 0.9
+    if:
+      type: tree-sitter
+      language: php
+      # The deleted file must be the included one: a template include followed
+      # by removing a lock file has the same shape.
+      query: |
+        ((compound_statement
+          (expression_statement [
+            (include_expression (variable_name) @loaded)
+            (include_once_expression (variable_name) @loaded)
+            (require_expression (variable_name) @loaded)
+            (require_once_expression (variable_name) @loaded)
+          ])
+          .
+          (expression_statement [
+            (function_call_expression
+              function: (name) @delete
+              arguments: (arguments . (argument (variable_name) @gone)))
+            (error_suppression_expression (function_call_expression
+              function: (name) @delete
+              arguments: (arguments . (argument (variable_name) @gone))))
+          ]))
+          (#match? @delete "(?i)^unlink$")
+          (#eq? @loaded @gone))
+
+  - id: php-request-value-held-in-variable
+    desc: Keeps a request value in a variable
+    crit: component
+    if:
+      type: text
+      regex: '\$\w+\s*=\s*@?(base64_decode\s*\()?(\$_(COOKIE|POST|REQUEST|GET)\s*\[|filter_input\s*\()'
+
+  # Visitors do not send custom X- headers holding addresses.
+  - id: php-custom-header-held-in-variable
+    desc: Keeps a custom header in a variable
+    crit: component
+    if:
+      type: text
+      regex: '\$\w+\s*=\s*@?(base64_decode\s*\()?\$_SERVER\s*\[\s*["'']HTTP_X_'
+
+  - id: php-copies-variable-to-variable-path
+    desc: Copies from one variable path to another
+    crit: component
+    if:
+      type: text
+      regex: '(?i)(^|[^\w>:])@?copy\s*\(\s*\$\w+\s*,\s*\$\w+\s*\)'
+
+composite_rules:
+  - id: php-request-address-source
+    desc: Takes a value from the request
+    crit: component
+    any:
+      - id: php-request-value-held-in-variable
+      - id: php-custom-header-held-in-variable
+
+  - id: php-request-value-then-fetch
+    desc: Reads a request value and fetches a URL
+    crit: component
+    all:
+      - id: php-request-address-source
+    any:
+      - id: php-copies-variable-to-variable-path
+      - id: micro-behaviors/communications/http/curl/binding::php-curl-request
+      - id: micro-behaviors/fs/read/file/content/whole::file-get-contents
+
+  - id: php-request-url-staged-include
+    desc: Runs PHP fetched from a request-supplied URL
+    crit: hostile
+    conf: 0.97
+    near_bytes: 700
+    all:
+      - id: php-includes-then-deletes-file
+      - id: php-fetches-request-named-url
+
+  # The value passes through variables here, so the link is only by position.
+  - id: php-request-value-fetch-and-include
+    desc: Fetches, includes and deletes a file per request
+    crit: suspicious
+    conf: 0.9
+    near_bytes: 500
+    all:
+      - id: php-includes-then-deletes-file
+      - id: php-request-value-then-fetch

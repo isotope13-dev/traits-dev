@@ -606,8 +606,19 @@ selected it.
   `callback`. A passwd or account database is an account inventory.
 - `file`, `directory-listing`, `directory-tree`, `source-code`, and
   `command-output` describe distinct exported items. `media` covers sound,
-  images, and visual streams. `financial/payment-card` requires card data. Theft
-  of two private keys still selects one item family.
+  images, and visual streams. Theft of two private keys still selects one item
+  family.
+- Under `stealer/financial`, choose the first folder whose evidence the matcher
+  requires. `card-form` draws or imitates a card form in place of the shop's.
+  `checkout` takes the checkout without relying on card fields the script reads
+  itself: `form` sweeps every control, `request` hooks requests or form
+  submission, and `server` runs in the shop's own backend. `card-payload` wraps
+  the card before sending, with `encoded` for reversible encodings and
+  `encrypted` for ciphers. `payment-card` reads card fields in the page and
+  sends them with neither. `card-record` sends cards that a program, app, or
+  database already holds. Each requires a send. Card capture without one
+  belongs in `credential-access/financial/credit-card`; a rewired checkout
+  button or payment box belongs in `impact/ui/manipulation/payment`.
 
 Under `configuration`, use `appliance` for device settings, `project` for
 project files, `runtime` for application runtime settings, and `pipeline` for
@@ -772,7 +783,25 @@ alternatives span classes.
 - Under `command-and-control/reverse-shell`, test for the required relay in
   this order. Use `dev-tcp`, `netcat`, `pty`, `fd-redirect`, then
   `stream-bridge`. Inherited descriptors and explicit copying between streams
-  are different mechanisms.
+  are different mechanisms. `command` holds rules that show a shell and a peer,
+  or name a reverse shell, without establishing what joins them.
+- `reverse-shell/dev-tcp` asks how the Bash TCP command reaches a shell. Test
+  in this order. `encoded` requires decoding it. `package-hook` requires a
+  package manager's install hook to run it. `stage` requires writing it where
+  something else runs it later. `spawn` requires a host program to hand it to a
+  shell, and `statement` requires a shell script to run it as its own parsed
+  command, including `sh -c`. Use `literal` when the text is present but
+  nothing shows it running. An AppleScript `do shell script` is `spawn`; the
+  same command in a string array is `literal`.
+- `reverse-shell/fd-redirect` asks whose descriptors become the socket. Use
+  `own-stdio` when the process duplicates the socket over its own standard
+  streams and then starts the shell. Use `child-stdio` when it names the socket
+  as a new child's standard streams, as with `Popen(stdin=s)` or `STARTUPINFO`.
+- `reverse-shell/stream-bridge/stdio-duplex` asks who moves the bytes. Use
+  `pipe` when the code joins two streams with one call, such as Node `.pipe()`,
+  Kotlin `copyTo`, or Go `cmd.Stdin = conn`. Use `copy` when its own loop or
+  data handler reads one side and writes the other. Running each received line
+  as a separate command is `command-loop`.
 - In `command-and-control/webshell/request`, loading code wins over
   evaluation, which wins over OS command execution. Use `code-load`, `eval`, or
   `command` accordingly. With only the input surface, choose `query`, `body`,
