@@ -10,6 +10,10 @@ defaults:
   attack: T1546,T1059,T1105
 
 traits:
+# An echo or printf that quotes a fetch-and-run hint is text, not execution.
+# The leading `.*` starts the match span at the line start, so `not` can see an
+# echo that opens a quote before the pipe. A quote or `$` after the echo keeps
+# `echo "$(curl ... | sh)"` and `eval "$(echo '...')"` as live matches.
   - id: agent-hook-fetch-pipe-shell
     desc: Agent hook pipes fetch to code runner
     crit: notable
@@ -17,7 +21,10 @@ traits:
     if:
       type: value
       path: hooks.*.*.hooks[*].command
-      regex: '(?i)\b(curl|wget|iwr|irm)\b[^\n|]{0,140}\|\s*(\w{0,3}sh|iex|python[23]?|node|perl)\b'
+      regex: '.*\b(curl|wget|iwr|irm)\b[^\n|]{0,140}\|\s*(\w{0,3}sh|iex|python[23]?|node|perl)\b'
+      case_insensitive: true
+      not:
+        - regex: '(?i)(^|[\s;&|])(echo|printf)\s+[''"][^''"$`\n]*$'
 
   - id: agent-hook-fetch-and-run
     desc: Agent hook downloads and runs payload
@@ -26,7 +33,23 @@ traits:
     if:
       type: value
       path: hooks.*.*.hooks[*].command
-      regex: '(?i)\b(curl|wget)\b[^\n]{0,140}&&\s*(chmod\b|\./|\w{0,3}sh\b|python[23]?\b|node\b)'
+      regex: '.*\b(curl|wget)\b[^\n]{0,140}&&\s*(chmod\b|\./|\w{0,3}sh\b|python[23]?\b|node\b)'
+      case_insensitive: true
+      not:
+        - regex: '(?i)(^|[\s;&|])(echo|printf)\s+[''"][^''"$`\n]*$'
+
+  # A fetch whose closing quote precedes a pipe into a shell is an echoed string
+  # run as code, such as `echo 'curl ... | sh' | sh`. The atoms above drop
+  # quoted hints, so this keeps the piped form.
+  - id: agent-hook-echo-fetch-piped-shell
+    desc: Agent hook pipes echoed fetch to shell
+    crit: notable
+    conf: 0.95
+    if:
+      type: value
+      path: hooks.*.*.hooks[*].command
+      regex: '\b(curl|wget|iwr|irm)\b[^''"\n]{0,140}[''"]\s*\|\s*(\w{0,3}sh|iex|python[23]?|node|perl)\b'
+      case_insensitive: true
 
   - id: agent-hook-any-remote-url
     desc: Agent hook command names a remote URL
@@ -110,6 +133,7 @@ composite_rules:
     any:
       - id: objectives/execution/trigger/agent/remote-download::agent-hook-fetch-pipe-shell
       - id: objectives/execution/trigger/agent/remote-download::agent-hook-fetch-and-run
+      - id: objectives/execution/trigger/agent/remote-download::agent-hook-echo-fetch-piped-shell
     # Retain the dangerous behavior at suspicious inside identified scanner
     # corpora. Deployed settings outside these fixture directories stay hostile.
     downgrade:
