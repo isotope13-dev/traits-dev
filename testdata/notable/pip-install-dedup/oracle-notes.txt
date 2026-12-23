@@ -1,0 +1,59 @@
+chython 2 as an oracle, reached through a subprocess instead of an import.
+
+WHY A SUBPROCESS AND NOT AN IMPORT.
+
+chython 2 is a good second opinion.  What it must not be is a *dependency of this tree*: a test under
+`chython/core/test/` that says `from chython.periodictable import ...` makes the V3 suite fail the
+moment chython 2 is not in the working tree, and that coupling appears on no feature list.
+
+`import chython.core` runs `chython/__init__.py`, which pulls in the whole of V2 -- so an in-tree
+import of the oracle is not separable from the library under test even in principle.  Running the
+oracle in another interpreter, against an installed chython 2, separates them completely: the two
+libraries never share a `sys.modules`, and the oracle's version is pinned by whoever provisioned it
+rather than by whatever the working tree happens to contain.
+
+`test_no_chython_two_imports.py` enforces the distinction: a subprocess call to another interpreter
+is allowed, `import chython.periodictable` is not.  Do not "simplify" this module back into an
+import -- that reinstates the blocker it exists to remove.
+
+PROVISIONING.  An isolated virtualenv with chython 2 installed:
+
+    python3.10 -m venv ~/.cache/chython2-oracle
+    ~/.cache/chython2-oracle/bin/pip install chython==2.24
+
+Point `CHYTHON2_ORACLE` at another interpreter to override.  When neither exists every test that
+needs it skips, because the oracle is an OPTIONAL test dependency: a machine that has not
+provisioned it still runs the whole suite and every assertion that states an answer directly.
+
+WHY THIS IS ONE MODULE AND NOT ONE PER CALLER.  A caller that spawns the oracle itself can forget
+`-I`, and a missing `-I` does not break a test, it VOIDS one -- `python -c` puts the current directory
+on `sys.path`, pytest runs from the repository root, so the child imports `./chython/` and the
+differential compares the tree under test to itself and always agrees.
+`importlib.metadata.version('chython')` finds `./chython.egg-info` and reports 3.0 for the same
+reason, and a worktree with no egg-info passes where the main checkout fails -- so a green worktree
+run does not clear it.  A failure mode that silently converts a differential into a tautology earns
+exactly one definition, and this is it.  `run` is the only place in the repository that spawns the
+oracle, and `ISOLATION` is the flag it always passes.
+
+THE THREE GUARDS, all of them here so that no caller can forget one:
+
+  1. `-I` on every invocation.  Not `-E`, not a scrubbed `env=`, not `cwd=` somewhere else -- `-I`
+     drops cwd, PYTHONPATH and the user site directory together, and makes the answer independent of
+     the directory pytest was invoked from.
+  2. `VERSION` is pinned EXACTLY and asserted.  A differential against a moving target proves
+     nothing, and a version bump has to be loud: some of what a newer V2 changed may be the very
+     defects a caller has written down as expected divergences.
+  3. The child's `chython.__file__` is checked against the repository root.  Guard 2 catches a leak
+     only by inference -- a reader seeing `oracle is chython 3.0` has to work out why -- and this one
+     says it directly and keeps saying it if the two version numbers ever coincide.
+
+An ABSENT oracle skips; a WRONG one fails loudly.  That asymmetry is deliberate: skipping on a
+version mismatch would make a provisioned-but-wrong oracle indistinguishable from an unprovisioned
+one, which is how a stale pin survives.  `test_oracle.py` holds the negative control for guard 1 --
+it drops `-I` and asserts that guard 3 then fires.
+
+The oracle is a CORRECTNESS ORACLE AND NOT A CONTRACT.  A disagreement is a question, not a
+verdict against the core -- where V2 diverges, the divergence is named at the site that works around
+it.  Never "fix" V2 to make a comparison pass, and never freeze
+a wrong V2 answer as an expected one: a live oracle hands out its wrong answers forever, so an
+encoded one turns a temporary defect into a permanent specification.  Mark the case and report it.
