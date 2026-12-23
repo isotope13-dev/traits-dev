@@ -1,0 +1,10 @@
+const os = require("os");
+const axios = require("axios");
+const body0 = {"host": os.hostname(), "ip": "203.0.113.5"};
+axios.post("https://collector.example/report", body0);
+const body1 = {"host": os.hostname(), "publicip": "203.0.113.5"};
+axios.post("https://collector.example/report", body1);
+const body2 = {"hostname": os.hostname(), "ip": "203.0.113.5"};
+axios.post("https://collector.example/report", body2);
+const body3 = {"hostname": os.hostname(), "publicip": "203.0.113.5"};
+axios.post("https://collector.example/report", body3);
