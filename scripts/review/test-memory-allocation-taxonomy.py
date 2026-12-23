@@ -28,7 +28,7 @@ with tempfile.TemporaryDirectory(prefix='memory-taxonomy-') as tmp:
     )
     reports = [json.loads(line)['files'][0] for line in result.stdout.splitlines() if line]
     ids = {str(Path(r['path']).relative_to(root)): {t['id'] for t in r.get('traits', [])} for r in reports}
-    evidence = 'micro-behaviors/mem/write/arbitrary::python-allocation-and-process-memory-write'
+    evidence = 'micro-behaviors/mem/write/cross-process::python-allocation-and-process-memory-write'
     assert set(ids) == set(cases), ids.keys()
     assert evidence in ids['neutral/fixture.py'] and evidence in ids['debugpy/fixture.py'], ids
     assert evidence not in ids['neutral/negative.py']

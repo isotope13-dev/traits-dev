@@ -40,7 +40,7 @@ with tempfile.TemporaryDirectory(prefix='hidden-window-taxonomy-') as tmp:
     fixtures = [
         'testdata/suspicious/generated/stranded-empire-davtest-mettle/controls/different-registry-key.ps1',
         'testdata/notable/generated/stranded-empire-davtest-mettle/controls/documented-pipeline.ps1',
-        'testdata/suspicious/generated/taxonomy/concealed-task-resource-review/socket-without-eval.ps1',
+        'testdata/hostile/generated/taxonomy/concealed-task-resource-review/socket-without-eval.ps1',
     ]
     result = subprocess.run(
         [str((repo / args.cleave).resolve()), '--traits-dir', str(repo), '--format=json',

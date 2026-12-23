@@ -17,7 +17,7 @@ def main():
     repo = Path(__file__).resolve().parents[2]
     engine = str((repo / args.cleave).resolve())
     prefix = "objectives/supply-chain/install-hook/build/msbuild::"
-    beacon = "objectives/supply-chain/impersonation/depconf::nuget-dependency-confusion-host-beacon"
+    beacon = "objectives/supply-chain/impersonation/depconf/beacon::nuget-dependency-confusion-host-beacon"
     lead = "micro-behaviors/communications/http/download/package::msbuild-host-read-query-clues"
     rewrite = "objectives/evasion/indicator-removal/structure::nuget-build-hook-cleanup-api-clues"
     hook = "metadata/build/msbuild::msbuild-before-build-target"

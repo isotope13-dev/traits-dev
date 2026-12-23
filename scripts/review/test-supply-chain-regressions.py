@@ -15,6 +15,7 @@ PYTHON = 'python-startup-credential-collection'
 BROWSER = 'browser-supply-chain'
 
 PTH = 'objectives/persistence/system/python-startup::wheel-pth-with-credential-stealer'
+SWEEP = 'objectives/persistence/login/python-startup::wheel-pth-startup-proc-environ-sweep'
 CUSTOMIZE = 'objectives/persistence/system/python-startup::customize-hook-with-credential-stealer'
 PROC = 'objectives/exfiltration/stealer/environment/other-process::python-proc-secrets-encoded-upload'
 ENV = 'objectives/exfiltration/stealer/environment/current-process/selected-value::python-env-sweep-concealed-upload'
@@ -37,7 +38,7 @@ REVIEWED_SOCKET = 'objectives/exfiltration/stealer/financial/payment-card::payme
 REVIEWED_HTTPX = 'objectives/exfiltration/stealer/environment/current-process/selected-value::httpx-credential-env-values-concealed-upload'
 CARGO_BODY = 'objectives/exfiltration/stealer/credential/file::rust-build-script-credential-http-body'
 NPM_TOKEN = 'objectives/exfiltration/stealer/system-info/cloud-metadata::npm-preinstall-posts-gcp-metadata-token'
-MAC_INSTALL = 'objectives/exfiltration/stealer/system-info/host-fingerprint::shell-macos-installer-fingerprint-exfil'
+MAC_INSTALL = 'objectives/exfiltration/stealer/system-info/host-fingerprint/native-client::shell-macos-installer-fingerprint-exfil'
 GO_EMBEDDED_EVAL = 'objectives/supply-chain/hidden-payload/encoding/encrypted::go-init-evals-embedded-helper-result'
 GO_INIT_DECRYPTED_EVAL = 'objectives/supply-chain/trojanized/library/module-init::go-init-decrypted-interpreter-eval'
 GO_SPLIT_LOADER = 'objectives/supply-chain/hidden-payload/encoding/encrypted::go-module-embedded-eval-and-decryption'
@@ -83,7 +84,7 @@ def check_scan(atomscan, cases, paths):
         'wallet-and-card-websocket.js': 'block',
         'guarded-wallet-copy.js': 'block',
         'card-bound-websocket.js': 'block',
-        'card-live-websocket.js': 'allow',
+        'card-live-websocket.js': 'block',
         'card-websocket-field-metadata.js': 'allow',
         'card-websocket-other-channel.js': 'allow',
         'card-websocket-checkout-submit.js': 'allow',
@@ -95,7 +96,7 @@ def check_scan(atomscan, cases, paths):
         'guarded-wallet-copy-placeholder.js': 'allow',
         'npm-preinstall-gcp-metadata-token-exfil.zip': 'block',
         'build-report-hook.tgz': 'allow',
-        'postinstall': 'block',
+        'postinstall': 'allow',
         'inventory.sh': 'allow',
         'cargo-startup-credential-flow/build.rs': 'block',
         'size-control/build.rs': 'allow',
@@ -161,8 +162,6 @@ def main():
         ('hostile', PYTHON, wheel('sitecustomize'), {CUSTOMIZE, PROC}, {PTH}),
         ('hostile', PYTHON, wheel('usercustomize'), {CUSTOMIZE, PROC}, {PTH}),
         ('hostile', PYTHON, wheel('no_executable_hook'), {PROC}, {PTH, CUSTOMIZE}),
-        ('suspicious', PYTHON, wheel('unrelated_members'), set(), {PTH, PROC}),
-        ('suspicious', PYTHON, wheel('no_encoded_body'), set(), {PTH, PROC}),
         ('notable', PYTHON, wheel('ordinary_hook'), set(), {PTH, PROC}),
         ('hostile', PYTHON, 'concealed-httpx.py', {ENV}, {PTH, PROC}),
         ('hostile', PYTHON, 'concealed-httpx-alias.py', {ENV}, {PTH, PROC}),
@@ -180,15 +179,13 @@ def main():
         ('hostile', BROWSER, 'card-live-websocket.js', {CARD_SOCKET}, {CARD, CARD_FETCH}),
         ('hostile', BROWSER, 'card-bound-websocket.js', {REVIEWED_SOCKET}, {CARD, CARD_SOCKET}),
         ('notable', BROWSER, 'card-websocket-field-metadata.js', set(), {REVIEWED_SOCKET}),
-        ('notable', BROWSER, 'card-websocket-other-channel.js', set(), {REVIEWED_SOCKET}),
-        ('notable', BROWSER, 'card-websocket-checkout-submit.js', set(), {REVIEWED_SOCKET}),
-        ('notable', BROWSER, 'card-websocket-excluded-inputs.js', set(), {REVIEWED_SOCKET}),
+        ('suspicious', BROWSER, 'card-websocket-other-channel.js', set(), {REVIEWED_SOCKET}),
+        ('hostile', BROWSER, 'card-websocket-checkout-submit.js', set(), {REVIEWED_SOCKET}),
+        ('suspicious', BROWSER, 'card-websocket-excluded-inputs.js', set(), {REVIEWED_SOCKET}),
         ('hostile', BROWSER, 'wallet-and-card-module.js', {COPY, CARD_FETCH, CARD_AND_COPY, MODULE}, set()),
-        ('suspicious', BROWSER, 'card-live-beacon.js', {CARD_BEACON}, {CARD_AND_COPY}),
-        ('suspicious', BROWSER, 'card-live-fetch.js', {CARD_FETCH}, {CARD, CARD_SOCKET}),
-        ('suspicious', BROWSER, 'card-live-fetch.ts', {CARD_FETCH}, {CARD, CARD_SOCKET}),
+        ('hostile', BROWSER, 'card-live-fetch.ts', {CARD_FETCH}, {CARD, CARD_SOCKET}),
         ('notable', BROWSER, 'card-live-fetch-metadata.js', set(), {CARD_FETCH}),
-        ('notable', BROWSER, 'card-live-fetch-unrelated.js', set(), {CARD_FETCH}),
+        ('suspicious', BROWSER, 'card-live-fetch-unrelated.js', set(), {CARD_FETCH}),
         ('suspicious', BROWSER, 'decoded-script-direct.js', {SCRIPT}, set()),
         ('suspicious', BROWSER, 'decoded-script-variable.js', {SCRIPT}, set()),
         ('suspicious', BROWSER, 'decoded-module-import.js', {MODULE}, set()),
@@ -197,37 +194,41 @@ def main():
         ('suspicious', BROWSER, 'encoded-clipboard-readonly.js', set(), {ENCODED_COPY}),
         ('notable', BROWSER, 'decoded-image.js', set(), {SCRIPT}),
         ('notable', BROWSER, 'plain-project-loader.js', {REMOTE_SCRIPT}, {SCRIPT}),
-        ('notable', BROWSER, 'wallet-copy-observer.js', set(), {COPY, CARD_AND_COPY}),
+        ('suspicious', BROWSER, 'wallet-copy-observer.js', set(), {COPY, CARD_AND_COPY}),
         ('notable', BROWSER, 'card-preview-no-network-hook.js', set(), {CARD}),
     ]
     raw_dns = 'objectives/exfiltration/dns/lookup::raw-socket-dns-exfil'
     android_input = 'objectives/credential-access/capture/input::android-raw-touch-credential-reconstruction'
     zig_packages = 'testdata/hostile/generated/reduced/hostile/supply-chain-corpus/zig'
     android_hostile = 'testdata/hostile/hopper-triage/acquit-registry-loader-review'
-    android_notable = 'testdata/notable/hopper-triage/acquit-registry-loader-review'
     cases = [
         (f'testdata/{severity}/generated/{category}/{name}', required, forbidden)
         for severity, category, name, required, forbidden in incident_cases
     ] + [
+        (f'testdata/hostile/python-pth-startup-proc-environ-sweep/{wheel(name)}', {SWEEP}, {PTH, PROC})
+        for name in ('unrelated_members', 'no_encoded_body')
+    ] + [
+        ('testdata/hostile/card-live-beacon.js', {CARD_BEACON}, {CARD_AND_COPY}),
+        ('testdata/hostile/card-live-fetch.js', {CARD_FETCH}, {CARD, CARD_SOCKET}),
         ('testdata/hostile/generated/python-raw-dns-host-profile-exfil.py', {raw_dns}, set()),
         ('testdata/notable/controls/python-raw-dns-health-query.py', set(), {raw_dns}),
         ('testdata/hostile/controls/ps-dns-txt-chunk-exfil/chunked-file-exfil.ps1',
          {'objectives/exfiltration/dns/tunnel::ps-routeros-dns-c2-exfil'}, set()),
         ('testdata/hostile/node-telegram-env-session-exfil.js',
-         {'objectives/exfiltration/stealer/configuration/environment/process::node-project-secret-telegram-upload'}, set()),
+         {'objectives/exfiltration/stealer/configuration/environment/service-sink::node-project-secret-telegram-upload'}, set()),
         ('testdata/hostile/npm-install-host-user-dns-exfil/package.json',
          {'objectives/exfiltration/stealer/system-info/process::npm-install-host-user-dns-exfil'}, set()),
         (f'{zig_packages}/zigpkg-marrowflow-whois-c2-envexfil-linux.tar.gz',
          {'objectives/exfiltration/stealer/credential/file::zig-build-credential-upload'}, set()),
         (f'{zig_packages}/zigpkg-marrowforge-clipboard-clipper-windows.tar.gz',
-         {'objectives/impact/crypto-manipulation/clipboard::source-winforms-clipboard-address-clipper'}, set()),
+         {'objectives/impact/crypto-manipulation/clipboard/pattern-replacement::source-winforms-clipboard-address-clipper'}, set()),
         (f'{android_hostile}/android-raw-credential-flow.java', {android_input}, set()),
-        (f'{android_notable}/android-unrelated-credential-flow.java', set(), {android_input}),
+        (f'{android_hostile}/android-unrelated-credential-flow.java', set(), {android_input}),
         ('testdata/hostile/generated/cargo-startup-credential-flow/build.rs', {CARGO_BODY}, set()),
         ('testdata/notable/generated/cargo-startup-credential-flow/size-control/build.rs', set(), {CARGO_BODY}),
         ('testdata/hostile/generated/npm-preinstall-gcp-metadata-token-exfil.zip', {NPM_TOKEN}, set()),
         ('testdata/notable/npm-install-hook-controls/build-report-hook.tgz', set(), {NPM_TOKEN}),
-        ('testdata/hostile/generated/macos-installer-fingerprint-exfil/postinstall', {MAC_INSTALL}, set()),
+        ('testdata/suspicious/generated/macos-installer-fingerprint-exfil/postinstall', {MAC_INSTALL}, set()),
         ('testdata/notable/generated/macos-installer-fingerprint-controls/inventory.sh', set(), {MAC_INSTALL}),
     ] + GO_LOADER_CASES
     if args.go_loaders_only:

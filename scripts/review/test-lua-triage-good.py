@@ -78,6 +78,11 @@ def main():
     cases['qualified-append.php'] = b'<?php $mode="ab+"; $f=\\fopen("visits.log", $mode);'
     cases['append-comment.php'] = b'<?php // fopen("visits.log", "a")\necho "log rotation";'
     cases['get-log.lua'] = b'function rec(...) end\nrec("GET", "name")\n'
+    # These call the LazyOwn plugin API, so the framework is still named. The
+    # behavior under test must not add an elevated finding of its own.
+    lazyown = 'well-known/malware/exploit/lazyown::lazyown-lua-plugin'
+    lazyown_plugins = {'transfer-only.lua', 'no-encoding.lua', 'comment-only-encoder.lua',
+                       'logged-server.lua', 'printed-encoder.lua', 'logged-encoder.lua'}
     expected_hostile = {'bits-stage.lua', 'html-package.lua', 'exploit-router.sample',
                         'renamed-router.bin', 'renamed-bits.lua', 'renamed-html.lua',
                         'quoted-uppercase-bits.lua', 'renamed-dispatch.lua',
@@ -96,6 +101,9 @@ def main():
         assert set(cases) <= files.keys(), set(cases) - files.keys()
         for name in cases:
             traits = files[name].get('traits', [])
+            if name in lazyown_plugins:
+                assert lazyown in {t['id'] for t in traits}, name
+                traits = [t for t in traits if t['id'] != lazyown]
             elevated = [t['id'] for t in traits if t['crit'] >= 4]
             if name in expected_hostile:
                 directories = {t['id'].split('::')[0] for t in traits if t['crit'] >= 5}

@@ -33,7 +33,8 @@ def main():
     env = os.environ.copy()
     env.pop('SCAN_LLM', None)
     env.pop('SCAN_HOPPER', None)
-    env.update(CLEAVE_TRAITS_DIR=str(ROOT), XDG_CACHE_HOME=str(work / 'xdg'),
+    refs = module.isolated_home(work, env)
+    env.update(CLEAVE_TRAITS_DIR=str(ROOT),
                CLEAVE_CACHE_DIR=str(work / 'cleave-cache'), SCAN_REGISTRY_TTL='never',
                CLEAVE_RAYON_THREADS='2', RAYON_NUM_THREADS='2')
     cases = [('absent', {'results': [{'extensions': []}]}, True),
@@ -50,7 +51,7 @@ def main():
             cache_key += f'|{len(key)}:{key}{len(value)}:{value}'
         cache_key += '|body:' + hashlib.sha256(body).hexdigest()
         digest = hashlib.sha256(cache_key.encode()).hexdigest()
-        directory = work / 'xdg/fletch/refs' / digest[:2]
+        directory = refs / digest[:2]
         directory.mkdir(parents=True, exist_ok=True)
         payload = json.dumps(answer).encode()
         blob = directory / (digest + '.zst')
@@ -73,7 +74,7 @@ def main():
             archive.writestr('extension/package.json', json.dumps(manifest))
             archive.writestr('extension/extension.js', 'exports.activate = () => {};\n')
         paths[label] = path
-    command = [args.atomscan, '--no-update', '--analyze', 'local', '--mode', 'slow',
+    command = [args.atomscan, '--no-update', '--local', '--mode', 'slow',
                '--format=json-full', '--all-members', '--follow=dependencies', '--follow-depth=1']
     command.extend(str(path) for path in paths.values())
     result = subprocess.run(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,

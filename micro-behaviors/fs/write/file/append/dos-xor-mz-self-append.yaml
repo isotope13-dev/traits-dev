@@ -8,20 +8,46 @@ defaults:
   size_max: 65536
 
 traits:
-  - id: dos-xor-mz-self-append-infector
-    desc: XOR-decoded DOS appends re-encrypted image
-    crit: notable
+  - id: dos-xor-mz-body-reencodes-image
+    desc: XOR-hidden body copies and re-encodes image
+    crit: component
     conf: 0.95
     if:
       type: yara
       source: |
-        rule dos_xor_mz_self_append_infector {
+        rule dos_xor_mz_reencode {
           meta:
             filetypes = "data,dos_com"
           strings:
             $loader = { 2E 80 35 ?? 47 E2 F9 8C DA }
             $copy = "\xbe\x00\x00\xc6\x06\x0a\x00" xor(0-255)
             $reencode = "\x32\x06\x0a\x00" xor(0-255)
+          condition:
+            uint16(0)==0x5A4D and
+            with ent=(uint16(8)+uint16(0x16))*16+uint16(0x14) : (
+              for any l in (1..#loader) : (
+                @loader[l]>=ent and @loader[l]<=ent+24 and
+                with b=@loader[l]+9,k=uint8(@loader[l]+3) : (
+                  b+0x80<=filesize and (
+                    for any p in (1..#copy) : (@copy[p]>=b and (uint8(@copy[p])^k)==0xBE) and
+                    for any p in (1..#reencode) : (@reencode[p]>=b and (uint8(@reencode[p])^k)==0x32)
+                  )
+                )
+              )
+            )
+        }
+  - id: dos-xor-mz-body-writes-or-marks-image
+    desc: XOR-hidden body writes image or marker
+    crit: component
+    conf: 0.95
+    if:
+      type: yara
+      source: |
+        rule dos_xor_mz_write_or_mark {
+          meta:
+            filetypes = "data,dos_com"
+          strings:
+            $loader = { 2E 80 35 ?? 47 E2 F9 8C DA }
             $write = "\xb4\x40\xba\x09\x04" xor(0-255)
             $marker = "\xc7\x06\xfb\x03\xa0\x0a" xor(0-255)
           condition:
@@ -30,13 +56,20 @@ traits:
               for any l in (1..#loader) : (
                 @loader[l]>=ent and @loader[l]<=ent+24 and
                 with b=@loader[l]+9,k=uint8(@loader[l]+3) : (
-                  b+0x80<=filesize and
-                  for 3 of ($copy, $reencode, $write, $marker) : (
-                    for any p in (1..#) : (
-                      @[p]>=b and with first = uint8(@[p])^k : (first == 0xBE or first == 0x32 or first == 0xB4 or first == 0xC7)
-                    )
+                  b+0x80<=filesize and (
+                    for any p in (1..#write) : (@write[p]>=b and (uint8(@write[p])^k)==0xB4) or
+                    for any p in (1..#marker) : (@marker[p]>=b and (uint8(@marker[p])^k)==0xC7)
                   )
                 )
               )
             )
         }
+
+composite_rules:
+  - id: dos-xor-mz-self-append-infector
+    desc: XOR-decoded DOS appends re-encrypted image
+    crit: notable
+    conf: 0.95
+    all:
+      - id: dos-xor-mz-body-reencodes-image
+      - id: dos-xor-mz-body-writes-or-marks-image

@@ -551,6 +551,11 @@ supporting evidence.
   arguments and entry points that install the hook. Direct form reads, input
   prompts, accessibility reads, and touch reconstruction stay in `input`.
   A method name or credential marker alone does not establish interception.
+- Under `credential-access/financial/credit-card`, `page-field` takes cards from
+  a web page, `server` from code that handles the payment, and `record` from a
+  database or stored table. `contactless` relays or alters card-chip traffic,
+  `prompt` asks the victim, and `number-check` generates, validates, or tests
+  numbers.
 - In `credential-access/phishing`, `landing` collects, `redirect` forwards, and
   `login-redirect` forwards to a tokenized login. Use `mfa` for one-time-code
   capture, `mfa-relay` for credential relay, `webview-wrapper` for a phishing
@@ -616,7 +621,8 @@ selected it.
   the card before sending, with `encoded` for reversible encodings and
   `encrypted` for ciphers. `payment-card` reads card fields in the page and
   sends them with neither. `card-record` sends cards that a program, app, or
-  database already holds. Each requires a send. Card capture without one
+  database already holds. `gift-card` takes gift-card numbers and PINs by any
+  route. Each requires a send. Card capture without one
   belongs in `credential-access/financial/credit-card`; a rewired checkout
   button or payment box belongs in `impact/ui/manipulation/payment`.
 

@@ -1,39 +1,58 @@
 # The private 7BCD service maps to DOS write (AH=40h, DX=0).
-# Match the decoded operation using the key in the preceding add-byte loop.
-# Each literal is a byte offset times 256 plus the decoded instruction byte.
-# YARA is needed for arithmetic decoding; no fixed encryption key is assumed.
+# The key is the operand of the add-byte loop. The body follows that loop at
+# fixed distances, so each instruction is read where the stub puts it.
 defaults:
   for: [dos_com, data]
   platforms: [windows, unix]
   size_max: 65536
 
 traits:
-  - id: dos-byte-add-encoded-append-replace
-    desc: Add-encoded executable append and overwrite
+  - id: dos-byte-add-body-appends-image
+    desc: Add-encoded body appends its image
     crit: notable
     conf: 0.99
     if:
       type: yara
       source: |
-        rule dos_byte_add_encoded_append_replace {
+        rule dos_byte_add_body_appends {
           strings:
             $stub = { E8 14 00 0E 1F 8B FE 81 C7 1D 00 B9 ?? ?? 80 05 ?? 47 E2 FA EB 07 90 5E 56 83 EE 03 C3 }
           condition:
             for any i in (1..#stub) : (
-              for any p in (@stub[i]+29..@stub[i]+800) : (
-                  p+58 <= @stub[i]+29+uint16(@stub[i]+12) and
-                  for all c in (0xb9, 0x12a, 0x203, 0x3b8, 0x4cd, 0x57b, 0x6cd, 0x721,
-                    0x80e, 0x91f, 0x32b9, 0x3328, 0x3403, 0x35b8, 0x36cd, 0x377b,
-                    0x38cd, 0x3921) : (
-                    (uint8(p + c \ 256) + uint8(@stub[i]+16)) & 255 == c & 255
-                  )
-              ) and
-              for any q in (@stub[i]+29..@stub[i]+800) : (
-                  q+12 <= @stub[i]+29+uint16(@stub[i]+12) and
-                  for all c in (0x3d, 0x1cd, 0x27b, 0x375, 0x408, 0x533, 0x6d2, 0x780,
-                    0x8ec, 0x93b, 0xaeb, 0xb09) : (
-                    (uint8(q + c \ 256) + uint8(@stub[i]+16)) & 255 == c & 255
-                  )
+              with k = uint8(@stub[i]+16), s = @stub[i] : (
+                s + 29 + uint16(s+12) <= filesize and
+                (uint8(s+718)+k) & 255 == 0xb9 and (uint8(s+719)+k) & 255 == 0x2a and
+                (uint8(s+720)+k) & 255 == 0x03 and (uint8(s+721)+k) & 255 == 0xb8 and
+                (uint8(s+722)+k) & 255 == 0xcd and (uint8(s+723)+k) & 255 == 0x7b and
+                (uint8(s+724)+k) & 255 == 0xcd and (uint8(s+725)+k) & 255 == 0x21 and
+                (uint8(s+726)+k) & 255 == 0x0e and (uint8(s+727)+k) & 255 == 0x1f
+              )
+            )
+        }
+  - id: dos-byte-add-body-replaces-image
+    desc: Add-encoded body overwrites executable code
+    crit: notable
+    conf: 0.99
+    if:
+      type: yara
+      source: |
+        rule dos_byte_add_body_replaces {
+          strings:
+            $stub = { E8 14 00 0E 1F 8B FE 81 C7 1D 00 B9 ?? ?? 80 05 ?? 47 E2 FA EB 07 90 5E 56 83 EE 03 C3 }
+          condition:
+            for any i in (1..#stub) : (
+              with k = uint8(@stub[i]+16), s = @stub[i] : (
+                s + 29 + uint16(s+12) <= filesize and
+                (uint8(s+768)+k) & 255 == 0xb9 and (uint8(s+769)+k) & 255 == 0x28 and
+                (uint8(s+770)+k) & 255 == 0x03 and (uint8(s+771)+k) & 255 == 0xb8 and
+                (uint8(s+772)+k) & 255 == 0xcd and (uint8(s+773)+k) & 255 == 0x7b and
+                (uint8(s+774)+k) & 255 == 0xcd and (uint8(s+775)+k) & 255 == 0x21 and
+                (uint8(s+475)+k) & 255 == 0x3d and (uint8(s+476)+k) & 255 == 0xcd and
+                (uint8(s+477)+k) & 255 == 0x7b and (uint8(s+478)+k) & 255 == 0x75 and
+                (uint8(s+479)+k) & 255 == 0x08 and (uint8(s+480)+k) & 255 == 0x33 and
+                (uint8(s+481)+k) & 255 == 0xd2 and (uint8(s+482)+k) & 255 == 0x80 and
+                (uint8(s+483)+k) & 255 == 0xec and (uint8(s+484)+k) & 255 == 0x3b and
+                (uint8(s+485)+k) & 255 == 0xeb and (uint8(s+486)+k) & 255 == 0x09
               )
             )
         }
@@ -47,4 +66,5 @@ composite_rules:
     all:
       - id: objectives/anti-static/obfuscation/payload/polymorphic/arithmetic-decryptor::dos-call-relative-byte-add-decoder
       - id: micro-behaviors/process/hook/interrupt::dos-byte-add-encoded-exec-filter
-      - id: dos-byte-add-encoded-append-replace
+      - id: dos-byte-add-body-appends-image
+      - id: dos-byte-add-body-replaces-image

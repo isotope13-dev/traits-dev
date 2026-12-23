@@ -14,7 +14,7 @@ YARA_UPDATE ?= $(if $(shell command -v yara-update 2>/dev/null),yara-update,$(ab
 ATOMSCAN ?= ../scan/target/release/atomscan
 WITHDRAWAL_TEST_WORK ?= $(CURDIR)/.triage-work/vsix-withdrawal-regression
 test-vsix-withdrawal:
-	python3 scripts/review/test-vsix-withdrawal.py --atomscan "$(ATOMSCAN)" --work-dir "$(WITHDRAWAL_TEST_WORK)"
+	python3 scripts/review/test-vsix-withdrawal.py --atomscan "$(ATOMSCAN)" --cleave "$(CLEAVE)" --work-dir "$(WITHDRAWAL_TEST_WORK)"
 
 .PHONY: test-supply-chain-regressions test-supply-chain-policy test-javascript-remote-execution test-javascript-remote-execution-scan
 test-supply-chain-regressions:

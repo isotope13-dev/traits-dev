@@ -11,8 +11,11 @@ import tarfile
 import tempfile
 
 FORK = 'objectives/impact/dos/fork-bomb::shell-executes-fork-bomb'
-DOCKER_FORK = 'objectives/impact/dos/fork-bomb::container-shell-executes-fork-bomb'
-MEMORY = 'objectives/impact/dos/memory::shell-node-unbounded-buffer-retention'
+BOMB_TEXT = 'objectives/impact/dos/fork-bomb::embedded-bash-fork-bomb-literal'
+# A bomb handed to `docker exec` exhausts only that container's cgroup: an
+# isolation probe. It stays visible as facts and is not rated an attack.
+CONTAINER = 'micro-behaviors/os/container/exec::docker-cli-exec'
+MEMORY = 'objectives/impact/dos/memory::node-unbounded-buffer-retention'
 XOR = 'objectives/anti-static/obfuscation/payload/embedded/encoded-image::python-xor-blob-import-exec-seal'
 ACCEPT = 'micro-behaviors/communications/http/header/accept::python-json-accept-header-text'
 
@@ -46,19 +49,19 @@ def main():
     case('direct-fork.sh', f"bash -c '{bomb}'\n", [FORK], elevated=True)
     case('absolute-shell.sh', f"/bin/sh -c '{bomb}'\n", [FORK], elevated=True)
     case('spacing-fork.sh', 'bash -c ": () { : | : & }; :"\n', [FORK], elevated=True)
-    case('docker-fork.sh', dock, [DOCKER_FORK], elevated=True)
-    case('timeout-fork.sh', 'timeout 8 ' + dock, [DOCKER_FORK], elevated=True)
-    case('renamed-container.sh', dock.replace('$BOX', 'arbitrary-container'), [DOCKER_FORK], elevated=True)
-    case('comment-fork.sh', '# ' + dock, forbidden=[FORK, DOCKER_FORK])
-    case('echo-fork.sh', f"echo '{bomb}'\n", forbidden=[FORK, DOCKER_FORK])
-    case('assigned-fork.sh', f"example='{bomb}'\n", forbidden=[FORK, DOCKER_FORK])
-    case('docker-echo-fork.sh', dock.replace('bash -c', 'echo'), forbidden=[FORK, DOCKER_FORK])
-    case('timeout-echo-fork.sh', 'timeout 8 echo ' + dock, forbidden=[FORK, DOCKER_FORK])
-    case('docker-copy-fork.sh', dock.replace('docker exec', 'docker cp'), forbidden=[DOCKER_FORK])
-    case('docker-memory.sh', memory, [MEMORY], elevated=True)
-    case('timeout-memory.sh', 'timeout 8 ' + memory, [MEMORY], elevated=True)
-    case('unsafe-allocation.sh', memory.replace('Buffer.alloc(', 'Buffer.allocUnsafe('), [MEMORY], elevated=True)
-    case('let-retention.sh', memory.replace('const a', 'let stash').replace('a.push', 'stash.push'), [MEMORY], elevated=True)
+    case('docker-fork.sh', dock, [BOMB_TEXT, CONTAINER], [FORK])
+    case('timeout-fork.sh', 'timeout 8 ' + dock, [BOMB_TEXT, CONTAINER], [FORK])
+    case('renamed-container.sh', dock.replace('$BOX', 'arbitrary-container'), [BOMB_TEXT, CONTAINER], [FORK])
+    case('comment-fork.sh', '# ' + dock, forbidden=[FORK])
+    case('echo-fork.sh', f"echo '{bomb}'\n", forbidden=[FORK])
+    case('assigned-fork.sh', f"example='{bomb}'\n", forbidden=[FORK])
+    case('docker-echo-fork.sh', dock.replace('bash -c', 'echo'), forbidden=[FORK])
+    case('timeout-echo-fork.sh', 'timeout 8 echo ' + dock, forbidden=[FORK])
+    case('docker-copy-fork.sh', dock.replace('docker exec', 'docker cp'), forbidden=[FORK])
+    case('docker-memory.sh', memory, [CONTAINER], [MEMORY])
+    case('timeout-memory.sh', 'timeout 8 ' + memory, [CONTAINER], [MEMORY])
+    case('unsafe-allocation.sh', memory.replace('Buffer.alloc(', 'Buffer.allocUnsafe('), [CONTAINER], [MEMORY])
+    case('let-retention.sh', memory.replace('const a', 'let stash').replace('a.push', 'stash.push'), [CONTAINER], [MEMORY])
     case('finite-loop.sh', memory.replace('while(true)', 'for(let i=0;i<3;i++)'), forbidden=[MEMORY])
     case('released-buffer.sh', memory.replace('a.push(Buffer.alloc(50*1024*1024))', 'Buffer.alloc(50*1024*1024)'), forbidden=[MEMORY])
     case('echo-memory.sh', 'echo ' + memory, forbidden=[MEMORY])
@@ -76,9 +79,9 @@ def main():
     encoded = base64.b64encode((decoder + 'exec(source)\n').encode()).decode()
     case('encoded-loader.py', 'payload = ' + repr(encoded) + '\n', [XOR], elevated=True)
     case('no-xor-loader.py', decoder.split('key =')[0] + 'exec(blob)\n', forbidden=[XOR], elevated=True)
-    case('php-crypto-test.php', '<?php\n$data = "' + 'aB3/+09=' * 600 + '";\nassert(strlen($data)>0);\n', forbidden=['objectives/anti-static/obfuscation/eval/loader::php-encoded-content-dynamic-apis'])
+    case('php-crypto-test.php', '<?php\n$data = "' + 'aB3/+09=' * 600 + '";\nassert(strlen($data)>0);\n')
     case('crypto-constants.js', 'const a=Buffer.from("' + 'ab' * 24 + '","hex");\nconst b=Buffer.from("' + 'cd' * 24 + '","hex");\n', ['metadata/lang/source/literal/hex::repeated-node-hex-buffer-constant-text'])
-    case('api-key.js', 'const key=process.env.API_KEY;\n', ['micro-behaviors/os/env/secret/keyword::api-key-process-env'])
+    case('api-key.js', 'const key=process.env.API_KEY;\n', ['micro-behaviors/os/env/credential/secret::api-key-process-env'])
     case('cpp-keepalive.java', 'class Keepalive { String ping="PING"; String pong="PONG"; }\n', ['metadata/lang/source/literal/string/command::java-ping-literal', 'metadata/lang/source/literal/string/command::java-pong-literal'])
     case('active-status.cs', 'class Status { string status="Active"; string user="User"; string pong="Pong"; }\n', ['metadata/lang/source/literal/string/term::csharp-active-string-literal', 'metadata/lang/source/literal/string/term::csharp-user-string-literal'])
     case('system-info.php', '<?php $method="system_info";\n', ['metadata/lang/source/literal/string/label::php-system-info-string-literal'])

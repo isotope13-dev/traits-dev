@@ -76,7 +76,7 @@ fs.writeFileSync("entry.js", "export function initialize() { return true; }");
         "command.config": {"micro-behaviors/revision-control/git/configure::git-config-fsmonitor-trigger"},
         "unicode.txt": {"metadata/encoding/shape/character::unicode-zero-width-bidi-spliced-token"},
         "count.c": {"micro-behaviors/data/property/write::pointer-count-field-assignment"},
-        "flag.c": {"metadata/lang/source/naming/flag::is-invisible-name-reference"},
+        "flag.c": {"metadata/lang/source/naming/variable::is-invisible-name-reference"},
         "rpc.lua": {"micro-behaviors/data/property/read::lua-request-payload-fields"},
         "status.lua": {"micro-behaviors/fs/path/reference::file-path-field-string-assignment"},
         "readme.md": {"metadata/lang/natural/phrasing/documentation::entire-source-code-phrase"},
@@ -88,7 +88,7 @@ fs.writeFileSync("entry.js", "export function initialize() { return true; }");
         "meta.lua": {"metadata/lang/source/syntax/directive::lua-meta-annotation"},
         "check": {"metadata/lang/source/naming/function/analysis::start-check-name"},
         "generator.ts": {
-            "objectives/execution/payload/interpreter-stdin/network::node-exec-curl-pipe-remote-shell",
+            "objectives/execution/interpreter-stdin/network/shell/process-call::node-exec-curl-pipe-remote-shell",
             "objectives/supply-chain/trojanized/package/runtime::extension-package-remote-shell-generator",
         },
     }
@@ -119,8 +119,10 @@ fs.writeFileSync("entry.js", "export function initialize() { return true; }");
                 elevated = [t["id"] for t in traits if t["crit"] >= 4]
                 assert not elevated, (name, "elevated", elevated)
             else:
-                hostile = {t["id"].split("::")[0] for t in traits if t["crit"] >= 5}
-                assert len(hostile) >= 2, hostile
+                # `exec("curl | sh")` alone is also a CI bootstrap, so it stays
+                # suspicious; generating a package that runs it is the attack.
+                crit = {t["id"]: t["crit"] for t in traits}
+                assert [crit[i] for i in sorted(required[name])] == [4, 5], crit
             print(f"PASS {name}")
     print(f"{len(fixtures)} Swift triage controls passed")
 

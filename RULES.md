@@ -109,7 +109,15 @@ Only the fields in the first three rows can be inherited.
   All YAML files in the directory share that namespace. A filename contributes
   nothing to the ID.
 - `desc` states what matched. Prefer a short verb phrase that holds for every
-  passing case. `conf` is confidence in that claim, from 0 to 1, default 1.
+  passing case. `conf` is confidence in that claim, from 0 to 1, default 0.7.
+  State it for `suspicious` and `hostile` rules: atomscan drops findings below
+  0.65 and counts only those of 0.76 or more toward overruling its models. State
+  1 only when a false positive is impossible. A `hostile` rule at 1 must rest on
+  two kinds of evidence however it matches: text, raw, hex, and YARA searches
+  are one kind together unless they read different encodings, and a path is
+  none. Two different tree-sitter matches are enough, and so is an exact
+  SHA-256 alone. Otherwise state 0.99: atomscan blocks a file of up to 16 KB on
+  one `hostile` finding at 1, whatever its models say.
 - `crit` sets significance, default `baseline`. `component` marks incomplete
   evidence, `baseline` a nearly universal observation, and `notable` an
   observation worth seeing in a diff. `suspicious` admits plausible benign use.

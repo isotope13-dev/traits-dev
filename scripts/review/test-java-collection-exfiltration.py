@@ -27,7 +27,7 @@ with tempfile.TemporaryDirectory(prefix='java-collection-') as tmp:
     )
     reports = [json.loads(line)['files'][0] for line in result.stdout.splitlines() if line]
     ids = {Path(r['path']).stem: {t['id'] for t in r.get('traits', [])} for r in reports}
-    objective = 'objectives/exfiltration/http/upload::java-http-data-exfiltration'
+    objective = 'objectives/exfiltration/http/payload/endpoint::java-http-data-exfiltration'
     assert set(ids) == set(cases), ids.keys()
     assert objective not in ids['PathsOnly'], ids['PathsOnly']
     assert objective in ids['Transfer'], ids['Transfer']

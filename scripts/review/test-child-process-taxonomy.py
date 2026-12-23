@@ -19,7 +19,7 @@ with tempfile.TemporaryDirectory(prefix='child-process-taxonomy-') as tmp:
     }
     for name, source in cases.items():
         (root / name).write_text(source)
-    evidence = 'micro-behaviors/process/create/exec::child-process-creation-api'
+    evidence = 'micro-behaviors/process/create/exec::child-process-creation-evidence'
     for name in cases:
         result = subprocess.run(
             [str((repo / args.cleave).resolve()), '--traits-dir', str(repo), 'test-rules',

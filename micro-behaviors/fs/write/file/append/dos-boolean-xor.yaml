@@ -3,32 +3,60 @@ defaults:
   platforms: [windows, unix]
   size_max: 65536
 traits:
-  - id: dos-xor-copy-encode-image-write
-    desc: DOS image copy, XOR loop, and write
-    crit: notable
+  - id: dos-boolean-xor-body-copies-encodes-image
+    desc: XOR-hidden body copies and encodes image
+    crit: component
+    conf: 0.98
     if:
       type: yara
       source: |
-        rule dos_xor_copy_encode_image_write {
+        rule dos_boolean_xor_copy_encode {
           meta:
             filetypes = "data,dos_com"
           strings:
             $dec = { BE ?? ?? 2E 8A 16 ?? ?? F6 D2 8A 04 8A D8 22 C2 F6 D3 2E 22 1E ?? ?? 0A C3 88 04 46 CC E2 E4 }
-            $p0 = "\xb9\x20\x04\xf3\xa4\x32\xe4\xcd\x1a\x8a\xc2" xor(0-255)
-            $p1 = "\x2e\x30\x04\x46\xe2\xfa" xor(0-255)
-            $p2 = "\xb4\x40\xba\x20\x04\xb9\x20\x04\xcd\x21" xor(0-255)
+            $copy = "\xb9\x20\x04\xf3\xa4\x32\xe4\xcd\x1a\x8a\xc2" xor(0-255)
+            $loop = "\x2e\x30\x04\x46\xe2\xfa" xor(0-255)
           condition:
             for any d in (1..#dec) : (
               uint8(@dec[d] - 3) == 0xb9 and
               uint16(@dec[d] + 6) == uint16(@dec[d] + 21) and
               with s = @dec[d] + 31,
                    k = uint8(s - uint16(@dec[d] + 1) + uint16(@dec[d] + 6)) : (
-                for all of ($p*) : (
-                  for any p in (1..#) : (
-                    @[p] >= s and @[p] + ![p] <= s + uint16(@dec[d] - 2) and
-                    with first = uint8(@[p]) ^ k : (first == 0xb9 or first == 0x2e or first == 0xb4)
-                  )
-                )
+                for any p in (1..#copy) : (@copy[p] >= s and @copy[p] + !copy[p] <= s + uint16(@dec[d] - 2) and (uint8(@copy[p]) ^ 0xb9) == k) and
+                for any p in (1..#loop) : (@loop[p] >= s and @loop[p] + !loop[p] <= s + uint16(@dec[d] - 2) and (uint8(@loop[p]) ^ 0x2e) == k)
               )
             )
         }
+  - id: dos-boolean-xor-body-writes-image
+    desc: XOR-hidden body writes its image
+    crit: component
+    conf: 0.98
+    if:
+      type: yara
+      source: |
+        rule dos_boolean_xor_image_write {
+          meta:
+            filetypes = "data,dos_com"
+          strings:
+            $dec = { BE ?? ?? 2E 8A 16 ?? ?? F6 D2 8A 04 8A D8 22 C2 F6 D3 2E 22 1E ?? ?? 0A C3 88 04 46 CC E2 E4 }
+            $write = "\xb4\x40\xba\x20\x04\xb9\x20\x04\xcd\x21" xor(0-255)
+          condition:
+            for any d in (1..#dec) : (
+              uint8(@dec[d] - 3) == 0xb9 and
+              uint16(@dec[d] + 6) == uint16(@dec[d] + 21) and
+              with s = @dec[d] + 31,
+                   k = uint8(s - uint16(@dec[d] + 1) + uint16(@dec[d] + 6)) : (
+                for any p in (1..#write) : (@write[p] >= s and @write[p] + !write[p] <= s + uint16(@dec[d] - 2) and (uint8(@write[p]) ^ 0xb4) == k)
+              )
+            )
+        }
+
+composite_rules:
+  - id: dos-xor-copy-encode-image-write
+    desc: DOS image copy, XOR loop, and write
+    crit: notable
+    conf: 0.98
+    all:
+      - id: dos-boolean-xor-body-copies-encodes-image
+      - id: dos-boolean-xor-body-writes-image

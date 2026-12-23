@@ -10,9 +10,11 @@ import tempfile
 PHP = 'micro-behaviors/communications/url/resource-path/file::npm-script-php-url-reference'
 OLD_PHP = 'command-and-control/endpoint/php'
 FORK = 'objectives/impact/dos/fork-bomb::shell-executes-fork-bomb'
-DOCKER_FORK = 'objectives/impact/dos/fork-bomb::container-shell-executes-fork-bomb'
+BOMB_TEXT = 'objectives/impact/dos/fork-bomb::embedded-bash-fork-bomb-literal'
+# A bomb handed to `docker exec` exhausts only that container's cgroup: an
+# isolation probe. It stays visible as facts and is not rated an attack.
+CONTAINER = 'micro-behaviors/os/container/exec::docker-cli-exec'
 RECURSION = 'objectives/impact/dos/fork-bomb::recursive-shell-function-pipeline'
-MEMORY = 'objectives/impact/dos/memory::shell-node-unbounded-buffer-retention'
 NODE = 'objectives/impact/dos/memory::node-unbounded-buffer-retention'
 SPAWN = 'micro-behaviors/process/daemonize/spawn::node-spawn-detached-option'
 
@@ -85,9 +87,9 @@ def main():
     docker = f'docker exec "$BOX" bash -c \'{bomb}\'\n'
     case('fork/login.sh', f"bash -lc '{bomb}'\n", [FORK], attack=True)
     case('fork/options.sh', f"sh -ec '{bomb}'\n", [FORK], attack=True)
-    case('fork/absolute-docker.sh', '/usr/bin/' + docker, [DOCKER_FORK], attack=True)
-    case('fork/timeout-signal.sh', 'timeout --signal=KILL 8s ' + docker, [DOCKER_FORK], attack=True)
-    case('fork/absolute-shell.sh', docker.replace('bash -c', '/bin/bash -lc'), [DOCKER_FORK], attack=True)
+    case('fork/absolute-docker.sh', '/usr/bin/' + docker, [BOMB_TEXT, CONTAINER], [FORK])
+    case('fork/timeout-signal.sh', 'timeout --signal=KILL 8s ' + docker, [BOMB_TEXT, CONTAINER], [FORK])
+    case('fork/absolute-shell.sh', docker.replace('bash -c', '/bin/bash -lc'), [BOMB_TEXT, CONTAINER], [FORK])
     case('fork/renamed.sh', 'replicate(){ replicate | replicate & }; replicate\n', [RECURSION], attack=True)
     case('fork/keyword.sh', 'function replicate() { replicate | replicate & }; replicate\n', [RECURSION], attack=True)
     case('fork/different-consumer.sh', 'replicate(){ replicate | cat; }; replicate\n', forbidden=[RECURSION])
@@ -97,14 +99,14 @@ def main():
 
     memory = ('docker exec "$BOX" sh -c \'exec 2>/dev/null; '
               'node -e "const held=[];while(true)held.push(Buffer.alloc(50*1024*1024))" \'\n')
-    case('shell-memory/login.sh', memory.replace('sh -c', 'bash -lc'), [MEMORY], attack=True)
-    case('shell-memory/absolute.sh', '/usr/bin/' + memory, [MEMORY], attack=True)
-    case('shell-memory/block.sh', memory.replace('const held=[];while(true)held.push(Buffer.alloc(50*1024*1024))', 'let held = [] ; while ( true ) { held.push(Buffer.alloc(50 * 1024)); }'), [MEMORY], attack=True)
-    case('shell-memory/long-flag.sh', memory.replace('node -e', 'node --eval'), [MEMORY], attack=True)
-    case('shell-memory/exec-replaces-shell.sh', memory.replace('exec 2>/dev/null;', 'exec echo done;'), forbidden=[MEMORY])
-    case('shell-memory/break.sh', memory.replace('while(true)held.push(Buffer.alloc(50*1024*1024))', 'while(true){held.push(Buffer.alloc(50*1024*1024));break;}'), forbidden=[MEMORY])
-    case('shell-memory/string-body.sh', memory.replace('const held=[];while(true)held.push(Buffer.alloc(50*1024*1024))', r'const example=\"[];while(true)held.push(Buffer.alloc(50*1024*1024))\"'), forbidden=[MEMORY])
-    case('shell-memory/echo.sh', 'echo ' + memory, forbidden=[MEMORY])
+    case('shell-memory/login.sh', memory.replace('sh -c', 'bash -lc'), [CONTAINER], [NODE])
+    case('shell-memory/absolute.sh', '/usr/bin/' + memory, [CONTAINER], [NODE])
+    case('shell-memory/block.sh', memory.replace('const held=[];while(true)held.push(Buffer.alloc(50*1024*1024))', 'let held = [] ; while ( true ) { held.push(Buffer.alloc(50 * 1024)); }'), [CONTAINER], [NODE])
+    case('shell-memory/long-flag.sh', memory.replace('node -e', 'node --eval'), [CONTAINER], [NODE])
+    case('shell-memory/exec-replaces-shell.sh', memory.replace('exec 2>/dev/null;', 'exec echo done;'), forbidden=[NODE])
+    case('shell-memory/break.sh', memory.replace('while(true)held.push(Buffer.alloc(50*1024*1024))', 'while(true){held.push(Buffer.alloc(50*1024*1024));break;}'), forbidden=[NODE])
+    case('shell-memory/string-body.sh', memory.replace('const held=[];while(true)held.push(Buffer.alloc(50*1024*1024))', r'const example=\"[];while(true)held.push(Buffer.alloc(50*1024*1024))\"'), forbidden=[NODE])
+    case('shell-memory/echo.sh', 'echo ' + memory, forbidden=[NODE])
 
     case('spawn/detached.ts', 'spawn(cmd,args,{env: cleanEnv, detached:true, stdio:"pipe"});\n', [SPAWN])
     case('spawn/attached.js', 'spawn(cmd,args,{detached:false});\n', forbidden=[SPAWN])

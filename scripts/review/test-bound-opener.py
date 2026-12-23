@@ -1,12 +1,19 @@
 #!/usr/bin/env python3
 """Check detached opener exceptions against bound and unrelated children."""
+import json
 import os
 from pathlib import Path
 import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-RULE = 'micro-behaviors/process/create/exec::node-detached-os-default-handler-spawn'
+# The legs of the `node-detached-os-default-handler-spawn` exception. A scan never
+# reports an exception itself, so check the parsed calls that switch it on.
+CALLS = 'metadata/lang/source/syntax/call/relationship::'
+OPENERS = {CALLS + name for name in (
+    'node-detached-platform-opener-call', 'node-detached-cross-platform-opener-call',
+    'node-detached-opener-stored-child', 'node-detached-literal-opener-call',
+    'node-detached-rundll-url-handler', 'node-detached-opener-via-helper')}
 CLEAVE = os.environ.get('CLEAVE', '../cleave/target/release/cleave')
 
 helper = """const {spawn} = require('child_process');
@@ -38,11 +45,13 @@ with tempfile.TemporaryDirectory(prefix='bound-opener-') as temp:
     wrong_child.write_text(original.replace('child.unref();', 'another.unref();'))
     cases.append(('wrong-child', wrong_child, False))
 
+    result = subprocess.run([CLEAVE, '--traits-dir', str(ROOT), '--format=json',
+                             *(str(path) for _, path, _ in cases)], cwd=ROOT,
+                            capture_output=True, text=True, check=True)
+    reports = [json.loads(line)['files'][0] for line in result.stdout.split('\n') if line]
+    found = {report['path']: {t['id'] for t in report.get('traits', [])} for report in reports}
     for name, path, expected in cases:
-        result = subprocess.run([CLEAVE, '--traits-dir', str(ROOT), 'test-rules',
-                                 '--rules', RULE, str(path)], cwd=ROOT,
-                                capture_output=True, text=True, check=True)
-        summary = 'Summary: 1 matched, 0 not matched' if expected else 'Summary: 0 matched, 1 not matched'
-        if summary not in result.stdout:
-            raise SystemExit(f'{name}: unexpected result\n{result.stdout}\n{result.stderr}')
+        openers = OPENERS & found[str(path)]
+        if bool(openers) != expected:
+            raise SystemExit(f'{name}: unexpected openers {sorted(openers)}')
         print(f'{name}: ok', flush=True)

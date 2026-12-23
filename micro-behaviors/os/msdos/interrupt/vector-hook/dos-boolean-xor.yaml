@@ -3,32 +3,60 @@ defaults:
   platforms: [windows, unix]
   size_max: 65536
 traits:
-  - id: dos-boolean-xor-exec-hook
-    desc: XOR-hidden DOS vector and EXEC filter
-    crit: notable
+  - id: dos-boolean-xor-body-swaps-int21-vector
+    desc: XOR-hidden body replaces INT 21h vector
+    crit: component
+    conf: 0.98
     if:
       type: yara
       source: |
-        rule dos_boolean_xor_exec_hook {
+        rule dos_boolean_xor_vector_swap {
           meta:
             filetypes = "data,dos_com"
           strings:
             $dec = { BE ?? ?? 2E 8A 16 ?? ?? F6 D2 8A 04 8A D8 22 C2 F6 D3 2E 22 1E ?? ?? 0A C3 88 04 46 CC E2 E4 }
-            $p0 = "\xb8\x21\x35\xcd\x21" xor(0-255)
-            $p1 = "\xb8\x21\x25\xba\xca\x00\xcd\x21" xor(0-255)
-            $p2 = "\x80\xfc\x4b\x75\x03" xor(0-255)
+            $get = "\xb8\x21\x35\xcd\x21" xor(0-255)
+            $set = "\xb8\x21\x25\xba\xca\x00\xcd\x21" xor(0-255)
           condition:
             for any d in (1..#dec) : (
               uint8(@dec[d] - 3) == 0xb9 and
               uint16(@dec[d] + 6) == uint16(@dec[d] + 21) and
               with s = @dec[d] + 31,
                    k = uint8(s - uint16(@dec[d] + 1) + uint16(@dec[d] + 6)) : (
-                for all of ($p*) : (
-                  for any p in (1..#) : (
-                    @[p] >= s and @[p] + ![p] <= s + uint16(@dec[d] - 2) and
-                    with first = uint8(@[p]) ^ k : (first == 0xb8 or first == 0x80)
-                  )
-                )
+                for any p in (1..#get) : (@get[p] >= s and @get[p] + !get[p] <= s + uint16(@dec[d] - 2) and (uint8(@get[p]) ^ 0xb8) == k) and
+                for any p in (1..#set) : (@set[p] >= s and @set[p] + !set[p] <= s + uint16(@dec[d] - 2) and (uint8(@set[p]) ^ 0xb8) == k)
               )
             )
         }
+  - id: dos-boolean-xor-body-filters-exec
+    desc: XOR-hidden body filters EXEC calls
+    crit: component
+    conf: 0.98
+    if:
+      type: yara
+      source: |
+        rule dos_boolean_xor_exec_filter {
+          meta:
+            filetypes = "data,dos_com"
+          strings:
+            $dec = { BE ?? ?? 2E 8A 16 ?? ?? F6 D2 8A 04 8A D8 22 C2 F6 D3 2E 22 1E ?? ?? 0A C3 88 04 46 CC E2 E4 }
+            $exec = "\x80\xfc\x4b\x75\x03" xor(0-255)
+          condition:
+            for any d in (1..#dec) : (
+              uint8(@dec[d] - 3) == 0xb9 and
+              uint16(@dec[d] + 6) == uint16(@dec[d] + 21) and
+              with s = @dec[d] + 31,
+                   k = uint8(s - uint16(@dec[d] + 1) + uint16(@dec[d] + 6)) : (
+                for any p in (1..#exec) : (@exec[p] >= s and @exec[p] + !exec[p] <= s + uint16(@dec[d] - 2) and (uint8(@exec[p]) ^ 0x80) == k)
+              )
+            )
+        }
+
+composite_rules:
+  - id: dos-boolean-xor-exec-hook
+    desc: XOR-hidden DOS vector and EXEC filter
+    crit: notable
+    conf: 0.98
+    all:
+      - id: dos-boolean-xor-body-swaps-int21-vector
+      - id: dos-boolean-xor-body-filters-exec

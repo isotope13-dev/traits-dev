@@ -1,38 +1,66 @@
 # Decoded: cmp ax,4B00h; jne chain; call infection; jmp far original.
-# Match the decoded operation using the key in the preceding add-byte loop.
-# Each literal is a byte offset times 256 plus the decoded instruction byte.
-# YARA is needed for arithmetic decoding; no fixed encryption key is assumed.
+# The key is the operand of the add-byte loop. The body follows that loop at
+# fixed distances, so each instruction is read where the stub puts it.
 defaults:
   for: [dos_com, data]
   platforms: [windows, unix]
   size_max: 65536
 
 traits:
-  - id: dos-byte-add-encoded-exec-filter
-    desc: Add-encoded DOS execution hook installation
-    crit: notable
+  - id: dos-byte-add-body-filters-exec
+    desc: Add-encoded handler filters EXEC calls
+    crit: component
     conf: 0.99
     if:
       type: yara
       source: |
-        rule dos_byte_add_encoded_exec_filter {
+        rule dos_byte_add_body_filters_exec {
           strings:
             $stub = { E8 14 00 0E 1F 8B FE 81 C7 1D 00 B9 ?? ?? 80 05 ?? 47 E2 FA EB 07 90 5E 56 83 EE 03 C3 }
           condition:
             for any i in (1..#stub) : (
-              for any p in (@stub[i]+29..@stub[i]+800) : (
-                  p+9 <= @stub[i]+29+uint16(@stub[i]+12) and
-                  for all c in (0x3d, 0x100, 0x24b, 0x375, 0x403, 0x5e8, 0x605, 0x700,
-                    0x8ea) : (
-                    (uint8(p + c \ 256) + uint8(@stub[i]+16)) & 255 == c & 255
-                  )
-              ) and
-              for any q in (@stub[i]+29..@stub[i]+800) : (
-                  q+22 <= @stub[i]+29+uint16(@stub[i]+12) and
-                  for all c in (0xb8, 0x121, 0x235, 0x3cd, 0x421, 0x52e, 0x689, 0x71e,
-                    0xa2e, 0xb8c, 0xc06, 0xfba, 0x12b4, 0x1325, 0x14cd, 0x1521) : (
-                    (uint8(q + c \ 256) + uint8(@stub[i]+16)) & 255 == c & 255
-                  )
+              with k = uint8(@stub[i]+16), s = @stub[i] : (
+                s + 29 + uint16(s+12) <= filesize and
+                (uint8(s+488)+k) & 255 == 0x3d and (uint8(s+489)+k) & 255 == 0x00 and
+                (uint8(s+490)+k) & 255 == 0x4b and (uint8(s+491)+k) & 255 == 0x75 and
+                (uint8(s+492)+k) & 255 == 0x03 and (uint8(s+493)+k) & 255 == 0xe8 and
+                (uint8(s+494)+k) & 255 == 0x05 and (uint8(s+495)+k) & 255 == 0x00 and
+                (uint8(s+496)+k) & 255 == 0xea
               )
             )
         }
+  - id: dos-byte-add-body-swaps-int21-vector
+    desc: Add-encoded body replaces INT 21h vector
+    crit: component
+    conf: 0.99
+    if:
+      type: yara
+      source: |
+        rule dos_byte_add_body_swaps_int21 {
+          strings:
+            $stub = { E8 14 00 0E 1F 8B FE 81 C7 1D 00 B9 ?? ?? 80 05 ?? 47 E2 FA EB 07 90 5E 56 83 EE 03 C3 }
+          condition:
+            for any i in (1..#stub) : (
+              with k = uint8(@stub[i]+16), s = @stub[i] : (
+                s + 29 + uint16(s+12) <= filesize and
+                (uint8(s+212)+k) & 255 == 0xb8 and (uint8(s+213)+k) & 255 == 0x21 and
+                (uint8(s+214)+k) & 255 == 0x35 and (uint8(s+215)+k) & 255 == 0xcd and
+                (uint8(s+216)+k) & 255 == 0x21 and (uint8(s+217)+k) & 255 == 0x2e and
+                (uint8(s+218)+k) & 255 == 0x89 and (uint8(s+219)+k) & 255 == 0x1e and
+                (uint8(s+222)+k) & 255 == 0x2e and (uint8(s+223)+k) & 255 == 0x8c and
+                (uint8(s+224)+k) & 255 == 0x06 and
+                (uint8(s+227)+k) & 255 == 0xba and
+                (uint8(s+230)+k) & 255 == 0xb4 and (uint8(s+231)+k) & 255 == 0x25 and
+                (uint8(s+232)+k) & 255 == 0xcd and (uint8(s+233)+k) & 255 == 0x21
+              )
+            )
+        }
+
+composite_rules:
+  - id: dos-byte-add-encoded-exec-filter
+    desc: Add-encoded DOS execution hook installation
+    crit: notable
+    conf: 0.99
+    all:
+      - id: dos-byte-add-body-filters-exec
+      - id: dos-byte-add-body-swaps-int21-vector

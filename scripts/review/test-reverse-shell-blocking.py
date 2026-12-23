@@ -14,8 +14,8 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
 SHELLS = 'objectives/command-and-control/reverse-shell/'
-# The rules Atomscan blocks on alone: REVIEWED_HOSTILE_TRAITS in its verdict.rs.
-REVIEWED = {
+# The rules that state 1.0, on which Atomscan blocks a small file alone.
+CERTAIN = {
     SHELLS + 'dev-tcp/statement::shell-runs-dev-tcp-reverse-shell',
     SHELLS + 'netcat::shell-runs-netcat-reverse-shell',
     SHELLS + 'netcat::shell-runs-socat-reverse-shell',
@@ -38,8 +38,8 @@ def failure(atomscan, path):
     hostile = ROOT / 'testdata/hostile' in path.parents
     if report['decision'] != ('block' if hostile else 'allow'):
         return f"{path}: got {report['decision']} ({report['severity']})"
-    if hostile != bool(REVIEWED & {finding['id'] for finding in report['findings']}):
-        return f"{path}: {'missing' if hostile else 'unexpected'} reviewed reverse-shell rule"
+    if hostile != bool(CERTAIN & {finding['id'] for finding in report['findings']}):
+        return f"{path}: {'missing' if hostile else 'unexpected'} certain reverse-shell rule"
     return None
 
 

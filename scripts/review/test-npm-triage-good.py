@@ -10,10 +10,9 @@ import tempfile
 
 NEUTRAL_WRAPPER = 'metadata/package/files/missing-entrypoint::npm-code-free-runtime-dependency-wrapper'
 HELPER_DECL = 'metadata/package/dependencies/name-form::npm-scoped-postcss-motion-helper'
-KNOWN_DECL = 'metadata/package/dependencies/declaration::npm-interview-postcss-helper-dependency'
-CSS_DECL = 'metadata/package/dependencies/declaration::npm-animatecss-runtime-dependency'
-CARRIER = 'objectives/supply-chain/trojanized/library/hidden-dep::tailwind-animatecss-scoped-postcss-carrier'
-TAILWIND = 'objectives/supply-chain/trojanized/campaign::npm-interview-tailwind-scoped-postcss-loader'
+KNOWN_DECL = 'metadata/package/dependencies/declaration/manifest-entry::npm-scoped-postcss-helper-dependency'
+CSS_DECL = 'metadata/package/dependencies/declaration/manifest-entry::npm-animatecss-runtime-dependency'
+LOADER = 'objectives/supply-chain/trojanized/campaign::npm-interview-tailwind-withdrawn-postcss-loader'
 
 
 def pack(path, manifest, sources=None):
@@ -51,30 +50,30 @@ def main():
         'ordinary-scope.tgz': ({**known, 'name': 'animatecss-tailwind-example',
                                 'dependencies': {'@ordinary/postcss-motion-helpers': '^1.0.0', 'animate.css': '^4.1.1'}},
                                {'index.js': plugin('@ordinary/postcss-motion-helpers')},
-                               {HELPER_DECL, CSS_DECL}, {KNOWN_DECL, CARRIER, TAILWIND}, False),
+                               {HELPER_DECL, KNOWN_DECL, CSS_DECL}, {LOADER}, False),
         'known-loader-renamed.tgz': (known, {'index.js': plugin(helper)},
-                                     {HELPER_DECL, KNOWN_DECL, CSS_DECL, CARRIER, TAILWIND}, set(), True),
+                                     {HELPER_DECL, KNOWN_DECL, CSS_DECL, LOADER}, set(), True),
         'known-array-comments.tgz': (known, {'index.js': plugin(helper).replace('postcss([helper(options)])', 'postcss(/* prepare */ [/* factory */ helper(options)])')},
-                                      {KNOWN_DECL, CARRIER, TAILWIND}, set(), True),
+                                      {KNOWN_DECL, LOADER}, set(), True),
         'known-use-comments.tgz': (known, {'index.js': plugin(helper).replace('postcss([helper(options)])', 'postcss().use(/* factory */ helper(options))')},
-                                    {KNOWN_DECL, CARRIER, TAILWIND}, set(), True),
+                                    {KNOWN_DECL, LOADER}, set(), True),
         'known-use-api-loader.tgz': (known, {'index.js': plugin(helper).replace('postcss([helper(options)])', 'postcss().use(helper(options))')},
-                                      {KNOWN_DECL, CARRIER, TAILWIND, 'micro-behaviors/data/format/css::postcss-use-plugin-factory'}, set(), True),
+                                      {KNOWN_DECL, LOADER, 'micro-behaviors/data/format/css::postcss-use-plugin-factory'}, set(), True),
         'known-non-postcss-use.tgz': (known, {'index.js': plugin(helper).replace('postcss([helper(options)])', 'validator().use(helper(options))')},
-                                      {KNOWN_DECL}, {CARRIER, TAILWIND, 'micro-behaviors/data/format/css::postcss-plugin-factory-registration'}, False),
+                                      {KNOWN_DECL}, {LOADER, 'micro-behaviors/data/format/css::postcss-plugin-factory-registration'}, False),
         'alternate-known-loader.tgz': ({**known, 'dependencies': {'@aaron205whitmore/postcss-animate-utils': '^1.0.0'}},
                                         {'index.js': plugin('@aaron205whitmore/postcss-animate-utils')},
-                                        {HELPER_DECL, KNOWN_DECL, CARRIER, TAILWIND}, set(), True),
+                                        {HELPER_DECL, KNOWN_DECL, LOADER}, set(), True),
         'known-comment-only.tgz': (known, {'index.js': f'// {plugin(helper)}\nmodule.exports = {{}};\n'.replace('\n', '\n// ')},
-                                    {KNOWN_DECL}, {CARRIER, TAILWIND}, False),
+                                    {KNOWN_DECL}, {LOADER}, False),
         'known-string-only.tgz': (known, {'index.js': f'module.exports = {json.dumps(plugin(helper))};\n'},
-                                   {KNOWN_DECL}, {CARRIER, TAILWIND}, False),
+                                   {KNOWN_DECL}, {LOADER}, False),
         'known-executed-string.tgz': (known, {'index.js': f'module.exports = {json.dumps(plugin(helper))};\neval(module.exports);\n'},
-                                       {KNOWN_DECL, CARRIER, TAILWIND}, set(), True),
+                                       {KNOWN_DECL, LOADER}, set(), True),
         'known-unused-import.tgz': (known, {'index.js': f"const helper = require('{helper}');\nmodule.exports = helper;\n"},
-                                     {KNOWN_DECL}, {CARRIER, TAILWIND}, False),
+                                     {KNOWN_DECL}, {LOADER}, False),
         'dev-only-helper.tgz': ({**known, 'dependencies': {'animate.css': '^4.1.1'}, 'devDependencies': {helper: '^1.0.1'}},
-                                 {'index.js': plugin(helper)}, {CSS_DECL}, {HELPER_DECL, KNOWN_DECL, CARRIER, TAILWIND}, False),
+                                 {'index.js': plugin(helper)}, {CSS_DECL}, {HELPER_DECL, KNOWN_DECL, LOADER}, False),
     }
     with tempfile.TemporaryDirectory(prefix='npm-triage-controls-') as temporary:
         work = Path(temporary)
@@ -93,8 +92,8 @@ def main():
             assert required <= ids, (name, 'missing', required - ids)
             assert not (forbidden & ids), (name, 'unexpected', forbidden & ids)
             if hostile:
-                directories = {t['id'].split('::')[0] for t in files[0].get('traits', []) if t['crit'] == 5}
-                assert len(directories) >= 2, (name, directories)
+                found = [t['id'] for t in files[0].get('traits', []) if t['crit'] == 5]
+                assert found == [LOADER], (name, found)
             else:
                 assert not [t['id'] for t in traits if t['crit'] >= 4], (name, 'elevated findings')
             print('PASS', name)

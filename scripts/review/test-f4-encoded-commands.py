@@ -49,8 +49,8 @@ CASES = {
 }
 # Scan's default policy can allow even with one or more hostile static findings.
 STATIC_ONLY = {
-    "node-base64.cjs",
     "node-hex.ts",
+    "posix-base64.sh",
     "powershell-encoded-command.ps1",
     "pwsh-encoded-command.ps1",
 }

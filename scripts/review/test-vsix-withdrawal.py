@@ -15,17 +15,36 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import time
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
-PREFIX = 'objectives/supply-chain/security-hold::'
+PREFIX = 'objectives/supply-chain/security-hold/withdrawn::'
 REMOVED = PREFIX + 'registry-security-withdrawn-package-coordinate'
 REASON = PREFIX + 'registry-security-withdrawn-deprecation'
 MANIFEST = PREFIX + 'npm-security-holder-manifest'
 DEPENDENCY = PREFIX + 'declared-dependency-security-held'
 HOLDER = {'name': 'withdrawal-holder', 'version': '0.0.1-security',
           'repository': 'npm/security-holder'}
+
+
+def isolated_home(work, env):
+    """Move atomscan's caches under `work`, and return its download cache.
+
+    The OS cache directory follows XDG_CACHE_HOME on Linux and HOME on macOS.
+    The installed models and filters are still the user's own, linked in.
+    """
+    env['XDG_CACHE_HOME'] = str(work / 'xdg')
+    if sys.platform != 'darwin':
+        return work / 'xdg/fletch/refs'
+    support = 'Library/Application Support'
+    installed = work / 'home' / support / 'atomdrift'
+    installed.parent.mkdir(parents=True, exist_ok=True)
+    if not installed.is_symlink():
+        installed.symlink_to(Path.home() / support / 'atomdrift')
+    env['HOME'] = str(work / 'home')
+    return work / 'home/Library/Caches/fletch/refs'
 
 
 def dump(path, value):
@@ -70,6 +89,7 @@ def json_full_documents(data):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--atomscan', default=str(ROOT.parent / 'scan/target/release/atomscan'))
+    parser.add_argument('--cleave', default=str(ROOT.parent / 'cleave/target/release/cleave'))
     parser.add_argument('--work-dir', type=Path, required=True)
     parser.add_argument('--static-only', action='store_true',
                         help='Run only static cases; do not follow references')
@@ -81,8 +101,9 @@ def main():
     env.pop('SCAN_HOPPER', None)
     env.update(CLEAVE_TRAITS_DIR=str(ROOT), CLEAVE_SKIP_MAPPER_CACHE='1',
                CLEAVE_CACHE_DIR=str(work / 'cleave-cache'),
-               XDG_CACHE_HOME=str(work / 'xdg'), CLEAVE_RAYON_THREADS='4',
+               CLEAVE_RAYON_THREADS='4',
                RAYON_NUM_THREADS='4', SCAN_FOLLOW='none', SCAN_REGISTRY_TTL='never')
+    refs = isolated_home(work, env)
     registry = {'ecosystem': 'npm', 'name': 'withdrawal-fixture', 'version': '1.0.0'}
     cases = []
 
@@ -93,7 +114,7 @@ def main():
                           required=set(required), forbidden=set(forbidden)))
 
     add('security-held-removed-release', registry | {'security_hold': True,
-        'version_removed': True, 'description': 'security holding package'}, True, [REMOVED])
+        'version_removed': True, 'description': 'security holding package'}, False, [REMOVED])
     add('security-hold-flag-only', registry | {'security_hold': True}, False,
         ['metadata/registry::registry-security-hold'])
     add('golang-security-withheld-coordinate', registry | {'ecosystem': 'golang',
@@ -159,13 +180,37 @@ def main():
 
     results = []
 
+    def member_traits(path):
+        """Read every member's findings from cleave.
+
+        atomscan files a registry document as a record about a release, not as
+        an archive member, so its report cannot prove what one lacks.
+        """
+        proc = subprocess.run([args.cleave, '--traits-dir', str(ROOT), '--all-files',
+                               '--format=json', str(path)], env=env, check=True,
+                              capture_output=True, text=True)
+        files = [f for line in proc.stdout.split('\n') if line.strip()
+                 for f in json.loads(line)['files']]
+        return {f['path'].removeprefix(str(path)): {t['id']: t for t in f.get('traits', [])}
+                for f in files}
+
     def run(batch, follow):
         phase = 'follow' if follow else 'static'
-        command = [args.atomscan, '--no-update', '--analyze', 'local', '--mode', 'slow',
+        command = [args.atomscan, '--no-update', '--local', '--mode', 'slow',
                    '--format=json-full', '--all-members', '--follow=' + ('dependencies' if follow else 'none'),
                    '--follow-depth=1']
         command.extend(str(case['path']) for case in batch)
         started = time.monotonic()
+        # The full report lists an artifact's own files; what a followed
+        # dependency's registry record shows is only in the summary findings.
+        summaries = {}
+        if follow:
+            summary = ['--format=json' if arg == '--format=json-full' else arg
+                       for arg in command if arg != '--all-members']
+            proc = subprocess.run(summary, env=env, capture_output=True, text=True, timeout=300)
+            assert proc.returncode in (0, 1, 2) and proc.stdout.strip(), (phase, proc.stderr)
+            summaries = {row['path']: row['findings']
+                         for row in map(json.loads, proc.stdout.splitlines())}
         with (work / (phase + '.stderr')).open('wb') as err:
             proc = subprocess.run(command, env=env, stdout=subprocess.PIPE, stderr=err, timeout=300)
         with gzip.open(work / (phase + '.jsonl.gz'), 'wb') as f:
@@ -179,16 +224,21 @@ def main():
             report = by_sha[sha]
             files = report['files']
             traits = {t['id']: t for f in files for t in f.get('traits', [])}
+            if follow:
+                traits |= {t['id']: t for t in summaries[str(case['path'])]}
+            unread = [f['path'] for f in files
+                      if f['type'] == 'registry' and not f['analyzed']]
+            if unread:
+                members = member_traits(case['path'])
+                unread = [path for path in unread if path not in members]
+                for found in members.values():
+                    traits |= found
             hostile = {name for name, trait in traits.items() if trait.get('crit') == 5}
             actual = bool(hostile)
             missing = case['required'] - set(traits)
             forbidden = case['forbidden'] & set(traits)
-            # JSON-full may list unanalysed registry members without reports;
-            # their missing traits cannot prove a negative archive assertion.
-            unanalysed = [f['path'] for f in files
-                          if f['type'] == 'registry' and not f['analyzed']]
-            ok = actual == case['hostile'] and not missing and not forbidden and not unanalysed
-            if follow and case['hostile']:
+            ok = actual == case['hostile'] and not missing and not forbidden and not unread
+            if follow and REMOVED in case['required']:
                 # The held-dependency fact is attributed to the exact
                 # declaring manifest; removal is independently established on
                 # the fetched registry artifact.
@@ -199,7 +249,7 @@ def main():
             row = dict(name=case['name'], phase=phase, passed=ok,
                        expected_hostile=case['hostile'], hostile=sorted(hostile),
                        missing=sorted(missing), forbidden=sorted(forbidden),
-                       unanalysed_registry_members=unanalysed,
+                       unread_registry_members=unread,
                        ml=report.get('ml'), files=len(files))
             results.append(row)
             print(json.dumps({k: v for k, v in row.items() if k != 'ml'}), flush=True)
@@ -218,7 +268,7 @@ def main():
     def cache_metadata(url, value, status=200):
         # Fletch's public on-disk cache format, isolated from all user caches.
         key = hashlib.sha256(('meta:' + url).encode()).hexdigest()
-        directory = work / 'xdg/fletch/refs' / key[:2]
+        directory = refs / key[:2]
         directory.mkdir(parents=True, exist_ok=True)
         body = json.dumps(value).encode()
         compressed = subprocess.run(['zstd', '-q', '-c'], input=body,
@@ -254,9 +304,12 @@ def main():
             document = {'error': 'Not found'}
         cache_metadata('https://registry.npmjs.org/' + package, document)
         cache_metadata('https://api.npmjs.org/downloads/point/last-month/' + package, {'downloads': 10})
-        follow_cases.append(dict(name=name, path=path, hostile=bool(security and removed),
-                                 required={DEPENDENCY} if security else set(),
-                                 forbidden=set()))
+        # A removed release under a security hold is reported for review: the
+        # hold says nothing about what the recovered bytes do.
+        withdrawn = {REMOVED} if security and removed else set()
+        follow_cases.append(dict(name=name, path=path, hostile=False,
+                                 required=withdrawn | ({DEPENDENCY} if security else set()),
+                                 forbidden={REMOVED} - withdrawn))
         if security and removed:
             vsix_path = path.parent / 'consumer.vsix'
             manifest = json.loads(path.read_text()) | {'publisher': 'regression',
@@ -265,7 +318,7 @@ def main():
                 archive_file.writestr('extension/package.json', json.dumps(manifest))
                 archive_file.writestr('extension/extension.js', 'exports.activate = () => {};\n')
             follow_cases.append(dict(name='vsix-declares-removed-security-held-dependency',
-                path=vsix_path, hostile=True, required={DEPENDENCY}, forbidden=set(),
+                path=vsix_path, hostile=False, required={DEPENDENCY, REMOVED}, forbidden=set(),
                 declarer='!!extension/package.json'))
     # Facts about two dependencies must never combine into a withdrawn one.
     split = dump(work / 'follow-inputs/split-hold-and-removal/package.json',
@@ -273,7 +326,7 @@ def main():
                      'withdrawal-regression-listed-security-held-dependency': '1.0.0',
                      'withdrawal-regression-removed-without-security-reason': '1.0.0'}})
     follow_cases.append(dict(name='split-hold-and-removal', path=split, hostile=False,
-                             required={DEPENDENCY}, forbidden=set()))
+                             required={DEPENDENCY}, forbidden={REMOVED}))
     # Recorded refusal/failure responses and a blocked transport destination
     # must not acquire registry.security_hold or version_removed. A 404 never
     # proves previous publication; 403/429/5xx never prove a security takedown.

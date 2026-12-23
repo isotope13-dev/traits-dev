@@ -1,49 +1,44 @@
-# Resolve fixed-stride XOR table operands from executable decoder code.
-# The key, slot count/stride and data addresses vary. Decoded prefixes are
-# behavior evidence; no campaign endpoint, process label or exact size gates.
-# YARA keeps only the operand binding and the XOR comparison over 8 bytes of
-# each slot; the modulo-key XOR loop in .text is a hex atom.
+# The string extractor finds the table through the code that decodes it: the
+# slot count and size, the lengths and the key are operands there. The key and
+# the layout vary; the decoded text is the evidence. No campaign endpoint or
+# process label is used.
 defaults:
   platforms: [linux]
   for: [elf]
   arch: [x86]
 
 traits:
-  - id: xor-table-security-stop-slots
-    desc: XOR table slots decode AV stop targets
+  - id: xor-table-service-stop-slot
+    desc: XOR table slot decodes service stop
     crit: component
     conf: 0.98
     if:
-      type: yara
-      source: |
-        import "elf"
-        rule xor_table_av_stop_template {
-          strings:
-            $d = { 81 FE [4] 77 [10] 0F B6 BE [8] 69 C6 [4] B9 [13] 8A 82 [7] 32 84 13 }
-          condition:
-            for any s in elf.sections : (
-              s.name == ".rodata" and
-              with o = s.address - s.offset, n = uint32(@d[1]+2) + 1, w = uint32(@d[1]+30),
-                   kl = uint32(@d[1]+35), k = uint32(@d[1]+50) - o, t = uint32(@d[1]+60) + 1 - o : (
-                n <= 1024 and k >= s.offset and
-                t >= s.offset and t + n*w <= s.offset + s.size and
-                kl >= 16 and
-                for any j in (0..n-1) : (uint64(t+j*w+6) ^ uint64(k+6) == 0x706F7473206C7463) and
-                for 2 j in (0..n-1) : (
-                  with v = (uint64(t+j*w+8) ^ uint64(k+8)) \ 256 : (
-                    v & 0xffffffffffffff == 0x6163736D616C63 or v & 0xffffffffffffff == 0x746F6F726B6863
-                  )
-                )
-              )
-            )
-        }
-
+      type: encoded
+      encoding: xor
+      regex: '^systemctl stop '
+  - id: xor-table-clamscan-slot
+    desc: XOR table slot decodes clamscan path
+    crit: component
+    conf: 0.98
+    if:
+      type: encoded
+      encoding: xor
+      regex: '^/usr/bin/clamscan'
+  - id: xor-table-chkrootkit-slot
+    desc: XOR table slot decodes chkrootkit path
+    crit: component
+    conf: 0.98
+    if:
+      type: encoded
+      encoding: xor
+      regex: '^/usr/bin/chkrootkit'
 composite_rules:
   - id: xor-table-av-stop-disable-template
     desc: XOR table holds AV stop/disable targets
     crit: notable
     conf: 0.98
-    near_bytes: 64
     all:
-      - id: xor-table-security-stop-slots
+      - id: xor-table-service-stop-slot
+      - id: xor-table-clamscan-slot
+      - id: xor-table-chkrootkit-slot
       - id: micro-behaviors/os/service/config::modulo-key-table-byte-xor

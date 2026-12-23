@@ -28,7 +28,7 @@ with tempfile.TemporaryDirectory(prefix='script-automation-') as tmp:
     ids = {Path(r['path']).name: {t['id'] for t in r.get('traits', [])} for r in reports}
     assert set(ids) == set(cases), ids.keys()
     py_expected = {
-        'well-known/lib/platform/browser-automation/frameworks::playwright-python-sync-api-import',
+        'metadata/import/python/playwright/sync_api::playwright/sync_api',
         'micro-behaviors/process/interpreter/eval/direct::python-page-evaluate-call',
         'micro-behaviors/os/application/control::python-chromium-launch-call',
         'micro-behaviors/fs/directory/copy::chrome-profile-copy-name-text',

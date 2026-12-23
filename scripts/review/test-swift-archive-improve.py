@@ -23,7 +23,7 @@ def main():
     read = "micro-behaviors/os/clipboard/read::swift-general-pasteboard-content-read"
     model = "micro-behaviors/data/llm/session::swift-foundation-model-session-create"
     mcp = "micro-behaviors/communications/ipc/mcp::"
-    capture = "metadata/lang/source/naming/flag::body-capture-enabled-setting"
+    capture = "metadata/lang/source/naming/setting/diagnostics::body-capture-enabled-setting"
     # Each tuple gives inert source, required observations, and forbidden claims.
     # Permission checks, enumeration and counter reads do not prove content capture.
     cases = {

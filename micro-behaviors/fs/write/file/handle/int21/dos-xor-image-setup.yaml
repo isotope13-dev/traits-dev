@@ -4,29 +4,59 @@ defaults:
   size_max: 65536
 
 traits:
-  - id: dos-xor-masked-self-image-write-setup
-    desc: XOR-masked DOS self-image write setup
-    crit: notable
+  - id: dos-xor-masked-write-before-mode-loop
+    desc: XOR-masked write precedes attribute call loop
+    crit: component
     conf: 0.95
     size_max: 4096
     if:
       type: yara
       source: |
-        rule dos_xor_masked_self_image_write_setup {
+        rule dos_xor_masked_write_mode_loop {
           meta:
             filetypes = "dos_com,data"
           strings:
             $loop = { B1 ?? CD 21 B9 ?? 00 BE 03 01 80 34 ?? 46 E2 FA }
-            $loop_iota = { B9 ?? 00 BE ?? 01 80 34 ?? 46 E2 FA [0-4] CD 21 }
-            // mov ah,40h; mov dx,100h under any nonzero key
-            $write = "\xb4\x40\xba\x00\x01" xor(1-255)
+            $write = "\xb4\x40\xba\x00\x01\xe8" xor(0-255)
           condition:
-            for any of ($loop, $loop_iota) : (
-              @ < 256 and
+            for any i in (1..#loop) : (
+              @loop[i] < 256 and
               for any w in (1..#write) : (
-                @write[w] >= 3 and @write[w] <= 48 and @write[w] + 5 < @ and
-                // the key follows 80 34: byte 12 after a B1 start, byte 8 after B9
-                uint8(@write[w]) ^ uint8(@ + 8 + (0xB9 - uint8(@)) \ 2) == 0xB4
+                @write[w] >= 3 and @write[w] <= 48 and @write[w] + !write[w] <= @loop[i] and
+                (uint8(@write[w]) ^ uint8(@loop[i] + 12)) == 0xB4
               )
             )
         }
+  - id: dos-xor-masked-write-before-entry-loop
+    desc: XOR-masked write precedes decoder loop
+    crit: component
+    conf: 0.95
+    size_max: 4096
+    if:
+      type: yara
+      source: |
+        rule dos_xor_masked_write_entry_loop {
+          meta:
+            filetypes = "dos_com,data"
+          strings:
+            $loop = { B9 ?? 00 BE ?? 01 80 34 ?? 46 E2 FA [0-4] CD 21 }
+            $write = "\xb4\x40\xba\x00\x01" xor(0-255)
+          condition:
+            for any i in (1..#loop) : (
+              @loop[i] < 256 and
+              for any w in (1..#write) : (
+                @write[w] >= 3 and @write[w] <= 48 and @write[w] + !write[w] <= @loop[i] and
+                (uint8(@write[w]) ^ uint8(@loop[i] + 8)) == 0xB4
+              )
+            )
+        }
+
+composite_rules:
+  - id: dos-xor-masked-self-image-write-setup
+    desc: XOR-masked DOS self-image write setup
+    crit: notable
+    conf: 0.95
+    size_max: 4096
+    any:
+      - id: dos-xor-masked-write-before-mode-loop
+      - id: dos-xor-masked-write-before-entry-loop
