@@ -1,0 +1,1 @@
+$key.SetValue('UserInitMprLogonScript',$script)
