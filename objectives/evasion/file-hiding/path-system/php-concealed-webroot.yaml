@@ -1,5 +1,7 @@
 defaults:
-  for: [php]
+  # The command text lives in PHP execution sinks and in shell files: a
+  # standalone stager script or the decoded ##shell leaf a webshell emits.
+  for: [php, shell]
   platforms: [unix]
 
 traits:
@@ -47,15 +49,45 @@ traits:
       type: text
       regex: '\bchmod\s+(-\w+\s+)?([ugoa]*\+\w*x|0?[1357][0-7]{2})\s+["'']?/var/www/\.[\w-]+/'
 
+  # A shell file's parsed commands carry the copy operands as argument facts,
+  # which lets these two atoms cover every supported webroot: /var/www, nginx,
+  # and /srv roots, with or without one plain subdirectory such as /html.
+  # Quoted operands surface as string values, bare operands as identifiers,
+  # so each spelling gets its own arg predicate.
+  - id: hidden-webroot-copy-call
+    desc: File transfer uses hidden webroot path
+    for: [shell]
+    crit: notable
+    conf: 0.94
+    if:
+      type: symbol
+      kind: call
+      regex: '^(mv|cp|install|rsync)$'
+      arg:
+        regex: '^/(var/www|usr/share/nginx/html|srv/(www|http))(/[\w-]{1,24})?/\.[\w.-]{1,64}'
+
+  - id: hidden-webroot-copy-word
+    desc: Bare transfer operand is hidden webroot path
+    for: [shell]
+    crit: notable
+    conf: 0.92
+    if:
+      type: symbol
+      kind: call
+      regex: '^(mv|cp|install|rsync)$'
+      arg:
+        name_regex: '^/(var/www|usr/share/nginx/html|srv/(www|http))(/[\w-]{1,24})?/\.[\w.-]{1,64}'
+
 composite_rules:
   - id: php-concealed-hidden-webroot-command
     desc: PHP runs decoded file commands against a hidden webroot
     crit: hostile
     conf: 0.97
     attack: T1027,T1564.001
+    for: [php]
     all:
       - id: micro-behaviors/process/create/shell/variable-command/decoded-source::php-decoded-shell-command
-      - id: var-www-hidden-dir
+      - id: webroot-hidden-dir
     any:
       - id: hidden-webroot-file-command
       - id: hidden-webroot-stage-command
@@ -63,3 +95,25 @@ composite_rules:
       - id: hidden-webroot-fetch-command
       - id: hidden-webroot-script-run
       - id: hidden-webroot-executable-command
+
+  # Require quiet promotion and a fallback write, rather than convicting any
+  # copy into an unfamiliar hidden directory. The parsed copy operands keep
+  # alternative webroots reachable without duplicating path matchers.
+  - id: shell-concealed-webroot-stager
+    desc: Quiet hidden webroot staging with fallback write
+    crit: hostile
+    conf: 0.95
+    for: [shell]
+    attack: T1564.001
+    near_lines: 3
+    all:
+      - id: webroot-hidden-dir
+      - id: micro-behaviors/fs/file/move::quiet-mv-command
+      - id: micro-behaviors/fs/write/file/redirect::shell-fallback-cat-write
+    any:
+      - id: hidden-webroot-copy-call
+      - id: hidden-webroot-copy-word
+    unless:
+      - id: metadata/parent
+      - id: metadata/package/testing/security-tests/scanner/quoted-source::quoted-shell-in-test-source
+      - id: metadata/package/testing/harness/unit::rust-test-source-file
