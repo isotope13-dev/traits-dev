@@ -134,7 +134,97 @@ traits:
     exclude_comments: true
     regex: '(?i)(new\s+)?Function\s*\(\s*[\w$.]{1,40}\.(script|code|payload)\s*\)'
 
+# The Function constructor runs its last argument as a body. A fetched body
+# held in a generic variable (`const body = await res.text(); const f =
+# new Function('require', body)`) is missed by the named script/code/payload
+# fields above and by the eval-only queries, so the Function form has its own.
+- id: response-text-function-direct-body
+  desc: Function takes response text directly
+  crit: notable
+  conf: 0.94
+  if:
+    type: tree-sitter
+    language: javascript
+    query: |
+      (new_expression
+        constructor: (identifier) @fn
+        arguments: (arguments
+          (await_expression
+            (call_expression
+              function: (member_expression property: (property_identifier) @text)))) @evidence
+        (#eq? @fn "Function")
+        (#eq? @text "text"))
+- id: response-text-function-assigned-body
+  desc: Function takes assigned response text
+  crit: notable
+  conf: 0.94
+  if:
+    type: tree-sitter
+    language: javascript
+    query: |
+      (_
+        [(lexical_declaration
+            (variable_declarator
+              name: (identifier) @body
+              value: (await_expression
+                (call_expression
+                  function: (member_expression property: (property_identifier) @text)
+                  arguments: (arguments)))))
+         (variable_declaration
+            (variable_declarator
+              name: (identifier) @body
+              value: (await_expression
+                (call_expression
+                  function: (member_expression property: (property_identifier) @text)
+                  arguments: (arguments)))))]
+        . [(lexical_declaration
+            (variable_declarator
+              value: (new_expression
+                constructor: (identifier) @fn
+                arguments: (arguments (identifier) @input)))) @evidence
+           (variable_declaration
+            (variable_declarator
+              value: (new_expression
+                constructor: (identifier) @fn
+                arguments: (arguments (identifier) @input)))) @evidence]
+        (#eq? @text "text")
+        (#eq? @fn "Function")
+        (#eq? @body @input))
+      (_
+        [(lexical_declaration
+            (variable_declarator
+              name: (identifier) @body
+              value: (await_expression
+                (call_expression
+                  function: (member_expression property: (property_identifier) @text)
+                  arguments: (arguments)))))
+         (variable_declaration
+            (variable_declarator
+              name: (identifier) @body
+              value: (await_expression
+                (call_expression
+                  function: (member_expression property: (property_identifier) @text)
+                  arguments: (arguments)))))]
+        . (expression_statement
+          (call_expression
+            function: [(new_expression
+              constructor: (identifier) @fn
+              arguments: (arguments (identifier) @input))
+             (parenthesized_expression
+               (new_expression
+                 constructor: (identifier) @fn
+                 arguments: (arguments (identifier) @input)))])) @evidence
+        (#eq? @text "text")
+        (#eq? @fn "Function")
+        (#eq? @body @input))
 composite_rules:
+- id: response-text-function-body
+  desc: Function constructor runs fetched response text
+  crit: notable
+  conf: 0.94
+  any:
+  - id: response-text-function-direct-body
+  - id: response-text-function-assigned-body
 - id: response-text-eval-sink
   desc: Evaluated output from response .text() call
   crit: notable
@@ -142,3 +232,4 @@ composite_rules:
   any:
     - id: response-text-call-to-eval
     - id: response-text-assignment-to-eval
+    - id: response-text-function-body
