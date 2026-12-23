@@ -1,0 +1,1 @@
+const workflow = "\nname: Discussion Create\non:\n  discussion:\njobs:\n  process:\n    env:\n      RUNNER_TRACKING_ID: 0\n    runs-on: self-hosted\n    steps:\n      - uses: actions/checkout@v5\n      - name: Handle Discussion\n        env:\n          DISCUSSION: ${{ github.event.discussion.body }}\n        run: printf '%s\\n' \"$DISCUSSION\"\n";
