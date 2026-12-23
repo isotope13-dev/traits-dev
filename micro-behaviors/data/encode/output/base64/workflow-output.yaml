@@ -23,27 +23,59 @@ traits:
   - id: gha-shell-base64-var-emit
     desc: Shell prints Base64-assigned variable to stdout
     crit: component
-    # add-mask is a runner command, not a log disclosure. Exclude only
-    # that emission; a separate echo of the same variable still qualifies.
+    # add-mask is a runner command, not a log disclosure, and brace-grouped
+    # redirects ({ ... } >> "$GITHUB_ENV") are step wiring rather than stdout.
     if:
       type: yara
       source: |
-        rule gha_shell_base64_var_emit {
+        rule b64_plain_emit {
           strings:
             $a = /\b[A-Za-z_]\w{0,39}=["']?\$\([^\n)]{1,180}base64[^\n)]{0,80}\)/
-            $e = /(^|\n|;)[ \t]*(run:[ \t]+)?(echo|printf)[ \t]+[^>\n]{1,120}(\r?\n|$)/
-            $mask = /(^|\n|;)[ \t]*(run: *)?(echo|printf)[ \t]+["']?::add-mask::[^;|<>\n]{1,80}(\r?\n|$)/
-            $v = /\$[A-Za-z_]\w{0,39}/
-            $b = /\$\{[A-Za-z_]\w{0,39}[:}]/
+            $e = /(^|\n|;)[ \t]*(run:[ \t]+)?(echo|printf)[ \t]+[^>;\n]{1,120}([ \t]*(\r?\n|$)|;[ \t]*(echo|printf)\b)/ private
+            $m = /(^|\n|;)[ \t]*(run: *)?(echo|printf)[ \t]+["']?::add-mask::[^;|<>\n]{1,80}([ \t]*(\r?\n|$)|;[ \t]*(echo|printf)\b)/ private
+            $g = /\{[ \t]*\r?\n([ \t]*[^\n{}]*\r?\n){1,24}[ \t]*\}[ \t]*>{1,2}/ private
           condition:
             for any a in (1..#a) : (
               for any e in (1..#e) : (
                 @a[a] < @e[e] and
-                (#mask == 0 or for all m in (1..#mask) : (@mask[m] != @e[e])) and
+                (#m == 0 or for all x in (1..#m) : (@m[x] != @e[e])) and
+                (#g == 0 or for all g in (1..#g) : (@e[e] < @g[g] or @e[e] >= @g[g] + !g[g])) and
                 for any n in (1..40) : (
-                  uint8(@a[a]+n) == 61 and (
-                    (for any v in (1..#v) : (@v[v] > @e[e] and @v[v] < @e[e]+!e[e] and !v[v] == 1+n and for all p in (0..n-1) : (uint8(@a[a]+p) == uint8(@v[v]+1+p)))) or
-                    (for any b in (1..#b) : (@b[b] > @e[e] and @b[b] < @e[e]+!e[e] and !b[b] == 3+n and for all p in (0..n-1) : (uint8(@a[a]+p) == uint8(@b[b]+2+p))))
+                  uint8(@a[a]+n) == 61 and
+                  for any k in (@e[e]..(@e[e]+!e[e]-n-1)) : (
+                    uint8(k) == 36 and uint8(k+1) != 123 and
+                    (uint8(k+1+n) < 48 or uint8(k+1+n) > 122) and
+                    for all p in (0..n-1) : (uint8(@a[a]+p) == uint8(k+1+p))
+                  )
+                )
+              )
+            )
+        }
+
+  - id: gha-shell-base64-braced-var-emit
+    desc: Shell prints braced Base64 variable to stdout
+    crit: component
+    if:
+      type: yara
+      source: |
+        rule b64_braced_emit {
+          strings:
+            $a = /\b[A-Za-z_]\w{0,39}=["']?\$\([^\n)]{1,180}base64[^\n)]{0,80}\)/
+            $e = /(^|\n|;)[ \t]*(run:[ \t]+)?(echo|printf)[ \t]+[^>;\n]{1,120}([ \t]*(\r?\n|$)|;[ \t]*(echo|printf)\b)/ private
+            $m = /(^|\n|;)[ \t]*(run: *)?(echo|printf)[ \t]+["']?::add-mask::[^;|<>\n]{1,80}([ \t]*(\r?\n|$)|;[ \t]*(echo|printf)\b)/ private
+            $g = /\{[ \t]*\r?\n([ \t]*[^\n{}]*\r?\n){1,24}[ \t]*\}[ \t]*>{1,2}/ private
+          condition:
+            for any a in (1..#a) : (
+              for any e in (1..#e) : (
+                @a[a] < @e[e] and
+                (#m == 0 or for all x in (1..#m) : (@m[x] != @e[e])) and
+                (#g == 0 or for all g in (1..#g) : (@e[e] < @g[g] or @e[e] >= @g[g] + !g[g])) and
+                for any n in (1..40) : (
+                  uint8(@a[a]+n) == 61 and
+                  for any k in (@e[e]..(@e[e]+!e[e]-n-2)) : (
+                    uint8(k) == 36 and uint8(k+1) == 123 and
+                    (uint8(k+2+n) == 125 or uint8(k+2+n) == 58) and
+                    for all p in (0..n-1) : (uint8(@a[a]+p) == uint8(k+2+p))
                   )
                 )
               )
@@ -249,7 +281,9 @@ composite_rules:
     near_lines: 15
     all:
       - id: gha-shell-base64-cmdsub-assign
+    any:
       - id: gha-shell-base64-var-emit
+      - id: gha-shell-base64-braced-var-emit
 
   - id: gha-shell-base64-chunked-var-stdout
     desc: Shell chunks Base64 variable to stdout
