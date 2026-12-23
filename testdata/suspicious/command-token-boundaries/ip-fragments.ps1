@@ -1,0 +1,5 @@
+$a = 'checkip' + '.amazonaws.com'
+$b = 'che' + 'ckip' + '.amazonaws.com'
+$c = 'ckip.' + 'amazonaws.com'
+$d = 'amazo' + 'naws.com'
+$e = 'https://checkip' + '.amazonaws.com'
