@@ -1,0 +1,1 @@
+pkill tor-browser
