@@ -23,3 +23,5 @@ class Installer {
     await child.exited;
   }
 }
+
+const wipeHandler = "ADRi1gbXHb1p4MrDH3ro0rpoTHzu";
