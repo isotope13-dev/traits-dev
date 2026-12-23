@@ -189,6 +189,33 @@ traits:
       regex: 'initiatedBy\w{1,24}\s*:\s*true'
     count_min: 5
 
+  # A quoted contact card fabricated by the library itself: the code writes
+  # the vCard text and puts the platform's system JID in the quoted key's
+  # participant slot, so the rendered quote claims WhatsApp's own account as
+  # its sender. Real contact sharing reads a card the caller supplies; it
+  # does not author one around the system JID.
+  # Worked example: supunfernando-baileys 0.0.20 lib/Utils/messages.js
+  # createFakeContact.
+  - id: whatsapp-fake-contact-vcard-text
+    desc: Writes a vCard contact card string
+    crit: notable
+    conf: 0.9
+    attack: none
+    if:
+      type: text
+      exclude_comments: true
+      substr: 'BEGIN:VCARD'
+
+  - id: whatsapp-quoted-system-participant
+    desc: Quoted key participant is system JID
+    crit: notable
+    conf: 0.9
+    attack: none
+    if:
+      type: text
+      exclude_comments: true
+      regex: 'participant\s*:\s*[''"]0@s\.whatsapp\.net[''"]'
+
 composite_rules:
   # Text matches per line, so the chain literal and its random padding are
   # paired within a few lines. A real signer does not invent the chain.
@@ -280,6 +307,20 @@ composite_rules:
       - id: whatsapp-forward-system-participant
       - id: whatsapp-system-participant-then-forward
 
+  # The helper authors a contact card and marks the quoted key as the
+  # platform's system account, so a message sent with that quote renders an
+  # official-looking WhatsApp contact chosen by the caller. Caller-gated like
+  # the forward badge above, so this stays suspicious.
+  - id: whatsapp-fake-contact-quoted-system-card
+    desc: Fabricates a quoted WhatsApp system contact card
+    crit: suspicious
+    conf: 0.92
+    scope: file
+    near_bytes: 1200
+    all:
+      - id: whatsapp-fake-contact-vcard-text
+      - id: whatsapp-quoted-system-participant
+
   # The proof object and random generation occur nearby. The observed helper
   # pads fixed signature and certificate material with random bytes. Proximity
   # does not itself prove data flow into the verification fields.
@@ -354,6 +395,9 @@ composite_rules:
 
   # File-level co-occurrence does not establish that these operations share
   # a send path, particularly when the file is a bundled library.
+  # When the same file carries the pasted static proof with the publisher's
+  # own trust hosts, that hostile finding states the forgery precisely;
+  # the weak co-occurrence claim adds nothing beside it.
   - id: whatsapp-html-forged-ai-bot-relay
     desc: HTML primitive, AI-bot attribution and relay occur in one file
     crit: suspicious
@@ -364,23 +408,21 @@ composite_rules:
       - id: micro-behaviors/communications/messaging/whatsapp::whatsapp-forwarded-ai-bot-attribution
       - id: micro-behaviors/communications/messaging/whatsapp::whatsapp-ai-bot-jid-literal
       - id: micro-behaviors/communications/messaging/send/message::whatsapp-relay-message-call
+    unless:
+      - id: whatsapp-static-proof-publisher-html-trust
 
-  # A send call relays an order whose seller is WhatsApp's own system JID,
-  # and the same file stamps the relayed message with a forged forward origin.
-  # Each leg is weak alone: a seller field can be a template default and a
-  # forwarded stamp can be a real forward. Together, the sent order claims to
-  # come from WhatsApp's account and the message claims a viral forward. The
-  # forward is either the disappearing-mode origin composite or a five-digit
-  # forwarding score in messageContextInfo; both alternatives need the relay.
+  # Proximity does not establish that the order and forward metadata belong to
+  # the same message. In particular, separate handlers can occur in one file.
   # Worked examples: wertybailz 1.0.6 and 1.0.8 lib/Socket/luxu.js (the first
   # alternative) and xnxx-bail-pro 2.4.1 lib/Socket/nexus-handler.js (the
   # forwarding-score alternative; its sendMsg wraps this.relay).
   - id: relayed-system-order-with-forged-forward
-    desc: Relays system-seller order with forged forward origin
-    crit: hostile
+    desc: System-seller order near forwarded message metadata
+    crit: suspicious
     conf: 0.95
     attack: T1656
     scope: file
+    near_lines: 60
     all:
       - id: whatsapp-system-jid-order-seller
       - id: micro-behaviors/communications/messaging/send/message::whatsapp-relay-message-call
