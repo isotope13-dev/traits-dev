@@ -852,8 +852,11 @@ alternatives span classes.
   advisory-listed coordinates whose identity is the evidence.
   `npm-stage-identity` holds advisory-listed npm names whose inspected bytes
   are the inert 0.0.0-stage holder, split out because `withdrawn` is near
-  the leaf cap. `npm-holder-identity` holds advisory-listed npm names whose
-  inspected bytes are the inert 0.0.1-security holder, split for the same cap.
+  the leaf cap. `npm-stage-listed` takes further names of that same kind
+  once `npm-stage-identity` reaches the directory ceiling; it shares that
+  admission test and differs only in capacity. `npm-holder-identity`
+  holds advisory-listed npm names whose inspected bytes are the inert
+  0.0.1-security holder, split for the same cap.
 
 ##### Objective boundaries
 
