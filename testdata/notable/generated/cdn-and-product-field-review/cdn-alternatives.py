@@ -1,0 +1,1 @@
+assets = ["http://cdnjs.cloudflare.com/a.js", "https://cdn.jsdelivr.net/npm/abcdef12345678/a.js", "https://unpkg.com/example/a.js", "https://cdn.tailwindcss.com/a.js", "https://code.jquery.com/jquery-3.js", "quantil.jsdelivr.net gcore.jsdelivr.net"]

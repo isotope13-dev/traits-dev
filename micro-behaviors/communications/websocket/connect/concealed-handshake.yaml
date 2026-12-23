@@ -1,0 +1,55 @@
+defaults:
+  platforms: [windows]
+  for: [pe, dll]
+  arch: [x86-64]
+  crit: notable
+
+traits:
+  - id: rotate-xor-websocket-handshake-decode
+    desc: Rotate-XOR bytes decode to WebSocket handshake
+    crit: component
+    conf: 0.99
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule rotate_xor_websocket_handshake {
+          strings:
+            $k = { 0F B6 C0 6B C0 ?? 05 ?? ?? ?? ?? 25 FF 00 00 00 }
+            $s = { 48 8D 0D ?? ?? ?? ?? E8 }
+          condition:
+            for any c in (1..#s) : (
+              for any x in pe.sections : (
+                @s[c] >= x.raw_data_offset and @s[c] < x.raw_data_offset + x.raw_data_size and
+                with r = x.virtual_address + @s[c] - x.raw_data_offset,
+                     d = pe.rva_to_offset(r + 7 + int32(@s[c] + 3)),
+                     f = pe.rva_to_offset(r + 12 + int32(@s[c] + 8)) : (
+                  uint32(f) == 0xEC834856 and uint8(f + 34) >= 16 and
+                  for any k in (1..#k) : (
+                  for any o in (0..uint8(f + 34)) : (
+                    o + 16 <= uint8(f + 34) and
+                    for all j in (0..15) : (
+                      with i = o + j, n = i % 7 + 1 : (
+                        with p = (((uint8(d + i) >> n) | (uint8(d + i) << (8 - n))) ^ (i * uint8(@k[k] + 5) + uint32(@k[k] + 7))) & 255 : (
+                          p == ((j \ 8 * 0x654b2d74656b636f + (1 - j \ 8) * 0x536265572d636553) >> j % 8 * 8) & 255
+                        )
+                      )
+                    )
+                  )
+                  )
+                )
+              )
+            )
+        }
+
+composite_rules:
+  - id: rotate-xor-websocket-handshake
+    desc: Rotate-XOR concealed WebSocket handshake headers
+    crit: notable
+    conf: 0.99
+    attack: T1071.001
+    mbc: C0002
+    all:
+      - id: rotate-xor-websocket-handshake-decode
+      - id: metadata/binary/instruction/sequence/integer-transform::x64-masked-imul-add-key-step
+      - id: metadata/binary/instruction/sequence/stack::x64-rsi-argument-spill-prologue
