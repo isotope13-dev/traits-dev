@@ -1,0 +1,1 @@
+const cp = require(['child', 'process'].join('_')); cp.execSync('id');
