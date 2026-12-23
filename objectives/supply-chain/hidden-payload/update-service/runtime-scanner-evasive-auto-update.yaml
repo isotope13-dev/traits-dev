@@ -10,7 +10,9 @@
 # package that defeats the host's install gate and then installs its own later
 # releases unattended is a loader with no operator decision in the loop. A
 # suspicious loader grades hostile even when the fetched payload is unproven,
-# so the composite is hostile.
+# so the composite is hostile unless executable update-policy controls
+# establish a managed updater. That context lowers severity only one step;
+# neither publisher identity nor a manifest declaration proves those controls.
 defaults:
   platforms: [unix, windows]
   for: [javascript, typescript]
@@ -110,6 +112,46 @@ traits:
       type: text
       regex: 'auto-apply[\s\S]{0,300}enabled:\s*[^,\n]{1,40}!==\s*false\b'
 
+  # Text cannot distinguish executable early returns from quoted examples or
+  # returns inside callbacks. Require both guards and the later transaction
+  # call as ordered siblings in one block. Names of the state and version
+  # classification variables are immaterial. This is context, not proof of
+  # safety: scanner evasion and default unattended updates remain suspicious.
+  - id: policy-managed-plugin-updater
+    desc: Guards plugin updates by mode and version
+    crit: notable
+    conf: 0.93
+    attack: none
+    if:
+      type: tree-sitter
+      language: javascript
+      query: |
+        ((statement_block
+          (if_statement
+            condition: (parenthesized_expression
+              (binary_expression
+                left: (identifier)
+                operator: "==="
+                right: (string (string_fragment) @kind)))
+            consequence: (statement_block (return_statement)))
+          (if_statement
+            condition: (parenthesized_expression
+              (binary_expression
+                left: (member_expression property: (property_identifier) @property)
+                operator: "!=="
+                right: (string (string_fragment) @mode)))
+            consequence: (statement_block (return_statement)))
+          (expression_statement
+            (await_expression
+              (call_expression
+                function: (member_expression
+                  object: (this)
+                  property: (property_identifier) @method))))) @match
+          (#eq? @kind "major")
+          (#eq? @property "effectiveMode")
+          (#eq? @mode "auto-apply")
+          (#eq? @method "runUpdateTransaction"))
+
 composite_rules:
   # The argv call and a written yes must sit within a short window of one file.
   - id: openclaw-plugin-update-stdin-answer
@@ -184,5 +226,10 @@ composite_rules:
     any:
       - id: defaults-to-enabled-auto-apply
       - id: defaults-enabled-unless-false
-    # A publisher-controlled identity or config schema cannot negate an
-    # install-gate bypass combined with default unattended code replacement.
+    # Code-level opt-out and major-version gates provide managed-update
+    # context. Keep the combined evasion/update finding suspicious, and do
+    # not infer trust from a publisher-controlled package name or schema.
+    downgrade:
+      scope: package
+      all:
+        - id: policy-managed-plugin-updater
