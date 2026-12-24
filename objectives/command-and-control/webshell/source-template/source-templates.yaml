@@ -35,6 +35,15 @@ traits:
       regex: 'Response\.Write\s*\([^\r\n]{0,80}StandardOutput\.ReadToEnd'
       exclude_comments: true
 
+  - id: embedded-aspx-stdout-response-source
+    desc: Embedded ASPX writes child stdout to response
+    crit: notable
+    conf: 0.97
+    if:
+      type: text
+      regex: 'Standard(Output|Error)\.ReadToEnd[\s\S]{0,240}Response\.Write'
+      exclude_comments: true
+
   - id: embedded-php-short-request-command
     desc: Embedded PHP short tag reads request command
     crit: notable
@@ -53,31 +62,26 @@ traits:
       regex: '<\?=\s*`[^`\r\n]{1,80}`\s*\?>'
       exclude_comments: true
 
-  - id: embedded-aspx-ctor-cmd-startinfo
-    desc: Embedded ASPX constructs cmd ProcessStartInfo
+  # Process.Start and the ProcessStartInfo constructor are two spellings of the
+  # same cmd launch with a concatenated /c argument.
+  - id: embedded-aspx-cmd-concat-start
+    desc: Embedded ASPX cmd launch with concatenated arg
     crit: notable
-    conf: 0.97
+    conf: 0.95
     if:
       type: text
-      regex: 'ProcessStartInfo\s*\(\s*"cmd(\.exe)?"\s*,\s*"/c\s*"\s*\+'
+      regex: '(Process\.Start|ProcessStartInfo)\s*\(\s*"cmd(\.exe)?"\s*,\s*"/c\s*"\s*\+'
       exclude_comments: true
 
-  - id: embedded-aspx-request-body-read
-    desc: Embedded ASPX reads request body stream
+  # The same read in each server language: ASPX Request.InputStream or
+  # BinaryRead, and JSP request.getInputStream().
+  - id: embedded-server-request-body-read
+    desc: Embedded server page reads request body stream
     crit: notable
     conf: 0.96
     if:
       type: text
-      regex: '(Request\.InputStream|Request\.BinaryRead)'
-      exclude_comments: true
-
-  - id: embedded-aspx-stdout-response-source
-    desc: Embedded ASPX writes child stdout to response
-    crit: notable
-    conf: 0.97
-    if:
-      type: text
-      regex: 'Standard(Output|Error)\.ReadToEnd[\s\S]{0,240}Response\.Write'
+      regex: '[rR]equest\s*\.\s*(getInputStream\s*\(\s*\)|InputStream|BinaryRead)'
       exclude_comments: true
 
   - id: embedded-jsp-page-directive-source
@@ -107,24 +111,6 @@ traits:
       regex: '\.eval\s*\(\s*new\s+String\s*\('
       exclude_comments: true
 
-  - id: embedded-jsp-request-body-read
-    desc: Embedded JSP reads request body stream
-    crit: notable
-    conf: 0.96
-    if:
-      type: text
-      regex: 'request\s*\.\s*getInputStream\s*\(\s*\)'
-      exclude_comments: true
-
-  - id: embedded-asp-binary-read
-    desc: Embedded ASP reads raw request body
-    crit: notable
-    conf: 0.96
-    if:
-      type: text
-      regex: 'Request\.BinaryRead\s*\('
-      exclude_comments: true
-
   - id: embedded-asp-executeglobal-var
     desc: Embedded ASP executes global script variable
     crit: notable
@@ -134,7 +120,77 @@ traits:
       regex: '(?i)ExecuteGlobal\s+\w+'
       exclude_comments: true
 
+  # Variable-staged shapes: the request value is copied to a local and the
+  # launch call reads that local, so the direct request-at-sink traits miss.
+  # The opener is a JSP scriptlet tag followed by a Java identifier, kept to
+  # a short run of whitespace so the match is anchored near the tag.
+  - id: embedded-jsp-scriptlet-open
+    desc: Embedded JSP scriptlet opener in source
+    crit: notable
+    conf: 0.95
+    if:
+      type: text
+      regex: '<%\s{0,8}[A-Za-z][A-Za-z0-9_.]{1,40}\s{0,8}'
+      exclude_comments: true
+
+  # JSP's getParameter and ASPX's Request["name"] are the same named-value read.
+  - id: embedded-server-request-read
+    desc: Embedded server page reads request input
+    crit: component
+    conf: 0.95
+    if:
+      type: text
+      regex: '[rR]equest\s*\.\s*getParameter\s*\(|Request\s*\[\s*"[^"\r\n]{1,40}"\s*\]'
+      exclude_comments: true
+
+  - id: embedded-jsp-runtime-exec-local
+    desc: Embedded JSP runs local value via Runtime.exec
+    crit: notable
+    conf: 0.95
+    if:
+      type: text
+      regex: 'Runtime\.getRuntime\(\)\.exec\s*\(\s*\w{1,24}\s*\)'
+      exclude_comments: true
+
+  # JSP's page directive shares this spelling; require the .NET language value.
+  - id: embedded-aspx-page-directive-source
+    desc: Embedded ASPX C# or VB page directive
+    crit: notable
+    conf: 0.95
+    if:
+      type: text
+      regex: '(?i)<%@\s*page\b[^%\r\n]{0,80}language\s*=\s*"(c#|vb)"'
+      exclude_comments: true
+
 composite_rules:
+  - id: embedded-jsp-runtime-param-webshell
+    desc: Source string embeds JSP parameter-to-exec webshell
+    crit: hostile
+    conf: 0.97
+    near_bytes: 256
+    all:
+      - id: embedded-jsp-scriptlet-open
+      - id: embedded-server-request-read
+      - id: embedded-jsp-runtime-exec-local
+    unless:
+      - id: metadata/package/testing/harness/unit::go-test-source-file
+      - id: metadata/package/testing/harness/unit::python-unittest-test-module
+      - id: well-known/tool/detection/defensive-scanner-context::published-defensive-scanner-context
+
+  - id: embedded-aspx-local-cmd-webshell
+    desc: Source string embeds ASPX Request-to-cmd webshell
+    crit: hostile
+    conf: 0.97
+    near_bytes: 400
+    all:
+      - id: embedded-aspx-page-directive-source
+      - id: embedded-server-request-read
+      - id: embedded-aspx-cmd-concat-start
+    unless:
+      - id: metadata/package/testing/harness/unit::go-test-source-file
+      - id: metadata/package/testing/harness/unit::python-unittest-test-module
+      - id: well-known/tool/detection/defensive-scanner-context::published-defensive-scanner-context
+
   - id: embedded-aspx-command-webshell
     desc: Source string embeds ASPX request-command webshell
     crit: hostile
@@ -173,8 +229,8 @@ composite_rules:
     conf: 0.98
     near_bytes: 2048
     all:
-      - id: embedded-aspx-ctor-cmd-startinfo
-      - id: embedded-aspx-request-body-read
+      - id: embedded-aspx-cmd-concat-start
+      - id: embedded-server-request-body-read
       - id: embedded-aspx-stdout-response-source
     unless:
       - id: metadata/package/testing/harness/unit::go-test-source-file
@@ -188,7 +244,7 @@ composite_rules:
     near_bytes: 2048
     all:
       - id: embedded-jsp-page-directive-source
-      - id: embedded-jsp-request-body-read
+      - id: embedded-server-request-body-read
       - id: embedded-jsp-script-engine-select
       - id: embedded-jsp-string-eval
     unless:
@@ -202,7 +258,7 @@ composite_rules:
     conf: 0.97
     near_bytes: 2048
     all:
-      - id: embedded-asp-binary-read
+      - id: embedded-server-request-body-read
       - id: embedded-asp-executeglobal-var
     unless:
       - id: metadata/package/testing/harness/unit::go-test-source-file
