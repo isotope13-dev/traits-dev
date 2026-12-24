@@ -1,0 +1,6 @@
+$m=[Runtime.InteropServices.Marshal]
+$pe=[BitConverter]::ToInt32($img,0x3C)
+$opt=$pe+24
+$size=[BitConverter]::ToUInt32($img,$opt+56)
+$bind=$m::GetDelegateForFunctionPointer([IntPtr]$addr,$type)
+Write-Output "image size $size"
