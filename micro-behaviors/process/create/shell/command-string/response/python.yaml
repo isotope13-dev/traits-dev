@@ -1,0 +1,108 @@
+# Text fetched over HTTP becomes a shell command in the same Python file. The
+# origin is traced through the value-flow graph, so variable names, hosts, and
+# message formats are irrelevant. A shell must interpret the text: passing a
+# fetched value as one argument of a fixed program is a different claim.
+defaults:
+  platforms: [unix, windows]
+  for: [python]
+  crit: component
+  conf: 0.95
+  attack: T1059
+
+traits:
+  - id: python-http-response-shell-api
+    desc: Shell API receives HTTP response text
+    crit: notable
+    if:
+      type: symbol
+      kind: call
+      regex: '^(os\.(system|popen)|subprocess\.get(status)?output)$'
+      arg:
+        index: 0
+        from:
+          call: '^((requests|httpx)\.(get|post|request)|(urllib\.request\.)?urlopen|.*\.getresponse)$'
+          through:
+            - call: '\.(read|json|get|decode|strip|text)$'
+              receiver: true
+            - call: '^(json\.loads|str)$'
+              arguments: [0]
+            - call: '^(base64\.)?(urlsafe_|standard_)?[ab][0-9]{2}decode$'
+              arguments: [0]
+
+  - id: python-http-response-process-argument
+    desc: Process launch receives HTTP response text
+    if:
+      type: symbol
+      kind: call
+      regex: '^subprocess\.(run|Popen|(check_)?call|check_output)$'
+      arg:
+        index: 0
+        from:
+          call: '^((requests|httpx)\.(get|post|request)|(urllib\.request\.)?urlopen|.*\.getresponse)$'
+          through:
+            - call: '\.(read|json|get|decode|strip|text)$'
+              receiver: true
+            - call: '^(json\.loads|str)$'
+              arguments: [0]
+            - call: '^(base64\.)?(urlsafe_|standard_)?[ab][0-9]{2}decode$'
+              arguments: [0]
+
+  - id: python-subprocess-shell-option
+    desc: Subprocess call enables the shell option
+    # Value-flow facts hold the option as a boolean, which `value` cannot test.
+    if:
+      type: tree-sitter
+      kind: call
+      regex: '(?s)^subprocess\.[a-zA-Z_]{3,12}\(.{0,400}\bshell\s*=\s*(True|1)\b'
+
+  - id: python-subprocess-shell-argv
+    desc: Subprocess call names a command shell
+    if:
+      type: symbol
+      kind: call
+      regex: '^subprocess\.(run|Popen|(check_)?call|check_output)$'
+      arg:
+        index: 0
+        from:
+          value: '^(/(usr/)?bin/)?((ba|da|z)?sh|cmd(\.exe)?|powershell(\.exe)?|pwsh)$'
+
+  - id: python-subprocess-command-flag
+    desc: Subprocess call passes a shell command flag
+    if:
+      type: symbol
+      kind: call
+      regex: '^subprocess\.(run|Popen|(check_)?call|check_output)$'
+      arg:
+        index: 0
+        from:
+          value: '(?i)^(-[a-z]{0,3}c|/[ck]|-(enc(oded)?)?command)$'
+
+composite_rules:
+  # One byte of slack ties the facts of these composites to the same call.
+  - id: python-subprocess-shell-command-argv
+    desc: Subprocess argv is a shell and command flag
+    near_bytes: 1
+    all:
+      - id: python-subprocess-shell-argv
+      - id: python-subprocess-command-flag
+
+  - id: python-subprocess-shell-mode
+    desc: Subprocess call runs a command shell
+    any:
+      - id: python-subprocess-shell-option
+      - id: python-subprocess-shell-command-argv
+
+  - id: python-http-response-shell-subprocess
+    desc: Shell subprocess receives HTTP response text
+    crit: notable
+    near_bytes: 1
+    all:
+      - id: python-http-response-process-argument
+      - id: python-subprocess-shell-mode
+
+  - id: python-http-response-shell-command
+    desc: Runs HTTP response text as a shell command
+    crit: notable
+    any:
+      - id: python-http-response-shell-api
+      - id: python-http-response-shell-subprocess
