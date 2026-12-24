@@ -1,0 +1,87 @@
+# Text-level miner configuration for JSON and YAML that the value parser
+# cannot read. A trailing line after the object, such as a launcher
+# appended by a dropper, makes the whole document unparseable, so value
+# paths such as pools[*].url see nothing. These atoms read the raw text.
+defaults:
+  platforms: [linux, macos, windows]
+  for: [json, yaml]
+  attack: T1496
+  mbc: B0004
+
+traits:
+  # The wallet must be a pool entry's user, as the value rules require. A
+  # top-level user beside a pools list is a different document shape.
+  - id: json-text-monero-user
+    desc: Pool user field holds Monero-shaped address
+    crit: notable
+    conf: 0.9
+    if:
+      type: text
+      regex: '"pools"[^\]]{0,200}"user"\s*:\s*"[48][0-9AB][1-9A-HJ-NP-Za-km-z]{93}[^"\s]{0,40}"'
+
+  - id: json-text-c3pool-url
+    desc: JSON url names the c3pool mining pool
+    crit: notable
+    conf: 0.9
+    if:
+      type: text
+      regex: '"url"\s*:\s*"[^"\s]{0,64}c3pool\.(com|org)(:\d{1,5})?"'
+
+  - id: json-text-monero-pool-url
+    desc: JSON url names a Monero mining pool
+    crit: notable
+    conf: 0.9
+    if:
+      type: text
+      regex: '"url"\s*:\s*"[^"\s]{0,64}(supportxmr\.com|moneroocean\.stream|hashvault\.pro)(:\d{1,5})?"'
+
+  - id: json-text-other-pool-url
+    desc: JSON url names a public XMR pool
+    crit: notable
+    conf: 0.9
+    if:
+      type: text
+      regex: '"url"\s*:\s*"[^"\s]{0,64}(nanopool\.org|minexmr\.com|herominers\.com)(:\d{1,5})?"'
+
+  # A shell launcher line such as `XCFG ; exec ./name` at the start of a
+  # line. Configuration files do not end in a command that runs a local
+  # binary; a dropper appends one to start the miner it just wrote.
+  - id: json-text-trailing-shell-exec
+    desc: Config line execs local binary
+    crit: suspicious
+    conf: 0.85
+    if:
+      type: text
+      regex: '(?m)^\s*[A-Za-z_]{2,16}\s*;\s*exec\s+\./[\w.-]{1,64}\s*$'
+
+composite_rules:
+  - id: json-text-public-pool-url
+    desc: JSON url names a public Monero mining pool
+    crit: notable
+    conf: 0.9
+    any:
+      - id: json-text-c3pool-url
+      - id: json-text-monero-pool-url
+      - id: json-text-other-pool-url
+
+  # A Monero payout address beside a public pool URL is an authorized
+  # miner setup as often as a stolen one. Hold it at suspicious.
+  - id: json-text-miner-wallet-pool
+    desc: Miner JSON holds Monero wallet and public pool URL
+    crit: suspicious
+    conf: 0.9
+    all:
+      - id: json-text-monero-user
+      - id: json-text-public-pool-url
+
+  # The same payout and pool, plus a launcher line that runs a local
+  # binary from the configuration itself, is a deployed miner.
+  - id: json-text-miner-config-launches-binary
+    desc: Miner config with wallet and pool runs local binary
+    crit: hostile
+    conf: 0.96
+    attack: T1496,T1059.004
+    all:
+      - id: json-text-monero-user
+      - id: json-text-public-pool-url
+      - id: json-text-trailing-shell-exec
