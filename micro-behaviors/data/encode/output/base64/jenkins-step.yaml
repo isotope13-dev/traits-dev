@@ -1,0 +1,92 @@
+# Jenkins prints whatever an `sh` step writes to stdout, unless the step asks
+# for returnStdout. Encoded output ending the command therefore lands in the
+# build log. Pipes into other tools, redirects, command substitutions and
+# decoders are left out: `$(echo "$U:$P" | base64)` builds an auth header.
+# Only the encoder is reported, so a source on the same line can be joined.
+defaults:
+  platforms: [unix, windows]
+  for: [groovy]
+  crit: notable
+  conf: 0.95
+
+traits:
+  - id: jenkins-sh-line-encoded-stdout
+    desc: Jenkins sh step logs encoded output
+    if:
+      type: yara
+      source: |
+        rule jenkins_sh_line_encoded_stdout {
+          strings:
+            $s = /(^|[\n{;])[ \t]*sh[ \t]*\(?[ \t]*(script:[ \t]*)?['"][^\n]/ private
+            $e = /\b(base(32|64)|xxd|od|hexdump|rev)\b[^|<>),\x60\n]{0,60}(2>[ \t]*\/dev\/null)?(\|[ \t]*(tr|fold|sed)\b[^|<>),\x60\n]{1,40})?['"][ \t]*\)?[ \t;}]*(\r?\n|$)/
+            $d = /\b(base(32|64)|xxd)[ \t]+(-[a-zA-Z]*[dDr]\b|--decode|--revert)/ private
+          condition:
+            for any e in (1..#e) : (
+              (#d == 0 or for all d in (1..#d) : (@d[d] != @e[e])) and
+              for any s in (1..#s) : (
+                @s[s] < @e[e] and @e[e] - @s[s] < 240 and
+                for all n in ((@s[s] + 1)..@e[e]) : (uint8(n) != 0x0a)
+              )
+            )
+        }
+
+  - id: jenkins-sh-block-encoded-stdout
+    desc: Jenkins sh block logs encoded output
+    if:
+      type: yara
+      source: |
+        rule jenkins_sh_block_encoded_stdout {
+          strings:
+            $s = /(^|[\n{;])[ \t]*sh[ \t]*\(?[ \t]*(script:[ \t]*)?('''|""")/ private
+            $q = /('''|""")/ private
+            $e = /\b(base(32|64)|xxd|od|hexdump|rev)\b[^|<>),\x60\n]{0,60}(2>[ \t]*\/dev\/null)?(\|[ \t]*(tr|fold|sed)\b[^|<>),\x60\n]{1,40})?[ \t]*\r?\n/
+            $d = /\b(base(32|64)|xxd)[ \t]+(-[a-zA-Z]*[dDr]\b|--decode|--revert)/ private
+          condition:
+            for any e in (1..#e) : (
+              (#d == 0 or for all d in (1..#d) : (@d[d] != @e[e])) and
+              for any s in (1..#s) : (
+                @s[s] < @e[e] and @e[e] - @s[s] < 4096 and
+                for all q in (1..#q) : (@q[q] < @s[s] + !s[s] or @q[q] > @e[e])
+              )
+            )
+        }
+
+  # returnStdout hands the text to a Groovy variable. Only printing that same
+  # variable sends it to the log; using it in a request header does not. The
+  # flag is not required: without it the step itself logs the output.
+  - id: jenkins-sh-captured-encoded-print
+    desc: Jenkins prints captured encoded sh output
+    if:
+      type: yara
+      source: |
+        rule jenkins_sh_captured_encoded_print {
+          strings:
+            $a = /\b\w{1,40}[ \t]*=[ \t]*sh[ \t]*\(/ private
+            $e = /\b(base(32|64)|xxd|od|hexdump|rev)\b[^|<>),\x60\n]{0,60}(2>[ \t]*\/dev\/null)?(\|[ \t]*(tr|fold|sed)\b[^|<>),\x60\n]{1,40})?['"\r\n]/
+            $d = /\b(base(32|64)|xxd)[ \t]+(-[a-zA-Z]*[dDr]\b|--decode|--revert)/ private
+            $p = /\b(echo|println|print)\b[ \t(]*("[^"\n$]{0,60}\$\{?)?\w{1,40}/ private
+          condition:
+            for any a in (1..#a) : (
+              for any e in (1..#e) : (
+                @e[e] > @a[a] and @e[e] - @a[a] < 600 and
+                for all x in (1..#a) : (@a[x] <= @a[a] or @a[x] > @e[e]) and
+                (#d == 0 or for all d in (1..#d) : (@d[d] != @e[e])) and
+                for any p in (1..#p) : (
+                  @p[p] > @e[e] and
+                  for any n in (1..40) : (
+                    (uint8(@a[a] + n) == 0x20 or uint8(@a[a] + n) == 0x3d) and
+                    (uint8(@p[p] + !p[p] - n - 1) <= 0x28 or uint8(@p[p] + !p[p] - n - 1) == 0x7b) and
+                    for all k in (0..n - 1) : (uint8(@a[a] + k) == uint8(@p[p] + !p[p] - n + k))
+                  )
+                )
+              )
+            )
+        }
+
+composite_rules:
+  - id: jenkins-sh-encoded-build-log
+    desc: Jenkins shell step puts encoded output in the build log
+    any:
+      - id: jenkins-sh-line-encoded-stdout
+      - id: jenkins-sh-block-encoded-stdout
+      - id: jenkins-sh-captured-encoded-print

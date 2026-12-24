@@ -259,6 +259,10 @@ ICE policy stays under `communications/proxy/turn`. Protocol families such as `c
 - `data/transaction/{construct,authorize,sign,submit,query}` follows a ledger
   transaction. Wallet paths belong in `fs/path/credential/wallet`, wallet
   controls in `ui/controls/wallet`, RPC in `communications/blockchain`.
+- `data/encode/binary-to-text` holds encoder calls whose matcher accepts several
+  alphabets, such as Base32, Base64, and hex. A matcher that fixes one alphabet
+  belongs in that alphabet's leaf. Encoded data reaching a stream belongs in
+  `data/encode/output`.
 - Use `data/bitwise/xor-forms` for indexed, scalar, or stateful XOR. A
   reversible representation can support `data/encoding/xor`. A required
   direction narrows that to `data/{encode,decode}/xor`. A keyed cipher belongs
