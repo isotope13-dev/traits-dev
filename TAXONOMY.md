@@ -879,6 +879,9 @@ alternatives span classes.
   loose-manifest name (bare npm names, PKG-INFO names, NuGet nuspec ids). Both
   split the former 93-rule `listed-name` leaf, which exceeded its budget, and
   they sit beside it at depth 5 because a child of `listed-name` would be depth 6.
+  `listed-scoped-overflow` takes further advisory-listed scoped names once
+  `listed-scoped-name` reaches its ceiling. It shares that admission test and
+  differs only in capacity, as `npm-stage-listed` does.
   `listed-archive-name` holds the name
   inside a package archive (npm tarball member, `.nupkg`, wheel distribution, and
   the sklern wheel/sdist composite). A package with both a loose and an archived
