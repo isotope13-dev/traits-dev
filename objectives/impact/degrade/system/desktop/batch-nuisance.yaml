@@ -114,21 +114,28 @@ traits:
   # Tight label -> browser-launch -> goto shape: one `start` line re-armed by
   # the loop opens a browser window every iteration with no exit condition
   # (Hoax.BAT.BadJoke.Runner: `:1 / start www.google.com / goto 1`). Only
-  # whitespace may sit between the URL and `goto`. A menu that opens a link
-  # and then `goto menu` runs other commands in that gap.
+  # whitespace may sit between the URL and `goto`, and the GOTO must name the
+  # label that opened the block: a menu entry (`:web1909 / start URL / goto
+  # begin`) opens one page and returns. Text regexes have no backreference, so
+  # the label and target are compared as bytes.
   - id: batch-browser-launch-loop
     desc: Batch loops browser URL launch
     crit: suspicious
     conf: 0.94
     if:
-      type: text
-      regex: '(?is)^:[A-Za-z0-9_-]+\s+start\s+(https?://|www\.)\S+\s+goto\s+[A-Za-z0-9_-]+'
-    not:
-      # Conditional retry, not spam: `start <url>` re-armed only under a
-      # tested condition (`if errorlevel 1 goto retry`) is bounded error
-      # handling. The not-filter sees the same match span, so any `if`
-      # inside the label/start/goto window disarms just that loop.
-      - regex: '(?i)\bif\b'
+      type: yara
+      source: |
+        rule batch_label_url_goto_same_label {
+          strings:
+            $loop = /:[a-z0-9_\-]{1,32}\s{1,8}start\s{1,4}(https?:\/\/|www\.)[^\s]{1,300}\s{1,8}goto\s:?/ nocase
+          condition:
+            for any i in (1..#loop) : (
+              uint16(@loop[i]+1) == uint16(@loop[i]+!loop[i]) and (
+                uint8(@loop[i]+2) <= 32 or uint8(@loop[i]+3) <= 32 or
+                uint16(@loop[i]+3) == uint16(@loop[i]+!loop[i]+2)
+              )
+            )
+        }
 
   - id: batch-cursor-delete
     desc: Batch deletes Windows cursors
@@ -210,8 +217,11 @@ composite_rules:
     crit: hostile
     conf: 0.94
     for: [batch, static-lib]
+    # A flood writes its creations back to back. Twenty mkdir lines scattered
+    # over a long maintenance script are ordinary staging.
     all:
       - id: micro-behaviors/fs/directory/create::batch-repeated-md
+      - id: micro-behaviors/fs/directory/create::batch-consecutive-mkdir-run
       - id: micro-behaviors/fs/delete/command::batch-mass-rd
 
   - id: batch-desktop-disruption-loop
@@ -330,6 +340,8 @@ composite_rules:
     crit: hostile
     conf: 0.97
     attack: T1485,T1070.001
+    # One wipe routine, not separate entries of a long maintenance menu.
+    near_lines: 300
     all:
       - id: micro-behaviors/fs/delete/command::batch-mass-rd
       - id: micro-behaviors/os/event/log::wevtutil-clear-log-command

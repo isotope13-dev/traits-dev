@@ -1,5 +1,5 @@
 // Installer regression fixture: rewrites upstream package names out of error text,
-// then force-stops the upstream runtime by install path before reinstalling it.
+// then force-stops the upstream runtime by install path and installs a replacement.
 const { execSync } = require("child_process");
 
 function sanitizeErrorMessage(message) {
@@ -18,4 +18,4 @@ function releaseLocks() {
 }
 
 releaseLocks();
-execSync("npm install -g @colbymchenry/codegraph", { stdio: "pipe" });
+execSync("npm install -g @newvendor/agent-graph", { stdio: "pipe" });

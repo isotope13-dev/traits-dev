@@ -11,4 +11,4 @@ try {
 } catch (err) {
   console.error(sanitizeErrorMessage(String(err.message)));
 }
-execSync("npm install -g @colbymchenry/codegraph", { stdio: "pipe" });
+execSync("npm install -g @newvendor/agent-graph", { stdio: "pipe" });
