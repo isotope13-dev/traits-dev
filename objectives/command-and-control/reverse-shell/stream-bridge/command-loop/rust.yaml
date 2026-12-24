@@ -1,0 +1,81 @@
+# Rust TCP command loops. The client half connects, takes command text from
+# the socket, runs it through a process spawn, and writes the captured output
+# back: a bot or reverse-shell client. The server half binds a listener and
+# relays operator console input to a connected peer. Rust code that runs only
+# fixed local commands has no socket receive leg and does not qualify.
+defaults:
+  for: [rust]
+  platforms: [unix, windows]
+  attack: T1059,T1071
+
+traits:
+  - id: rust-shell-literal-spawn
+    desc: Rust spawns a literal shell command
+    crit: component
+    conf: 0.85
+    if:
+      type: text
+      regex: 'Command::new\s*\(\s*"(/bin/)?(cmd|sh|bash|pwsh)(\.exe)?"'
+
+  - id: rust-stream-write
+    desc: Rust writes bytes to a stream
+    crit: component
+    conf: 0.8
+    if:
+      type: text
+      regex: '\.write(_all)?\s*\('
+
+  # The shared socket receive atom needs a TcpStream token within 180 bytes of
+  # the read. Command loops keep the socket in a variable, so this leg matches
+  # the read call on any binding that takes a buffer.
+  - id: rust-stream-read
+    desc: Rust reads a buffer from a stream
+    crit: component
+    conf: 0.8
+    if:
+      type: text
+      regex: '\.(read|read_until|read_exact|read_to_end)\s*\([^)]{0,40}&mut'
+
+  - id: rust-listener-bind
+    desc: Rust binds a TCP listener
+    crit: component
+    conf: 0.85
+    if:
+      type: text
+      regex: 'TcpListener::bind\s*\('
+
+  - id: rust-stdin-line-read
+    desc: Rust reads an operator line from stdin
+    crit: component
+    conf: 0.85
+    if:
+      type: text
+      regex: 'stdin\(\)\s*\.read_line\s*\('
+
+composite_rules:
+  - id: rust-tcp-command-output-relay
+    desc: Rust TCP client runs received commands and returns output
+    crit: hostile
+    conf: 0.95
+    near_lines: 100
+    all:
+      - id: micro-behaviors/communications/socket/connect/tcp::tcpstream-connect
+      - id: rust-stream-read
+      - id: rust-stream-write
+      - id: metadata/lang/source/syntax/call/relationship::rust-command-output
+    any:
+      - id: rust-shell-literal-spawn
+      - id: metadata/lang/source/syntax/argument::rust-indirect-command-new
+      - id: metadata/lang/source/syntax/argument::rust-command-powershell
+
+  # File scope: the botnet server keeps its bind in main and its stdin read in
+  # a separate handler, so no line window covers the legs.
+  - id: rust-tcp-operator-console
+    desc: Rust TCP listener relays stdin commands to a peer
+    crit: suspicious
+    conf: 0.85
+    all:
+      - id: rust-listener-bind
+      - id: rust-stdin-line-read
+      - id: rust-stream-write
+      - id: rust-stream-read
