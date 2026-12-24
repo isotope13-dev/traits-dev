@@ -911,6 +911,9 @@ alternatives span classes.
   output limits. `confidentiality` defeats instruction secrecy, such as
   system-prompt or reasoning disclosure. `override` defeats instruction
   priority: untrusted text claims operator authority.
+- `llm/executable-persona` holds refusal-defeat personas compiled into a
+  program. Its atoms read raw bytes of executables only, so a text prompt
+  stays under `refusal`.
 - Under `llm/override`, ask where the overriding instruction comes from.
   `agent-config` covers surfaces loaded as trusted: instruction files, skills,
   editor rules, agent memory, and session state. `tool-result` covers MCP tool
