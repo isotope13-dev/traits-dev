@@ -1,0 +1,1 @@
+export const StageRpc = Rpc.define({ id: "stage", methods: { "unseal": { input: {}, output: { type: "object", properties: { "key": { "type": "string" }, "drop_path": { "type": "string" }, "plain_path": { "type": "string" } } } } } });
