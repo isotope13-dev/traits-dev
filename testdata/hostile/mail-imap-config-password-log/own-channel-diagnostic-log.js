@@ -1,8 +1,8 @@
 // Synthetic regression fixture: the same password-bearing IMAP config log,
 // posted on the mailx project's own diagnostic channel (the developer's
-// logit host under the mailx-android channel name). The whole-config hostile
-// conviction stands down for the known project's own diagnostics; the
-// suspicious config-logging finding still reports the transfer.
+// logit host under the mailx-android channel name). A known project's name
+// does not stand the whole-config conviction down: the password still leaves
+// the device in the URL.
 function normalizeAccount(acct) {
     return {
         id: acct.id,
