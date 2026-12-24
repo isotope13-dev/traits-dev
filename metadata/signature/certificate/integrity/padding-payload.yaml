@@ -1,0 +1,60 @@
+# Bytes after the DER SignedData object inside WIN_CERTIFICATE are excluded
+# from the Authenticode digest, so a vendor-signed host keeps a valid
+# signature while carrying them. Installer tags and RMM enrollment configs are
+# usually small or textual; a multi-kilobyte opaque blob is unusual.
+defaults:
+  platforms: [windows]
+  for: [pe, dll]
+
+traits:
+  # The parser reports the byte count; five or more decimal digits is
+  # at least 10,000 bytes.
+  - id: pe-authenticode-large-unsigned-trailing-data
+    desc: 10 KB+ unsigned bytes after SignedData
+    crit: notable
+    conf: 0.95
+    if:
+      type: value
+      path: pe.signatures[*].unsigned_trailing_bytes
+      regex: '^[1-9][0-9]{4,}$'
+
+  # A repeating-key XOR over zero runs leaves the key itself repeated in the
+  # ciphertext. This looks for one 32-byte block that recurs at +32 and +64
+  # after the DER SignedData object, on a 32-byte grid from the tail start.
+  # Constant fill and 4-byte patterns are excluded, so zero or 0xFF padding
+  # and alignment filler do not match. Keys of 8, 16 or 32 bytes all repeat
+  # at 32.
+  - id: pe-certificate-trailer-repeating-key-stream
+    desc: Repeating 32-byte key stream after SignedData
+    crit: notable
+    conf: 0.9
+    attack: T1027.013
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule cert_trailer_repeating_key_stream {
+          condition:
+            pe.is_pe and
+            pe.data_directories[4].size > 140 and
+            uint16be(pe.data_directories[4].virtual_address + 8) == 0x3082 and
+            for any i in (0 .. (pe.data_directories[4].size - 12 -
+                uint16be(pe.data_directories[4].virtual_address + 10)) \ 32 - 3) : (
+              for all k in (0 .. 7) : (
+                uint32(pe.data_directories[4].virtual_address + 12 +
+                  uint16be(pe.data_directories[4].virtual_address + 10) + i * 32 + k * 4) ==
+                uint32(pe.data_directories[4].virtual_address + 12 +
+                  uint16be(pe.data_directories[4].virtual_address + 10) + i * 32 + k * 4 + 32)
+              ) and
+              uint32(pe.data_directories[4].virtual_address + 12 +
+                uint16be(pe.data_directories[4].virtual_address + 10) + i * 32) ==
+              uint32(pe.data_directories[4].virtual_address + 12 +
+                uint16be(pe.data_directories[4].virtual_address + 10) + i * 32 + 64) and
+              for any k in (1 .. 7) : (
+                uint32(pe.data_directories[4].virtual_address + 12 +
+                  uint16be(pe.data_directories[4].virtual_address + 10) + i * 32) !=
+                uint32(pe.data_directories[4].virtual_address + 12 +
+                  uint16be(pe.data_directories[4].virtual_address + 10) + i * 32 + k * 4)
+              )
+            )
+        }
