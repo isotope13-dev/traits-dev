@@ -37,12 +37,16 @@ traits:
     if:
       type: text
       regex: (?i)DDEAUTO?\s+["\x27]?(wscript|cscript)
+  # An externalLink part may hold an ordinary linked workbook (externalBook),
+  # so its path is no evidence of DDE. The parser reports a DDE link only for
+  # the ddeLink element, and reads it from compressed parts.
   - id: dde-external-link-excel
-    desc: Excel external DDE link file
-    conf: 0.88
+    desc: Excel external link uses DDE
+    conf: 0.95
     if:
-      type: text
-      regex: (?i)xl/externalLinks/externalLink[0-9]
+      type: value
+      path: office.dde_links[*].kind
+      exact: excel
   - id: formula-dde-shell-execution
     downgrade:
       any:
@@ -58,20 +62,39 @@ traits:
     unless:
       - id: metadata/format/threat-intelligence::sqlite-wiki-corpus
       - id: metadata/package/documentation/security-advisory::osv-advisory-report-structure
-  # Excel externalLink parts name the DDE server application in ddeService.
-  # A legitimate link names an application such as Excel; a command line
-  # with cmd.exe or PowerShell is a launcher dressed up as a DDE server.
+  # A DDE link names a server application (service) and what to ask of it
+  # (topic). A legitimate service is an application such as Excel; a command
+  # interpreter there is a launcher whose arguments usually sit in the topic.
   - id: dde-service-shell-command
-    desc: Excel DDE link service is a shell
+    desc: DDE link service is a shell
     crit: suspicious
     if:
-      type: text
-      regex: '(?i)ddeService="[^"]{0,160}\b(cmd|powershell)(\.exe)?\b'
-  - id: dde-service-download-cradle
-    desc: Excel DDE link service downloads code
+      type: value
+      path: office.dde_links[*].service
+      regex: '(?i)\b(cmd|powershell|pwsh|mshta)(\.exe)?\b'
+  - id: dde-service-script-host
+    desc: DDE link service is a script host
+    crit: suspicious
     if:
-      type: text
-      regex: '(?i)ddeService="[^"]{0,400}(DownloadString|DownloadFile|Invoke-WebRequest)'
+      type: value
+      path: office.dde_links[*].service
+      regex: '(?i)\b(wscript|cscript|rundll32|regsvr32)(\.exe)?\b'
+  # Word stores DDE as a field instruction. The parser joins its runs and
+  # reads compressed parts, where the text rules above cannot reach.
+  - id: dde-field-interpreter-command
+    desc: DDE field launches a command interpreter
+    crit: suspicious
+    if:
+      type: value
+      path: office.dde_links[*].text
+      regex: '(?i)^\s*DDE(AUTO)?\s.{0,200}\b(cmd|powershell|mshta|wscript)(\.exe)?\b'
+  # Reads the whole link object: service, topic, or field text.
+  - id: dde-service-download-cradle
+    desc: DDE link command references remote content
+    if:
+      type: value
+      path: office.dde_links[*]
+      regex: '(?i)(https?://|DownloadString|DownloadFile|Invoke-WebRequest)'
 
 composite_rules:
   - id: formula-dde-powershell-cradle-execution
@@ -84,11 +107,21 @@ composite_rules:
       - id: objectives/execution/lnk/dde::formula-dde-shell-execution
       - id: micro-behaviors/process/argument/interpreter::powershell-base64-ec-option
   - id: excel-dde-link-shell-download
-    desc: Excel DDE link runs a download cradle
+    desc: Excel DDE link runs a remote download command
     crit: hostile
     conf: 0.97
-    attack: T1559.002,T1059.001,T1105
+    attack: T1559.002,T1059,T1105
     all:
       - id: objectives/execution/lnk/dde::dde-external-link-excel
+      - id: objectives/execution/lnk/dde::dde-service-download-cradle
+    any:
       - id: objectives/execution/lnk/dde::dde-service-shell-command
+      - id: objectives/execution/lnk/dde::dde-service-script-host
+  - id: word-dde-field-remote-command
+    desc: DDE field interpreter command references remote content
+    crit: hostile
+    conf: 0.97
+    attack: T1559.002,T1059,T1105
+    all:
+      - id: objectives/execution/lnk/dde::dde-field-interpreter-command
       - id: objectives/execution/lnk/dde::dde-service-download-cradle
