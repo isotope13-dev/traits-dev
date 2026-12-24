@@ -1,9 +1,11 @@
+defaults:
+  platforms: [ios, macos]
+
 traits:
   - id: apple-diagnostic-log-deletion
     desc: Deletes Apple diagnostic-log path
     crit: suspicious
     conf: 0.95
-    platforms: [ios, macos]
     for: [objectivec, python, c, cpp, javascript, typescript]
     attack: T1070.004
     # Bind the target to the deletion call. Reading a log beside unrelated
@@ -14,3 +16,54 @@ traits:
       regex: '(^|\.)(deleteFileAtPath|unlink(Sync)?|remove(Item)?)$'
       arg:
         regex: '^(/private)?/var/(mobile/Library/Logs/CrashReporter/|log/com\.apple\.xpc\.launchd/)'
+
+  # The sweep form enumerates the crash-report directory and deletes each
+  # entry it names, so the deletion argument is a loop variable and the arg
+  # binding above cannot see the path. The names are the crash reports an
+  # exploited browser, media daemon or the springboard leave behind.
+  - id: apple-crash-report-process-name
+    desc: Names iOS crash-report daemon or panic log
+    crit: notable
+    conf: 0.85
+    for: [javascript, typescript, html]
+    if:
+      type: text
+      regex: 'mediaplaybackd|SpringBoard|com\.apple\.WebKit\.|panic-full-'
+  # Script-side removal calls under other spellings. Bare `remove` is left out:
+  # it names DOM element removal on every page.
+  - id: apple-log-file-removal-call
+    desc: Script calls an iOS file removal method
+    crit: notable
+    conf: 0.85
+    for: [javascript, typescript]
+    if:
+      type: symbol
+      kind: call
+      regex: '(^|\.)(deleteFileAtPath|removeItem(AtPath)?)$'
+  # POSIX unlink is also a generic object method (links.unlink, graph APIs),
+  # so it is only a component of the sweep, not a finding on its own.
+  - id: apple-log-file-unlink-call
+    desc: Script calls POSIX unlink for a sweep
+    crit: component
+    conf: 0.7
+    for: [javascript, typescript]
+    if:
+      type: symbol
+      kind: call
+      regex: '(^|\.)unlink(Sync)?$'
+
+composite_rules:
+  - id: apple-crash-report-sweep-delete
+    desc: Deletes iOS crash reports of browser and media daemons
+    crit: hostile
+    conf: 0.95
+    for: [javascript, typescript, html]
+    attack: T1070.004
+    near_lines: 10
+    all:
+      - id: micro-behaviors/fs/path/log/system::apple-diagnostic-log-path
+      - id: apple-crash-report-process-name
+    any:
+      - id: micro-behaviors/fs/delete/file/library::native-bridge-delete-file-at-path
+      - id: apple-log-file-removal-call
+      - id: apple-log-file-unlink-call
