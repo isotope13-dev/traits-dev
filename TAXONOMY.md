@@ -1164,7 +1164,9 @@ command lines, and build marks can survive in thousands of clients.
   vulnerability-research harnesses, and `reconnaissance` groups network and
   asset discovery utilities. Post-RCE C2 frameworks belong under
   `malware/rat/c2/`, post-RCE credential stealers under
-  `malware/stealer/credential-tool/`, shellcode loaders and crypters under
+  `malware/stealer/credential-tool/`, families that exist to steal crypto wallet
+  seeds, keys, or funds under `malware/stealer/wallet/` (a general stealer that
+  also takes wallets stays in `malware/stealer/`), shellcode loaders and crypters under
   `malware/dropper/`, and exploits (including Potato token-impersonation tools)
   under `malware/exploit/`.
 - `app/development` holds an IDE, `tool/development` a compiler CLI.
