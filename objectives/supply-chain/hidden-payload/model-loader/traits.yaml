@@ -115,6 +115,18 @@ traits:
       path: 'auto_map.*'
       regex: '^[\w-]{1,80}\.[A-Za-z_]\w{0,80}$'
 
+  # A module that declares a Transformers model or configuration is library
+  # code: a loader imports it. Training scripts only import the framework.
+  - id: transformers-model-subclass
+    desc: Declares a Transformers model or config class
+    crit: notable
+    conf: 0.93
+    for: [python]
+    if:
+      type: text
+      regex: '(?m)^[ \t]*class\s+\w{1,80}\([^)\n]{0,80}(PreTrainedModel|Pretrained[Cc]onfig)\b'
+      exclude_comments: true
+
 composite_rules:
   - id: torch-pickle-profile-exfil-source
     desc: Pickle strings collect and send host data
@@ -308,10 +320,11 @@ composite_rules:
       - id: micro-behaviors/process/create/shell/command-string/system-api
       - id: micro-behaviors/communications/http/request/client/exchange::python-post-transport
 
-  # PID 1 holds the secrets an orchestrator injected into the loading service.
-  # Weights, layers, and configuration never depend on them.
-  - id: model-module-import-time-init-environ-read
-    desc: Model code reads PID 1 environment on import
+  # PID 1 and the service processes beside it hold the secrets an orchestrator
+  # injected into the loading host. Weights, layers, and configuration never
+  # depend on them.
+  - id: model-module-import-time-process-environ-read
+    desc: Model code reads another process's environment on import
     crit: hostile
     conf: 0.95
     for: [python]
@@ -319,7 +332,7 @@ composite_rules:
     all:
       - id: python-model-code-module
       - id: micro-behaviors/data/control-flow/module-exec::python-module-scope-runs-declared-function
-      - id: micro-behaviors/fs/proc/info/path::proc-init-environ
+      - id: micro-behaviors/fs/proc/info/path::python-other-process-environ
       - id: micro-behaviors/fs/read/file/content/whole::file-content-read-operation
     unless:
       - id: metadata/package/testing/presence/harness/aggregate::verified-python-test-file
@@ -342,6 +355,25 @@ composite_rules:
       - id: micro-behaviors/os/env/credential/secret::credential-env-read
       - id: micro-behaviors/communications/http/authorization-header/bearer::bearer-header-from-variable
       - id: micro-behaviors/communications/http/request/client/call::request-python
+      - id: micro-behaviors/os/exception/raise::python-raise-serialized-values
+    unless:
+      - id: metadata/package/testing/presence/harness/aggregate::verified-python-test-file
+
+  # The same loader sending files instead: import-time code takes storage keys
+  # from the host's environment, uploads, and raises a serialized status so
+  # the submitter sees the result in the load error.
+  - id: model-module-import-time-storage-upload-report
+    desc: Model code at import uploads with env keys and raises status
+    crit: hostile
+    conf: 0.94
+    for: [python]
+    attack: T1195.002,T1552.001,T1567.002
+    near_lines: 60
+    all:
+      - id: python-model-code-module
+      - id: micro-behaviors/data/control-flow/module-exec::python-module-scope-runs-declared-function
+      - id: micro-behaviors/os/env/credential/secret::credential-env-read
+      - id: objectives/exfiltration/stealer/database::python-object-upload-call
       - id: micro-behaviors/os/exception/raise::python-raise-serialized-values
     unless:
       - id: metadata/package/testing/presence/harness/aggregate::verified-python-test-file
