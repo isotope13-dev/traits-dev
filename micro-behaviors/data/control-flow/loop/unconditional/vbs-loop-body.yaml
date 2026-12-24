@@ -1,0 +1,95 @@
+# What an endless VBScript loop does in its own body. The text matcher for the
+# header alone cannot tell whether a later call sits inside the loop, so these
+# rules pair the header with the next Loop/Wend and reject a body that can
+# leave (Exit, Quit, Loop Until) before it.
+defaults:
+  platforms: [windows]
+  for: [vbs]
+  crit: notable
+  size_max: 262144
+
+traits:
+  - id: vbs-endless-loop-unpaced-run
+    desc: Endless VBScript loop launches without pausing
+    conf: 0.95
+    if:
+      type: yara
+      source: |
+        rule vbs_endless_loop_unpaced_run {
+          strings:
+            $head = /(?im)^[ \t]{0,32}(do([ \t]+while[ \t]+(true|1))?|while[ \t]+(true|1))[ \t]{0,8}\r?$/
+            $tail = /(?im)^[ \t]{0,32}(loop|wend)[ \t]{0,8}\r?$/
+            $leave = /(?i)\b(exit[ \t]+(do|sub|function)|wscript\.quit|loop[ \t]+(until|while))\b/
+            $wait = /(?i)\bsleep[ \t(]{1,4}([0-9]{4}|[a-z_]|[0-9]{1,3}[ \t]{0,4}\*)/
+            $run = /(?im)^[^'"\r\n]{0,80}\.(run|shellexecute)[ \t(]/
+          condition:
+            for any h in (1..#head) : (
+              for any t in (1..#tail) : (
+                @tail[t] > @head[h] and @tail[t] - @head[h] <= 2048 and
+                $run in (@head[h]..@tail[t]) and
+                not $leave in (@head[h]..@tail[t]) and
+                not $wait in (@head[h]..@tail[t]) and
+                #tail in (@head[h]..@tail[t]) == 1
+              )
+            )
+        }
+  - id: vbs-endless-loop-message-box
+    desc: Endless VBScript loop reopens a message box
+    conf: 0.95
+    if:
+      type: yara
+      source: |
+        rule vbs_endless_loop_message_box {
+          strings:
+            $head = /(?im)^[ \t]{0,32}(do([ \t]+while[ \t]+(true|1))?|while[ \t]+(true|1))[ \t]{0,8}\r?$/
+            $tail = /(?im)^[ \t]{0,32}(loop|wend)[ \t]{0,8}\r?$/
+            $leave = /(?i)\b(exit[ \t]+(do|sub|function)|wscript\.quit|loop[ \t]+(until|while))\b/
+            $box = /(?im)^[^'"\r\n]{0,80}\b(msgbox|\.popup)[ \t(]/
+          condition:
+            for any h in (1..#head) : (
+              for any t in (1..#tail) : (
+                @tail[t] > @head[h] and @tail[t] - @head[h] <= 2048 and
+                $box in (@head[h]..@tail[t]) and
+                not $leave in (@head[h]..@tail[t]) and
+                #tail in (@head[h]..@tail[t]) == 1
+              )
+            )
+        }
+  # `For i = 1 To n ... Next : n = n + 1`: the bound of the inner loop grows
+  # on every pass of whatever encloses it. The names must agree.
+  - id: vbs-growing-for-bound
+    desc: VBScript For loop bound grows each pass
+    conf: 0.93
+    if:
+      type: yara
+      source: |
+        rule vbs_growing_for_bound {
+          strings:
+            $for_head = /(?im)^[ \t]{0,32}for[ \t]+\w{1,40}[ \t]{0,4}=[ \t]{0,4}[0-9]{1,4}[ \t]+to[ \t]+/
+            $for = /(?im)^[ \t]{0,32}for[ \t]+\w{1,40}[ \t]{0,4}=[ \t]{0,4}[0-9]{1,4}[ \t]+to[ \t]+[a-z]\w{0,40}/
+            $grow_head = /(?i)=[ \t]{0,4}[a-z]/
+            $grow = /(?i)=[ \t]{0,4}[a-z]\w{0,40}[ \t]{0,4}[+*][ \t]{0,4}[0-9]/
+            $next = /(?im)^[ \t]{0,32}next\b/
+          condition:
+            for any f in (1..#for) : (
+              for any fh in (1..#for_head) : (
+                @for_head[fh] == @for[f] and
+                for any g in (1..#grow) : (
+                  @grow[g] > @for[f] and @grow[g] - @for[f] <= 1024 and
+                  $next in (@for[f]..@grow[g]) and
+                  for any gh in (1..#grow_head) : (
+                    @grow_head[gh] == @grow[g] and
+                    with n = !for[f] - !for_head[fh],
+                         v = @for[f] + !for_head[fh],
+                         w = @grow[g] + !grow_head[gh] - 1 : (
+                      uint8(w + n) < 48 and
+                      for all j in (0..n - 1) : (
+                        (uint8(v + j) | 32) == (uint8(w + j) | 32) and
+                        (uint8(v + j) | 32) == (uint8(@grow[g] - n - 1 + j) | 32)
+                      )
+                    )
+                  )
+                )
+              )
+            )
+        }

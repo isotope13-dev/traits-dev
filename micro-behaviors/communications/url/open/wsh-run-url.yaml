@@ -1,0 +1,59 @@
+# WScript.Shell.Run and Shell.Application.ShellExecute hand an http(s) string
+# to the default browser. The URL may be the argument or a variable that was
+# assigned a URL literal; the YARA rule requires the same variable name.
+defaults:
+  platforms: [windows]
+  for: [vbs]
+  crit: notable
+
+traits:
+  - id: wsh-run-url-literal
+    desc: WSH Run opens a literal URL
+    for: [vbs, javascript]
+    conf: 0.93
+    if:
+      type: text
+      exclude_comments: true
+      regex: '(?i)\.(Run|ShellExecute)[ \t(]+["'']+(explorer |cmd /c start )?https?://'
+  - id: vbs-run-url-variable
+    desc: VBScript runs a variable holding a URL
+    conf: 0.95
+    size_max: 262144
+    if:
+      type: yara
+      source: |
+        rule vbs_run_url_variable {
+          strings:
+            $assign = /(?im)(^|:)[ \t]{0,16}[a-z]\w{0,40}[ \t]{0,4}=[ \t]{0,4}"https?:\/\//
+            $run_head = /(?i)\.(run|shellexecute)[ \t(]{1,4}/
+            $run = /(?i)\.(run|shellexecute)[ \t(]{1,4}[a-z]\w{0,40}/
+          condition:
+            for any r in (1..#run) : (
+              for any h in (1..#run_head) : (
+                @run_head[h] == @run[r] and
+                for any a in (1..#assign) : (
+                  for any k in (0..17) : (
+                    with n = !run[r] - !run_head[h],
+                         v = @run[r] + !run_head[h],
+                         s = @assign[a] + k : (
+                      n >= 1 and k + n < !assign[a] and
+                      (k == 0 or uint8(s - 1) == 32 or uint8(s - 1) == 9 or uint8(s - 1) == 58) and
+                      (uint8(s + n) == 32 or uint8(s + n) == 9 or uint8(s + n) == 61) and
+                      for all j in (0..n - 1) : (
+                        (uint8(s + j) | 32) == (uint8(v + j) | 32)
+                      )
+                    )
+                  )
+                )
+              )
+            )
+        }
+
+composite_rules:
+  - id: wsh-opens-url
+    desc: Windows script opens a URL through WSH
+    for: [vbs, javascript]
+    conf: 0.93
+    any:
+      - id: wsh-run-url-literal
+      - id: vbs-run-url-variable
