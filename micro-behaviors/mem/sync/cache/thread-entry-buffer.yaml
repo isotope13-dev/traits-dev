@@ -1,0 +1,42 @@
+defaults:
+  for: [pe]
+  platforms: [windows]
+  arch: [x86-64]
+  crit: notable
+  conf: 0.98
+
+traits:
+  # Track the same preserved register into FlushInstructionCache's buffer
+  # argument and CreateThread's entry argument. Resolve both RIP-relative
+  # calls against the IAT; matching two generic indirect calls is insufficient.
+  - id: thread-entry-buffer-flush-x64
+    desc: Thread entry buffer is cache flushed
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule cache_flushed_buffer_thread_entry_x64 {
+          strings:
+            $entry = {
+              48 89 (DA|F2|FA) (49|4D) 89 (C0|C8|D0|D8|E0|E8|F0|F8)
+              48 89 C1 FF 15 ?? ?? ?? ??
+              49 89 (D8|F0|F8) 45 31 C9 31 D2
+              48 C7 44 24 28 00 00 00 00 31 C9
+              C7 44 24 20 00 00 00 00 FF 15 ?? ?? ?? ??
+            }
+          condition:
+            for any s in pe.sections : (
+              s.name == ".text" and
+              for any m in (1..#entry) : (
+                @entry[m] >= s.raw_data_offset and
+                @entry[m]+!entry[m] <= s.raw_data_offset+s.raw_data_size and
+                uint8(@entry[m]+2) == uint8(@entry[m]+!entry[m]-31)+2 and
+                s.virtual_address+@entry[m]-s.raw_data_offset+!entry[m]-33+
+                  int32(@entry[m]+!entry[m]-37) ==
+                  pe.import_rva("kernel32.dll", "FlushInstructionCache") and
+                s.virtual_address+@entry[m]-s.raw_data_offset+!entry[m]+
+                  int32(@entry[m]+!entry[m]-4) ==
+                  pe.import_rva("kernel32.dll", "CreateThread")
+              )
+            )
+        }
