@@ -1,0 +1,129 @@
+# A page or link address is joined behind a value from a variable, then the
+# page navigates. Proxies, gateways and sign-in pages do this too. A prefix
+# written as a string literal is left out: the code then says where it goes.
+defaults:
+  platforms: [unix, windows]
+  for: [javascript, typescript]
+  crit: notable
+  conf: 0.9
+
+traits:
+  # Matches the join itself wherever it sits in a longer expression, so a
+  # trailing parameter or an intermediate variable does not hide it.
+  - id: href-joined-behind-dynamic-value
+    desc: Joins an href behind a dynamic value
+    if:
+      type: tree-sitter
+      language: javascript
+      query: |
+        ((binary_expression
+          left: [(identifier) (member_expression) (subscript_expression)]
+          operator: "+"
+          right: (_) @self) @evidence
+          (#match? @self "^(encodeURIComponent\\()?[^()]{0,80}\\.href\\)?$"))
+        ((template_string . (template_substitution [(identifier) (member_expression) (subscript_expression)])
+          . (template_substitution (_) @self)) @evidence
+          (#match? @self "^(encodeURIComponent\\()?[^()]{0,80}\\.href\\)?$"))
+        ((call_expression
+          function: (member_expression property: (property_identifier) @method)
+          arguments: (arguments . (_) @self)) @evidence
+          (#eq? @method "concat")
+          (#match? @self "^(encodeURIComponent\\()?[^()]{0,80}\\.href\\)?$"))
+        ((call_expression
+          function: (member_expression
+            object: [(member_expression) (subscript_expression)]
+            property: (property_identifier) @method)
+          arguments: (arguments . (string) . (_) @self .)) @evidence
+          (#eq? @method "replace")
+          (#match? @self "^(encodeURIComponent\\()?[^()]{0,80}\\.href\\)?$"))
+
+  - id: page-url-set-as-query-parameter
+    desc: Puts page URL in a query parameter
+    if:
+      type: text
+      exclude_comments: true
+      regex: 'searchParams\.(set|append)\([^,;]{1,40},\s*((window|document)\.)?location\.href\s*\)'
+
+  # The prefix is one column of a table row (`links[i][1]`), so each matched
+  # site can be sent through a different host. A proxy has one prefix.
+  - id: page-url-table-row-prefix
+    desc: Prefixes page URL from table row
+    if:
+      type: tree-sitter
+      language: javascript
+      query: |
+        ((assignment_expression
+          left: (_) @sink
+          right: (binary_expression
+            left: (subscript_expression index: (number))
+            operator: "+"
+            right: (_) @self)) @evidence
+          (#match? @sink "^((window|document|self|top)\\.)?location(\\.href)?$")
+          (#match? @self "^(encodeURIComponent\\()?((window|document|self|top)\\.)?location\\.href\\)?$"))
+
+  # The write and the navigation sit in one block, so the saved value records
+  # this redirect. Sign-in pages save a return address the same way.
+  - id: page-navigation-beside-storage-write
+    desc: Writes browser storage and navigates together
+    conf: 0.85
+    if:
+      type: tree-sitter
+      language: javascript
+      query: |
+        ((statement_block
+          (expression_statement [
+            (call_expression function: (member_expression) @store)
+            (await_expression (call_expression function: (member_expression) @store))])
+          (expression_statement [
+            (assignment_expression left: (_) @sink)
+            (call_expression function: (member_expression) @sink)]) @evidence)
+          (#match? @store "(localStorage\\.setItem|storage\\.(local|sync)\\.set)$")
+          (#match? @sink "^((window|document|self|top)\\.)?location(\\.(href|assign|replace))?$"))
+        ((statement_block
+          (expression_statement [
+            (assignment_expression left: (_) @sink)
+            (call_expression function: (member_expression) @sink)]) @evidence
+          (expression_statement (call_expression function: (member_expression) @store)))
+          (#match? @store "(localStorage\\.setItem|storage\\.(local|sync)\\.set)$")
+          (#match? @sink "^((window|document|self|top)\\.)?location(\\.(href|assign|replace))?$"))
+        ((statement_block
+          (expression_statement (call_expression function: (member_expression) @store))
+          (expression_statement (call_expression
+            function: (_) @timer
+            arguments: (arguments . (_ body: (statement_block (expression_statement [
+              (assignment_expression left: (_) @sink)
+              (call_expression function: (member_expression) @sink)])))))) @evidence)
+          (#match? @timer "(^|\\.)setTimeout$")
+          (#match? @store "(localStorage\\.setItem|storage\\.(local|sync)\\.set)$")
+          (#match? @sink "^((window|document|self|top)\\.)?location(\\.(href|assign|replace))?$"))
+        ((sequence_expression
+          (call_expression function: (member_expression) @store)
+          [(assignment_expression left: (_) @sink)
+           (call_expression function: (member_expression) @sink)]) @evidence
+          (#match? @store "(localStorage\\.setItem|storage\\.(local|sync)\\.set)$")
+          (#match? @sink "^((window|document|self|top)\\.)?location(\\.(href|assign|replace))?$"))
+
+  - id: page-navigation-field-plus-variable
+    desc: Navigates to object field plus variable
+    crit: component
+    if:
+      type: tree-sitter
+      language: javascript
+      query: |
+        ((assignment_expression
+          left: (_) @sink
+          right: (binary_expression
+            left: [(member_expression) (subscript_expression)]
+            operator: "+"
+            right: (identifier))) @evidence
+          (#match? @sink "^((window|document|self|top)\\.)?location(\\.href)?$"))
+
+composite_rules:
+  - id: page-url-aliased-dynamic-prefix
+    desc: Navigates to saved page URL behind prefix
+    crit: notable
+    conf: 0.8
+    near_lines: 24
+    all:
+      - id: page-navigation-field-plus-variable
+      - id: micro-behaviors/communications/url/navigation-http::browser-page-url-href-rhs-read

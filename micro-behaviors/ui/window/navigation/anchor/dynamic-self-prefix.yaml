@@ -1,0 +1,80 @@
+# A link's destination is swapped and later put back, so the page looks
+# unchanged except during the click. Link trackers do this to count clicks.
+defaults:
+  platforms: [unix, windows]
+  for: [javascript, typescript]
+  crit: notable
+  conf: 0.9
+
+traits:
+  # Cleaners and gateways also keep the old value, for a tooltip or an undo.
+  - id: link-href-saved-then-replaced
+    desc: Saves link destination before replacing it
+    if:
+      type: tree-sitter
+      language: javascript
+      query: |
+        ((statement_block
+          (_ (variable_declarator value: (member_expression object: (_) @link property: (property_identifier) @prop)))
+          (expression_statement [
+            (assignment_expression
+              left: (member_expression object: (_) @self property: (property_identifier) @prop2))
+            (sequence_expression (assignment_expression
+              left: (member_expression object: (_) @self property: (property_identifier) @prop2)))]) @evidence)
+          (#eq? @prop "href") (#eq? @prop2 "href") (#eq? @link @self))
+        ((statement_block
+          (_ (variable_declarator value: (member_expression object: (_) @link property: (property_identifier) @prop)))
+          (expression_statement (call_expression
+            function: (member_expression object: (_) @self property: (property_identifier) @method)
+            arguments: (arguments . (string (string_fragment) @name)))) @evidence)
+          (#eq? @prop "href") (#eq? @method "setAttribute") (#eq? @name "href") (#eq? @link @self))
+
+  - id: link-href-set-from-variable
+    desc: Sets link destination from plain variable
+    crit: component
+    if:
+      type: tree-sitter
+      language: javascript
+      query: |
+        ((assignment_expression
+          left: (member_expression object: (_) @link property: (property_identifier) @prop)
+          right: (identifier)) @evidence
+          (#eq? @prop "href") (#not-match? @link "location$"))
+        ((call_expression
+          function: (member_expression property: (property_identifier) @method)
+          arguments: (arguments . (string (string_fragment) @name) . (identifier) .)) @evidence
+          (#eq? @method "setAttribute") (#eq? @name "href"))
+
+  # The joined value is what the link receives, not merely something nearby.
+  - id: link-href-set-behind-dynamic-prefix
+    desc: Sets link destination behind dynamic prefix
+    if:
+      type: tree-sitter
+      language: javascript
+      query: |
+        ((assignment_expression
+          left: (member_expression object: (_) @link property: (property_identifier) @prop)
+          right: [
+            (binary_expression left: [(identifier) (member_expression) (subscript_expression)] operator: "+")
+            (binary_expression left: (binary_expression left: [(identifier) (member_expression) (subscript_expression)] operator: "+"))
+            (binary_expression left: (binary_expression left: (binary_expression left: [(identifier) (member_expression) (subscript_expression)] operator: "+")))
+            (template_string . (template_substitution [(identifier) (member_expression) (subscript_expression)]) . (template_substitution))]) @evidence
+          (#eq? @prop "href") (#not-match? @link "location$"))
+        ((call_expression
+          function: (member_expression property: (property_identifier) @method)
+          arguments: (arguments . (string (string_fragment) @name) . [
+            (binary_expression left: [(identifier) (member_expression) (subscript_expression)] operator: "+")
+            (binary_expression left: (binary_expression left: [(identifier) (member_expression) (subscript_expression)] operator: "+"))
+            (template_string . (template_substitution [(identifier) (member_expression) (subscript_expression)]) . (template_substitution))])) @evidence
+          (#eq? @method "setAttribute") (#eq? @name "href"))
+
+composite_rules:
+  - id: link-href-swapped-and-restored
+    desc: Swaps link destination and restores it
+    crit: notable
+    conf: 0.9
+    near_lines: 12
+    near_bytes: 800
+    all:
+      - id: link-href-saved-then-replaced
+      - id: link-href-set-from-variable

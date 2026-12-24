@@ -1,62 +1,99 @@
-# Extension content scripts receiving a server-defined navigation and link table.
+# Extensions that send page visits or link clicks through a host picked by a
+# downloaded table, usually to claim affiliate commission. "Calculator" 0.0.64
+# (sha256:0a8cabbbe924) did this from an all-site content script, limited each
+# site to one redirect every few days, and put links back after the click.
+#
+# Library proxies and mail gateways also prefix URLs. They do it every time and
+# in the open, so the wider rules require one of the two hiding steps: waiting
+# hours between redirects, or restoring the link.
 defaults:
-  for: [javascript]
+  for: [javascript, typescript]
   platforms: [unix, windows]
-
-traits:
-  - id: remote-link-table-field
-    desc: Extension response supplies link table
-    crit: notable
-    if:
-      type: text
-      regex: 'response\.defaultLinks\b'
-
-  - id: remote-match-field
-    desc: Extension response supplies match pattern
-    crit: notable
-    if:
-      type: text
-      regex: 'response\.defaultMatches\b'
-
-  - id: prefix-current-page-url
-    desc: Prefixes current page URL
-    crit: notable
-    if:
-      type: text
-      regex: 'window\.location\.href\s*=\s*\w+\[\w+\]\[\d+\]\s*\+\s*window\.location\.href'
-
-  - id: prefix-link-href
-    desc: Prefixes a link destination
-    crit: notable
-    if:
-      type: text
-      regex: '\.href\s*=\s*\w+\[\w+\]\[\d+\]\s*\+\s*\w+\[\w+\]\.href'
-
-  - id: response-link-list-field
-    desc: Extension response supplies link list
-    crit: notable
-    if:
-      type: text
-      regex: 'response\[["'']al["'']\]'
+  attack: T1185
 
 composite_rules:
-  - id: extension-remote-table-navigation
-    desc: Extension redirects matching pages through a supplied URL prefix
-    crit: hostile
-    attack: T1185
+  # The navigation that records itself is also the one that uses the prefix.
+  - id: page-redirect-through-prefix
+    desc: Records and makes a prefixed redirect
+    crit: notable
+    near_lines: 8
+    near_bytes: 700
     all:
-      - id: remote-link-table-field
-      - id: remote-match-field
-      - id: prefix-current-page-url
-      - id: micro-behaviors/communications/ipc/extension-message::chrome-runtime-send-message
+      - id: micro-behaviors/ui/window/navigation/location::page-navigation-beside-storage-write
+    any:
+      - id: micro-behaviors/ui/window/navigation/location::href-joined-behind-dynamic-value
+      - id: micro-behaviors/ui/window/navigation/location::page-url-aliased-dynamic-prefix
+      - id: micro-behaviors/ui/window/navigation/location::page-url-set-as-query-parameter
+
+  - id: redirect-waits-hours
+    desc: Waits hours using a stored time
+    crit: notable
+    any:
+      - id: micro-behaviors/time/timing/check::js-stored-stamp-hours-gate
+      - id: micro-behaviors/time/timing/check::js-stores-expiry-hours-ahead
+
+  - id: link-swapped-through-prefix
+    desc: Swaps link through prefix, then restores it
+    crit: notable
+    near_lines: 12
+    near_bytes: 800
+    all:
+      - id: micro-behaviors/ui/window/navigation/anchor::link-href-swapped-and-restored
+      - id: micro-behaviors/ui/window/navigation/anchor::link-href-set-behind-dynamic-prefix
+
+  - id: extension-supplied-value
+    desc: Reads value held by extension
+    crit: notable
+    any:
+      - id: micro-behaviors/communications/ipc/extension-message::webextension-runtime-send-message
+      - id: micro-behaviors/data/db/read/key-value::chrome-storage-local-get
+
+  # Different prefixes for different sites, chosen by a supplied pattern.
+  - id: extension-remote-table-navigation
+    desc: Redirects matching pages through table-supplied prefix
+    crit: hostile
+    all:
+      - id: micro-behaviors/ui/window/navigation/location::page-url-table-row-prefix
+      - id: micro-behaviors/data/string/search/regex::regexp-compiled-from-object-field
+      - id: extension-supplied-value
+
+  # A session check also reads a stored time before sending the page to a
+  # sign-in host. Only a throttle records the redirect as it makes it.
+  - id: extension-throttled-page-prefix
+    desc: Redirects page through prefix, then waits hours
+    crit: suspicious
+    all:
+      - id: page-redirect-through-prefix
+      - id: redirect-waits-hours
+      - id: extension-supplied-value
 
   - id: extension-remote-table-link-rewrite
-    desc: Extension rewrites clicked links using supplied destinations
+    desc: Reroutes links but keeps original destination
     crit: suspicious
-    attack: T1185
     all:
-      - id: prefix-link-href
-      - id: response-link-list-field
-      - id: micro-behaviors/ui/window/click::found-element-click-listener
-      - id: micro-behaviors/communications/ipc/extension-message::chrome-runtime-send-message
-      - id: micro-behaviors/data/collection/dom::query-selector-all-call
+      - id: link-swapped-through-prefix
+      - id: extension-supplied-value
+
+  # The remote table is fetched by the background script and used by the
+  # content script, so the evidence spans archive members.
+  - id: extension-remote-throttled-page-hijack
+    desc: All-site script reroutes visits using downloaded prefixes
+    crit: hostile
+    conf: 0.93
+    scope: archive
+    for: [crx, xpi, zip, chrome-manifest, javascript, typescript]
+    all:
+      - id: metadata/permission/host/broad-access::broad-content-script-matches
+      - id: micro-behaviors/communications/http/request/json::fetch-call-near-json-parse
+      - id: extension-throttled-page-prefix
+
+  - id: extension-remote-link-swap-hijack
+    desc: All-site script swaps links using downloaded prefixes
+    crit: hostile
+    conf: 0.93
+    scope: archive
+    for: [crx, xpi, zip, chrome-manifest, javascript, typescript]
+    all:
+      - id: metadata/permission/host/broad-access::broad-content-script-matches
+      - id: micro-behaviors/communications/http/request/json::fetch-call-near-json-parse
+      - id: extension-remote-table-link-rewrite
