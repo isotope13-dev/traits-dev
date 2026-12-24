@@ -5,6 +5,7 @@ defaults:
   for: [shell]
   attack: T1548.001
 traits:
+  # Silencing a command with 2>/dev/null wraps it in a redirected_statement.
   - id: root-owned-hidden-temp-shell-install
     desc: Installs hidden root-owned setuid shell
     crit: hostile
@@ -14,12 +15,18 @@ traits:
       language: shell
       query: |
         ((_
-          (command name: (command_name) @copy
-            . argument: (_) @source . argument: (_) @destination .) .
-          (command name: (command_name) @chown
-            . argument: (_) @owner . argument: (_) @owned .) .
-          (command name: (command_name) @chmod
-            . argument: (_) @mode . argument: (_) @modified .))
+          [(command name: (command_name) @copy
+             . argument: (_) @source . argument: (_) @destination .)
+           (redirected_statement body: (command name: (command_name) @copy
+             . argument: (_) @source . argument: (_) @destination .))] .
+          [(command name: (command_name) @chown
+             . argument: (_) @owner . argument: (_) @owned .)
+           (redirected_statement body: (command name: (command_name) @chown
+             . argument: (_) @owner . argument: (_) @owned .))] .
+          [(command name: (command_name) @chmod
+             . argument: (_) @mode . argument: (_) @modified .)
+           (redirected_statement body: (command name: (command_name) @chmod
+             . argument: (_) @mode . argument: (_) @modified .))])
           (#match? @copy "^(/(usr/)?bin/)?cp$")
           (#match? @source "^[\"']?/(usr/)?bin/(sh|bash|dash|ksh|zsh)[\"']?$")
           (#match? @destination "^[\"']?/((var/)?tmp|dev/shm)/\\.")
@@ -47,3 +54,21 @@ traits:
           (#match? @mode "^(-m|--mode=)?([ua]?\\+s|0?[4567][0-7]{3})$")
           (#match? @source "^[\"']?/(usr/)?bin/(sh|bash|dash|ksh|zsh)[\"']?$")
           (#match? @destination "^[\"']?/((var/)?tmp|dev/shm)/\\."))
+
+composite_rules:
+  # `&&` chains nest their commands, and chown is optional when root runs the
+  # copy, so the sibling query above misses both. Two hidden-temp operands of
+  # these commands within one short span carry the same claim.
+  - id: hidden-temp-shell-copy-setuid-mode
+    desc: Shell copied to hidden temp beside setuid chmod there
+    crit: hostile
+    conf: 0.96
+    near_bytes: 256
+    all:
+      - id: micro-behaviors/fs/file/copy/command::cp-system-shell-to-hidden-temp
+      - id: micro-behaviors/fs/chmod/executable/dangerous::chmod-setuid-hidden-temp
+    unless:
+      - id: root-owned-hidden-temp-shell-install
+      # Guarded container fixture, exempt from suid-shell-copy as well.
+      - id: well-known/tool/detection/spoor::spoor-container-plant-fixture
+      - id: metadata/catalog/pattern-rules/rule-format::cleave-trait-definition-file
