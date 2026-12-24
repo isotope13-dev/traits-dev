@@ -3,6 +3,49 @@ defaults:
   for: [powershell, batch]
   attack: T1083,T1070.004
 
+traits:
+  # Directory listing. A probe walks candidate directories. Recursive file
+  # traversal is common housekeeping, so the composite also needs the
+  # probe-file name below before a traversal counts.
+  - id: powershell-get-childitem-directory-switch
+    desc: PowerShell lists directories with Get-ChildItem
+    crit: component
+    conf: 0.85
+    if:
+      type: text
+      exclude_comments: true
+      regex: '(?i)\bGet-ChildItem\b[^|\r\n;{}]{0,150}\s-Directory\b'
+
+  # Writing a new file: the probe creates a throwaway file in each directory.
+  - id: powershell-new-item-file-write
+    desc: PowerShell creates files via New-Item/Out-File
+    crit: component
+    conf: 0.85
+    if:
+      type: text
+      exclude_comments: true
+      regex: '(?i)\bNew-Item\b[^|\r\n;{}]{0,150}-ItemType\s+File\b|\bOut-File\b'
+
+  - id: powershell-dotnet-file-delete
+    desc: PowerShell deletes a file via .NET File.Delete
+    crit: component
+    conf: 0.85
+    if:
+      type: text
+      exclude_comments: true
+      regex: '(?i)\[(System\.)?IO\.File\]::\s*Delete\s*\('
+
+  # A probe names its throwaway file for the test (write-test, probe.txt).
+  # Cache, log, and package files carry their own names.
+  - id: powershell-probe-file-name
+    desc: PowerShell names a probe or test file
+    crit: component
+    conf: 0.85
+    if:
+      type: text
+      exclude_comments: true
+      regex: '(?i)\bprobe\b|\b[wpa][a-z]{0,8}[-_]?(test|check)\b'
+
 composite_rules:
   - id: powershell-directory-enumeration-clue
     desc: PowerShell enumerates subdirectories
@@ -10,6 +53,7 @@ composite_rules:
     conf: 0.9
     any:
       - id: micro-behaviors/fs/directory/readdir/language::powershell-dotnet-get-directories
+      - id: powershell-get-childitem-directory-switch
       - id: micro-behaviors/fs/directory/traverse::powershell-recursive-child-item
 
   - id: powershell-file-write-probe-clue
@@ -20,6 +64,7 @@ composite_rules:
       - id: micro-behaviors/fs/write/file/full/string::write-all-text
       - id: micro-behaviors/fs/write/file/full/string::variable-static-write-all-text
       - id: micro-behaviors/fs/write/file/full/string::powershell-set-content-call
+      - id: powershell-new-item-file-write
 
   - id: powershell-file-delete-probe-clue
     desc: PowerShell deletes target file
@@ -28,16 +73,21 @@ composite_rules:
     any:
       - id: micro-behaviors/fs/delete/file/command::powershell-force-remove-variable-path
       - id: micro-behaviors/fs/delete/command::powershell-remove-item-command
+      - id: powershell-dotnet-file-delete
 
   - id: powershell-writable-directory-probe
     desc: PowerShell probes directories by writing and deleting
     crit: suspicious
     conf: 0.94
-    near_bytes: 512
+    # The directory listing, the throwaway-file write, and its delete must
+    # fall in one short block. A byte window also joined unrelated cleanup
+    # and cache code, so the write must carry a test-style file name.
+    near_lines: 8
     all:
       - id: powershell-directory-enumeration-clue
       - id: powershell-file-write-probe-clue
       - id: powershell-file-delete-probe-clue
+      - id: powershell-probe-file-name
     # Pester test files create and remove fixture files under test directories;
     # that is test setup, not a probe of the host's directories.
     unless:
