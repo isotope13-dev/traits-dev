@@ -1,6 +1,7 @@
 # FiveM cheat menus call game natives by resolving the client's own script
-# handler through its mangled export name, and ask for a loaded bypass.
-# ATT&CK: T1106 (Native API)
+# handler through its mangled export name, and neutralize the client's
+# anti-cheat module or the server's anti-cheat resources before they run Lua.
+# ATT&CK: T1106 (Native API), T1562.001 (Disable or Modify Tools)
 defaults:
   for: [c, cpp, pe, dll]
   platforms: [windows]
@@ -17,12 +18,85 @@ traits:
       type: text
       substr: '?GetNativeHandler@scrEngine@rage@@'
 
+  # The Cfx script host exports its own lookup under another class name.
+  - id: fivem-script-engine-handler-name
+    desc: Cfx script-engine native lookup export name
+    crit: notable
+    if:
+      type: text
+      substr: 'GetNativeHandler@ScriptEngine@fx'
+
+  - id: fivem-packet-send-export-name
+    desc: Cfx network library packet-send export name
+    crit: notable
+    if:
+      type: text
+      regex: 'Send(Unr|R)eliablePacket@NetLibrary@@'
+
   - id: cheat-bypass-not-loaded-message
     desc: Cheat asks for an unloaded bypass
     crit: notable
     if:
       type: text
       substr: 'Bypass Not Loaded'
+
+  - id: cheat-bypass-failed-message
+    desc: Status text reports a failed bypass
+    crit: notable
+    if:
+      type: text
+      substr: 'bypass did not work'
+      case_insensitive: true
+
+  - id: syscall-stub-neutralization-status
+    desc: Status text reports neutralized syscall stubs
+    crit: notable
+    if:
+      type: text
+      regex: 'SSN pool neutralization|NeuterKillSyscall'
+
+  # adhesive.dll is the FiveM client's own anti-cheat module.
+  - id: fivem-anticheat-module-name
+    desc: FiveM client anti-cheat module name
+    crit: notable
+    if:
+      type: text
+      word: 'adhesive.dll'
+
+  - id: waveshield-anticheat-name
+    desc: WaveShield FiveM server anti-cheat name
+    crit: notable
+    if:
+      type: text
+      word: 'WaveShield'
+
+  - id: electronac-anticheat-name
+    desc: ElectronAC FiveM server anti-cheat name
+    crit: notable
+    if:
+      type: text
+      word: 'ElectronAC'
+
+  - id: ec-ac-anticheat-name
+    desc: EC_AC FiveM server anti-cheat name
+    crit: notable
+    if:
+      type: text
+      word: 'EC_AC'
+
+  - id: fivem-server-crash-result-text
+    desc: Text describes FiveM server failure outcome
+    crit: notable
+    if:
+      type: text
+      regex: 'FXServer (abort|AV|OOM)'
+
+  - id: fivem-player-crash-result-text
+    desc: Text describes crashing nearby game clients
+    crit: notable
+    if:
+      type: text
+      regex: 'C2C crash|[Nn]earby clients crash'
 
 composite_rules:
   - id: fivem-cheat-native-invoker
@@ -31,3 +105,39 @@ composite_rules:
     all:
       - id: fivem-native-handler-mangled-name
       - id: cheat-bypass-not-loaded-message
+
+  # The client ships the module and never reports bypassing it.
+  - id: fivem-client-anticheat-bypass
+    desc: FiveM cheat neutralizes the client anti-cheat module
+    crit: hostile
+    attack: T1562.001
+    all:
+      - id: fivem-anticheat-module-name
+    any:
+      - id: cheat-bypass-failed-message
+      - id: cheat-bypass-not-loaded-message
+      - id: syscall-stub-neutralization-status
+
+  # Either result alone could sit in a server's own diagnostics. Together with
+  # the client's packet-send export they describe attacks sent to others.
+  - id: fivem-remote-crash-sender
+    desc: FiveM client tool sends crash packets to servers and players
+    crit: hostile
+    attack: T1499.004
+    all:
+      - id: fivem-packet-send-export-name
+      - id: fivem-server-crash-result-text
+      - id: fivem-player-crash-result-text
+
+  - id: fivem-server-anticheat-targeting
+    desc: Native FiveM tool names several server anti-cheat resources
+    crit: suspicious
+    conf: 0.9
+    attack: T1518.001
+    needs: 2
+    all:
+      - id: fivem-script-engine-handler-name
+    any:
+      - id: waveshield-anticheat-name
+      - id: electronac-anticheat-name
+      - id: ec-ac-anticheat-name
