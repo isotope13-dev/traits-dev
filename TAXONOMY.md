@@ -862,16 +862,20 @@ alternatives span classes.
   supports `trojanized`. Concealment tailored to package inspection supports
   `hidden-payload`. Deceptive naming or provenance supports `impersonation`. A
   package hook that steals credentials still has credential theft as its result.
-- Under `supply-chain/impersonation/registry/publish`, use `listed-name` and
-  `listed-release` for exact threat-listed release coordinates, `campaign` for
+- Under `supply-chain/impersonation/registry/publish`, use `listed-scoped-name`,
+  `listed-unscoped-name`, and `listed-release` for exact threat-listed release coordinates, `campaign` for
   coordinated spam or reward-farming evidence, `custody` for registry ownership and removal
   history, `install-canary` for disclosed harmless install probes,
   `metadata-snapshot` for registry snapshot observations, `placeholder` for
   metadata-only packages, and `removed` when removal is paired with a retained
   hook. A name and affected version identify a listed release, not the
   package's behavior.
-  `listed-name` holds advisory-listed package-name evidence from a loose manifest
-  (`package.json` name, PKG-INFO name). `listed-archive-name` holds the name
+  `listed-scoped-name` holds advisory-listed npm scoped names (`@scope/name`,
+  exact or regex) from a loose manifest. `listed-unscoped-name` holds every other
+  loose-manifest name (bare npm names, PKG-INFO names, NuGet nuspec ids). Both
+  split the former 93-rule `listed-name` leaf, which exceeded its budget, and
+  they sit beside it at depth 5 because a child of `listed-name` would be depth 6.
+  `listed-archive-name` holds the name
   inside a package archive (npm tarball member, `.nupkg`, wheel distribution, and
   the sklern wheel/sdist composite). A package with both a loose and an archived
   name carries one rule in each leaf. `listed-release` holds version evidence and loose-manifest composites requiring affected
