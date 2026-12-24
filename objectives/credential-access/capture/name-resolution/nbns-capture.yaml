@@ -1,0 +1,87 @@
+defaults:
+  for: [powershell]
+  platforms: [windows]
+  conf: 0.97
+  attack: T1557.001
+
+traits:
+  - id: ps-llmnr-multicast-group
+    desc: LLMNR multicast group address 224.0.0.252
+    crit: notable
+    conf: 0.8
+    if:
+      type: text
+      substr: "224.0.0.252"
+  - id: ps-llmnr-udp-port
+    desc: LLMNR UDP port 5355 endpoint
+    crit: notable
+    conf: 0.75
+    if:
+      type: text
+      word: "5355"
+  # Responder-style reply: send buffer, its length, then the remote endpoint.
+  - id: ps-udp-datagram-reply
+    desc: UDP reply sends buffer, length and endpoint
+    crit: notable
+    conf: 0.8
+    if:
+      type: text
+      regex: '\.Send\(\s*\$\w+\s*,\s*\$\w+\.Length\s*,\s*\$\w+\s*\)'
+  - id: ps-ntlm-challenge-401-header
+    desc: HTTP 401 response offers an NTLM challenge
+    crit: notable
+    conf: 0.85
+    if:
+      type: text
+      regex: 'WWW-Authenticate.{0,8}NTLM'
+  - id: ps-ntlm-authorization-header-read
+    desc: Reads the Authorization header for NTLM tokens
+    crit: notable
+    conf: 0.85
+    if:
+      type: text
+      regex: 'Headers\[.{0,3}Authorization.{0,3}\]'
+
+composite_rules:
+  # LLMNR listener on 5355 joined to the link-local multicast group, within a
+  # few lines of each other.
+  - id: ps-llmnr-responder-socket
+    desc: Binds the LLMNR multicast responder socket
+    crit: notable
+    conf: 0.85
+    near_lines: 8
+    all:
+      - id: ps-llmnr-multicast-group
+      - id: ps-llmnr-udp-port
+
+  # A responder that answers name queries, serves 401 NTLM challenges and reads
+  # the returned Authorization header is an NTLM capture server.
+  - id: ps-llmnr-ntlm-capture-responder
+    desc: LLMNR responder answers and captures NTLM over HTTP 401
+    crit: hostile
+    conf: 0.95
+    all:
+      - id: ps-llmnr-responder-socket
+      - id: ps-udp-datagram-reply
+      - id: ps-ntlm-challenge-401-header
+      - id: ps-ntlm-authorization-header-read
+
+  # Separate the redirection from the already-detected hash formatting.
+  # Requires response construction, delivery, and credential capture roles.
+  - id: powershell-nbns-poisoning-ntlm-capture
+    desc: Spoofed NBNS answers accompany NetNTLM credential capture
+    crit: hostile
+    all:
+      - id: micro-behaviors/data/serialize/binary::powershell-nbns-answer-address
+      - id: micro-behaviors/communications/socket/send/datagram::powershell-nbns-answer-send
+      - id: objectives/credential-access/capture/network::powershell-netntlmv2-capture
+
+  # LLMNR twin of the NBNS rule: forged multicast-name answers that steer the
+  # victim's authentication to the spoofer, paired with NetNTLM hash capture.
+  - id: powershell-llmnr-poisoning-ntlm-capture
+    desc: Spoofed LLMNR answers accompany NetNTLM credential capture
+    crit: hostile
+    all:
+      - id: micro-behaviors/data/serialize/binary::powershell-llmnr-answer-address
+      - id: micro-behaviors/communications/socket/send/datagram::powershell-llmnr-answer-send
+      - id: objectives/credential-access/capture/network::powershell-netntlmv2-capture
