@@ -329,6 +329,31 @@ traits:
       type: value
       path: jobs.*.if
       regex: 'workflow_run\.event\s*==\s*[''"]push[''"][\s\S]{0,160}head_branch\s*==\s*.*default_branch'
+  # Fork exclusion for workflow_run: the triggering run's head repository is
+  # this repository, so its branch came from a collaborator with write access,
+  # not an outside contributor's fork. Other OR arms are not interpreted, so
+  # the sole-job composite below limits the file-wide reading.
+  # Split into baseline helpers so each regex stays under the 90-byte cap.
+  # The composite below joins them: the test must share a job condition with
+  # either no OR/negation at all, or only a leading workflow_dispatch OR arm.
+  - id: workflow-run-same-repository-test
+    desc: Job compares workflow_run head repository
+    crit: baseline
+    for: [github-actions]
+    if:
+      type: value
+      path: jobs.*.if
+      regex: 'workflow_run\.head_repository\.full_name\s*==\s*github\.repository'
+  # Whole job condition is pipe- and bang-free, or opens with a
+  # workflow_dispatch arm followed by such a condition.
+  - id: workflow-run-job-or-free-arm
+    desc: Job condition has no OR or negation
+    crit: baseline
+    for: [github-actions]
+    if:
+      type: value
+      path: jobs.*.if
+      regex: '^(github\.event_name\s*==\s*[''"]workflow_dispatch[''"]\s*\|\|\s*)?[^|!]{1,400}$'
 
   - id: workflow-run-only-main-branch
     desc: Chained trigger only accepts main branch
@@ -450,3 +475,21 @@ composite_rules:
     all:
       - id: workflow-run-only-main-branch
       - id: single-job-push-conjunction-gate
+
+  # The job gate is file-wide in a trait's unless, so it counts only when the
+  # workflow has one job. A multi-job file keeps its findings.
+  - id: workflow-run-same-repository-job-gate
+    desc: Job requires workflow_run head is this repo
+    crit: notable
+    for: [github-actions]
+    all:
+      - id: workflow-run-job-or-free-arm
+      - id: workflow-run-same-repository-test
+  - id: single-job-same-repository-workflow-run
+    desc: Sole workflow job excludes forked workflow_run heads
+    crit: notable
+    for: [github-actions]
+    scope: file
+    all:
+      - id: sole-workflow-job
+      - id: workflow-run-same-repository-job-gate
