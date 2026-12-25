@@ -6,6 +6,66 @@ defaults:
   for: [php]
   attack: T1556,T1505.003
 
+traits:
+  # Empty stored hashes are a login bypass when verification otherwise uses
+  # password_verify. Rejecting a blank password or hash stays out: those
+  # checks sit in a different statement and return false.
+  - id: php-or-null-or-empty-hash
+    desc: Treats null or empty hash as success
+    crit: notable
+    conf: 0.9
+    if:
+      type: text
+      regex: 'password_verify\s*\([^)]{0,80}\)[^;]{0,220}\|\|\s*(is_null|empty)\s*\('
+
+  - id: php-or-blank-hash-literal
+    desc: Treats blank hash string as success
+    crit: notable
+    conf: 0.9
+    if:
+      type: text
+      regex: 'password_verify\s*\([^)]{0,80}\)[^;]{0,240}\|\|\s*\$\w+\s*===?\s*[''"][''"]'
+
+  - id: php-or-null-hash-compare
+    desc: Treats null hash compare as success
+    crit: notable
+    conf: 0.9
+    if:
+      type: text
+      regex: 'password_verify\s*\([^)]{0,80}\)[^;]{0,240}\|\|\s*\$\w+\s*===?\s*null'
+
+  - id: php-empty-hash-returns-true
+    desc: Empty stored hash returns login success
+    crit: notable
+    conf: 0.88
+    if:
+      type: text
+      regex: 'if\s*\(\s*(empty|is_null)\s*\(\s*\$\w+\s*\)\s*\)\s*\{?\s*return\s+true'
+
+  - id: php-blank-hash-returns-true
+    desc: Blank stored hash returns login success
+    crit: notable
+    conf: 0.88
+    if:
+      type: text
+      regex: 'if\s*\(\s*\$\w+\s*===?\s*([''"][''"]|null)\s*\)\s*\{?\s*return\s+true'
+
+  - id: php-dual-password-verify
+    desc: Two password_verify checks joined by OR
+    crit: notable
+    conf: 0.9
+    if:
+      type: text
+      regex: 'password_verify\s*\([^)]{0,80}\)\s*\|\|\s*password_verify\s*\('
+
+  - id: php-bcrypt-hash-literal
+    desc: PHP source embeds a bcrypt hash
+    crit: notable
+    conf: 0.92
+    if:
+      type: text
+      regex: '\$2[aby]\$\d{2}\$[A-Za-z0-9./]{53}'
+
 composite_rules:
   # Session impersonation creates no durable account: authentication bypass,
   # rather than credential acquisition or account persistence. Required APIs
@@ -41,3 +101,27 @@ composite_rules:
       - id: micro-behaviors/os/security/auth/session::wordpress-auth-session-setup
     unless:
       - id: well-known/lib/web/server/wordpress-core::wordpress-phpunit-test-case
+
+  - id: php-empty-hash-login-bypass
+    desc: Password check succeeds when the stored hash is empty
+    crit: hostile
+    conf: 0.97
+    near_bytes: 500
+    all:
+      - id: micro-behaviors/crypto/kdf/password::password-verify
+    any:
+      - id: php-or-null-or-empty-hash
+      - id: php-or-blank-hash-literal
+      - id: php-or-null-hash-compare
+      - id: php-empty-hash-returns-true
+      - id: php-blank-hash-returns-true
+
+  - id: php-hardcoded-bcrypt-master-password
+    desc: Hardcoded bcrypt hash is an alternate login secret
+    crit: hostile
+    conf: 0.96
+    near_bytes: 400
+    all:
+      - id: php-dual-password-verify
+      - id: php-bcrypt-hash-literal
+      - id: micro-behaviors/crypto/kdf/password::password-verify
