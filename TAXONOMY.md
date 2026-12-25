@@ -341,6 +341,11 @@ ICE policy stays under `communications/proxy/turn`. Protocol families such as `c
   descriptors, coordination, and interpreters. Choose the result when a command
   invokes another facility. A command that reads repository history is revision
   control even when a subprocess runs it.
+- `process/deploy/content-command` requires a launch, shell, or evaluator call
+  whose text the program computed, read from a file, or digested. The value has
+  no literal at the call. Literal source text for a child interpreter stays in
+  `interpreter-command`. A path that is digested and then started belongs in
+  `process/deploy/file-exec/hashed-file`; the path runs, not its text.
 - Unresolved clone flags belong in `os/syscall/clone`. A bare `execve`
   symbol is a reference to replacement. Describe how the rule recognizes it.
 - Windows Script Host has a home under `process/interpreter/wsh`. Handing source
@@ -830,6 +835,12 @@ alternatives span classes.
   analysis. Choose the environment probed or the check performed. A VM artifact
   can distinguish a VM probe. A sandbox score or an exit conditioned on that
   score has a different home.
+- `execution/trigger/file-marker` covers content or a path that decides whether
+  code runs. A digest comparison beside a release download verifies a file. The
+  same comparison qualifies here when the digested bytes become the code, or
+  when a file from a shared temporary directory is started. A record that a
+  program hides in its own messages belongs under
+  `anti-static/obfuscation/config`.
 - [anti-static](objectives/anti-static/) obstructs recovery of code or data. An
   unpacking mechanism or deliberate obfuscation can support the claim. High
   entropy is a measurement. A stock packer stub can identify how the artifact

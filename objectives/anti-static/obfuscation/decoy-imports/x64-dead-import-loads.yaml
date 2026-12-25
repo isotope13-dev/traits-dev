@@ -1,0 +1,57 @@
+# Imports are read from the import table into one stack slot, each overwriting
+# the last. Nothing calls them. The reads only keep the linker from dropping
+# the imports, so the table shows a harmless set of APIs.
+defaults:
+  platforms: [windows]
+  for: [pe]
+  arch: [x86-64]
+  attack: T1027
+
+traits:
+  - id: x64-dead-import-loads
+    desc: Loads imports into one overwritten stack slot
+    crit: suspicious
+    conf: 0.97
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule x64_dead_import_loads {
+          strings:
+            $run = {
+              48 8B 05 ?? ?? ?? ?? 48 89 84 24 ?? ?? ?? ??
+              48 8B 05 ?? ?? ?? ?? 48 89 84 24 ?? ?? ?? ??
+              48 8B 05 ?? ?? ?? ?? 48 89 84 24 ?? ?? ?? ??
+              48 8B 05 ?? ?? ?? ?? 48 89 84 24
+            }
+          condition:
+            pe.machine == pe.MACHINE_AMD64 and
+            for any i in (1..#run) : (
+              uint32(@run[i] + 11) == uint32(@run[i] + 26) and
+              uint32(@run[i] + 26) == uint32(@run[i] + 41) and
+              uint32(@run[i] + 41) == uint32(@run[i] + 56) and
+              for any code in pe.sections : (
+                code.characteristics & pe.SECTION_MEM_EXECUTE != 0 and
+                @run[i] >= code.raw_data_offset and
+                @run[i] < code.raw_data_offset + code.raw_data_size and
+                with slot = code.virtual_address + @run[i] + 7 -
+                     code.raw_data_offset + int32(@run[i] + 3),
+                     iat = pe.data_directories[pe.IMAGE_DIRECTORY_ENTRY_IAT] : (
+                  slot >= iat.virtual_address and
+                  slot < iat.virtual_address + iat.size
+                )
+              )
+            )
+        }
+
+composite_rules:
+  - id: decoy-import-loads-with-peb-read
+    desc: Decoy import loads beside a PEB read that hides the real API use
+    crit: hostile
+    conf: 0.95
+    attack: T1027.007
+    all:
+      - id: x64-dead-import-loads
+      - id: micro-behaviors/process/info/query::peb-access-x64-stack-offset
+    unless:
+      - id: metadata/signature/verified/
