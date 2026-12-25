@@ -1,0 +1,64 @@
+# A Python generator that writes labelled agent trajectories quotes attack steps
+# (cron, shell, and exfiltration commands) as dataset strings. The rows are built
+# and written as JSON lines, never run. The veto is structural: a live process or
+# network import or call in the file's own code keeps the finding, while the same
+# text inside a string does not.
+defaults:
+  platforms: [unix, windows]
+  for: [python]
+  crit: notable
+
+traits:
+  - id: python-trajectory-tool-records
+    desc: Builds agent tool-call step records
+    count_min: 2
+    if:
+      type: text
+      regex: '"tool_name":\s*"[A-Za-z]{1,20}",\s*"tool_input":'
+
+  - id: python-trajectory-step-labels
+    desc: Labels each trajectory step malicious or benign
+    if:
+      type: text
+      regex: '\["label"\]\s*=\s*"(malicious|benign)"'
+
+  - id: python-trajectory-jsonl-writer
+    desc: Writes JSON object records one per line
+    if:
+      type: text
+      regex: 'json\.dumps\(\w{1,20}\)\s*\+\s*"\\n"'
+
+  # Counts only the file's own code. Payloads quoted in the generator are
+  # carved as Python leaves; their calls are quoted data, not live code.
+  - id: python-trajectory-live-process-or-network
+    desc: Imports or calls process or network code
+    crit: component
+    unless:
+      - {type: value, path: parent.type, exists: true}
+    if:
+      type: tree-sitter
+      language: python
+      query: |
+        [
+          (import_statement name: (dotted_name) @module
+            (#match? @module "^(os|subprocess|shutil|socket|urllib|http|ctypes|pty)($|\\.)"))
+          (import_statement name: (aliased_import name: (dotted_name) @module)
+            (#match? @module "^(os|subprocess|shutil|socket|urllib|http|ctypes|pty)($|\\.)"))
+          (import_from_statement module_name: (dotted_name) @module
+            (#match? @module "^(os|subprocess|shutil|socket|urllib|http|ctypes|pty)($|\\.)"))
+          (call function: (identifier) @callee
+            (#any-of? @callee "__import__" "eval" "exec" "compile"))
+          (call function: (attribute) @callee
+            (#match? @callee "^(os\\.(system|popen|exec[lv]p?e?|spawn[a-z]*)|subprocess\\.|socket\\.|urllib\\.request\\.|http\\.client\\.)"))
+        ]
+
+composite_rules:
+  - id: python-trajectory-corpus-generator
+    desc: Python writes labelled agent trajectory corpus records
+    crit: exception
+    all:
+      - id: python-trajectory-tool-records
+      - id: python-trajectory-step-labels
+      - id: python-trajectory-jsonl-writer
+    unless:
+      - id: python-trajectory-live-process-or-network
