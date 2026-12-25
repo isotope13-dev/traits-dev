@@ -1,0 +1,92 @@
+# Scripts that hand-synthesize a fake raster image header/container (PNG
+# signature + chunks, GIF87a/GIF89a, or JFIF) around serialized or Base64 data
+# and upload it as an image Blob or multipart file so exfiltration blends into
+# ordinary asset or avatar upload traffic. Real client-side image uploads pass
+# File/Canvas/OffscreenCanvas blobs rather than concatenating raw header strings
+# around encoded JSON.
+defaults:
+  platforms: [unix, windows]
+  for: [javascript, typescript, html]
+  attack: T1001.003
+
+traits:
+  - id: png-ancillary-text-chunk-literal
+    desc: References PNG ancillary text chunk marker
+    crit: component
+    conf: 0.88
+    if:
+      type: text
+      exclude_comments: true
+      regex: '["''](tEXt|zTXt|iTXt)["'']'
+
+  - id: gif-or-jfif-header-literal
+    desc: References GIF87a, GIF89a, or JFIF magic string
+    crit: notable
+    conf: 0.88
+    if:
+      type: text
+      exclude_comments: true
+      regex: '["'']GIF8[79]a|\\x4a\\x46\\x49\\x46|["'']JFIF'
+
+  - id: png-or-gif-blob-type-option
+    desc: Constructs Blob with PNG or GIF type
+    crit: notable
+    conf: 0.88
+    if:
+      type: text
+      exclude_comments: true
+      regex: 'new\s+(Blob|File)\s*\([^\n]{1,140}type\s*:\s*["'']image/(png|gif)["'']'
+
+  - id: jpeg-or-webp-blob-type-option
+    desc: Constructs Blob with JPEG or WebP type
+    crit: notable
+    conf: 0.88
+    if:
+      type: text
+      exclude_comments: true
+      regex: 'new\s+(Blob|File)\s*\([^\n]{1,140}type\s*:\s*["'']image/(jpe?g|webp)["'']'
+
+composite_rules:
+  - id: raster-image-blob-type-option
+    desc: Constructs Blob with raster image MIME type
+    crit: notable
+    conf: 0.88
+    any:
+      - id: png-or-gif-blob-type-option
+      - id: jpeg-or-webp-blob-type-option
+
+  - id: synthetic-raster-carrier-header
+    desc: References raster image signature or chunk markers
+    crit: notable
+    conf: 0.9
+    any:
+      - id: micro-behaviors/data/format/media/raster::png-signature-chunk-walker
+      - id: micro-behaviors/data/format/media/raster::png-signature-literal
+      - id: gif-or-jfif-header-literal
+
+  - id: synthetic-image-blob-encoded-json
+    desc: Wraps Base64 or JSON data in a synthetic image Blob
+    crit: suspicious
+    conf: 0.93
+    near_bytes: 600
+    all:
+      - id: synthetic-raster-carrier-header
+      - id: raster-image-blob-type-option
+      - id: micro-behaviors/data/serialize/json/call::json-stringify-text-call
+      - id: micro-behaviors/data/encode/base64/primitive::btoa-symbol
+
+  - id: synthetic-png-chunk-encoded-upload
+    for: [javascript, typescript]
+    desc: Uploads Base64 JSON disguised inside synthetic raster image data
+    crit: hostile
+    conf: 0.96
+    attack: T1001.003,T1041
+    mbc: B0030
+    near_bytes: 900
+    all:
+      - id: synthetic-image-blob-encoded-json
+    any:
+      - id: png-ancillary-text-chunk-literal
+      - id: micro-behaviors/communications/http/form::form-data-append
+      - id: micro-behaviors/communications/http/post/call::js-post-channel-request
+    needs: 1
