@@ -1,0 +1,156 @@
+# Host or user identity collected in Python, encoded (Base64 or hex), and sent
+# directly in an outgoing HTTP request URL, query, or body via value flow.
+defaults:
+  platforms: [unix, windows]
+  for: [python]
+  attack: T1041,T1082
+  mbc: E1041
+
+traits:
+  - id: python-urlopen-encoded-hostname-flow
+    desc: urlopen argument carries encoded hostname
+    crit: component
+    if:
+      type: symbol
+      kind: call
+      regex: '^(urllib\.request\.)?(urlopen|Request)$'
+      arg:
+        from:
+          call: '^(socket\.(gethostname|getfqdn)|platform\.node)$'
+          through:
+            - call: '\.(encode|decode|strip|lower|hex)$'
+              receiver: true
+            - call: '^(base64\.)?(urlsafe_|standard_)?[ab][0-9]{2}encode$'
+              arguments: [0]
+            - call: '^(binascii\.hexlify|urllib\.parse\.(quote_plus|quote|urlencode))$'
+              arguments: [0]
+            - call: '^(json\.dumps|str|repr)$'
+              arguments: [0]
+
+  - id: python-httpclient-encoded-hostname-flow
+    desc: http.client request carries encoded hostname
+    crit: component
+    if:
+      type: symbol
+      kind: call
+      regex: '(^|\.)request$'
+      receiver:
+        from:
+          call: '^http\.client\.HTTPS?Connection$'
+      arg:
+        from:
+          call: '^(socket\.(gethostname|getfqdn)|platform\.node)$'
+          through:
+            - call: '\.(encode|decode|strip|lower|hex)$'
+              receiver: true
+            - call: '^(base64\.)?(urlsafe_|standard_)?[ab][0-9]{2}encode$'
+              arguments: [0]
+            - call: '^(binascii\.hexlify|urllib\.parse\.(quote_plus|quote|urlencode))$'
+              arguments: [0]
+            - call: '^(json\.dumps|str|repr)$'
+              arguments: [0]
+
+  - id: python-requests-encoded-hostname-flow
+    desc: requests or httpx carries encoded hostname
+    crit: component
+    if:
+      type: symbol
+      kind: call
+      regex: '^(requests|httpx)\.(get|post|put|request)$'
+      arg:
+        from:
+          call: '^(socket\.(gethostname|getfqdn)|platform\.node)$'
+          through:
+            - call: '\.(encode|decode|strip|lower|hex)$'
+              receiver: true
+            - call: '^(base64\.)?(urlsafe_|standard_)?[ab][0-9]{2}encode$'
+              arguments: [0]
+            - call: '^(binascii\.hexlify|urllib\.parse\.(quote_plus|quote|urlencode))$'
+              arguments: [0]
+            - call: '^(json\.dumps|str|repr)$'
+              arguments: [0]
+
+  # Base64 near a hostname request may encode something else, so these prove the
+  # hostname itself enters the encoder.
+  - id: python-hostname-encoder-argument
+    desc: Base64 or hex encoder receives hostname
+    crit: component
+    if:
+      type: symbol
+      kind: call
+      regex: '^((base64\.)?(urlsafe_|standard_)?[ab][0-9]{2}encode|(binascii\.)?hexlify)$'
+      arg:
+        from:
+          call: '^(socket\.(gethostname|getfqdn)|platform\.node)$'
+          through:
+            - call: '\.(encode|strip|lower)$'
+              receiver: true
+            - call: '^(json\.dumps|str|repr)$'
+              arguments: [0]
+
+  - id: python-hostname-hex-receiver
+    desc: Hex conversion of hostname bytes
+    crit: component
+    if:
+      type: symbol
+      kind: call
+      regex: '\.hex$'
+      receiver:
+        from:
+          call: '^(socket\.(gethostname|getfqdn)|platform\.node)$'
+          through:
+            - call: '\.(encode|strip|lower)$'
+              receiver: true
+            - call: '^(json\.dumps|str|repr)$'
+              arguments: [0]
+
+composite_rules:
+  - id: python-http-encoded-hostname-flow
+    desc: Python HTTP request carries Base64- or hex-encoded hostname
+    crit: notable
+    conf: 0.94
+    near_lines: 20
+    all:
+      - id: python-http-hostname-flow-any
+    any:
+      - id: python-hostname-encoder-argument
+      - id: python-hostname-hex-receiver
+
+  - id: python-http-hostname-flow-any
+    desc: Python HTTP request receives hostname value flow
+    crit: component
+    any:
+      - id: python-urlopen-encoded-hostname-flow
+      - id: python-httpclient-encoded-hostname-flow
+      - id: python-requests-encoded-hostname-flow
+
+  # Sending an encoded hostname alongside user or platform identity in a single
+  # import-time or helper-triggered beacon is a host-user identity report.
+  - id: python-encoded-host-user-query-beacon
+    desc: Python sends Base64- or hex-encoded host and user profile over HTTP
+    crit: suspicious
+    conf: 0.94
+    near_lines: 25
+    all:
+      - id: python-http-encoded-hostname-flow
+    any:
+      - id: micro-behaviors/os/env/user-info::python-user-identity-env-reference
+      - id: micro-behaviors/process/identity/query/principal::python-current-username
+    unless:
+      - id: metadata/package/testing/presence/harness/aggregate::verified-python-test-file
+      - id: metadata/package/documentation/security-testing/review::defensive-review-documentation
+      - id: metadata/parent
+
+  - id: python-import-time-encoded-host-user-query
+    desc: Import-time Python sends encoded host and user identity over HTTP
+    crit: hostile
+    conf: 0.96
+    scope: file
+    all:
+      - id: python-encoded-host-user-query-beacon
+    any:
+      - id: micro-behaviors/data/control-flow/module-exec::module-level-side-effect-call
+      - id: micro-behaviors/data/control-flow/module-exec::module-level-execution
+      - id: micro-behaviors/process/lifecycle/auto-exec::module-calls-urlopen-helper
+    unless:
+      - id: metadata/build/pip::root-setup-py

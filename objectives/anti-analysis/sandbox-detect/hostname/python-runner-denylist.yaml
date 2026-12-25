@@ -1,0 +1,138 @@
+# Hostname and home-directory prefix blocklists used to skip CI runners,
+# containers, and analysis sandboxes, as well as package-builder carve-outs
+# (piwheels, pip-wheel-*) that let wheel builds succeed while gating sandboxes.
+defaults:
+  platforms: [unix, windows]
+  for: [python]
+  attack: T1497.001
+  mbc: B0007
+
+traits:
+  - id: python-sandbox-marker-literal
+    desc: String literal names sandbox
+    crit: component
+    if:
+      type: literal
+      kind: string
+      case_insensitive: true
+      exact: sandbox
+
+  - id: python-runner-marker-literal
+    desc: String literal names runner
+    crit: component
+    if:
+      type: literal
+      kind: string
+      case_insensitive: true
+      exact: runner
+
+  - id: python-vm-marker-literal
+    desc: String literal names vm
+    crit: component
+    if:
+      type: text
+      exclude_comments: true
+      # The quotes keep this two-letter marker a whole string.
+      regex: '["''][Vv][Mm]["'']'
+
+  - id: python-ci-prefix-literal
+    desc: String literal names ci- prefix
+    crit: component
+    if:
+      type: literal
+      kind: string
+      case_insensitive: true
+      exact: ci-
+
+  - id: python-runner-or-sandbox-home-literal
+    desc: String literal names runner or sandbox home
+    crit: notable
+    conf: 0.92
+    if:
+      type: literal
+      kind: string
+      regex: '^(/home/|/Users/|C:\\Users\\)(runner|sandbox|cuckoo|analyst)([/\\]|$)'
+
+  - id: python-wheel-builder-path-check
+    desc: Checks paths for pip wheel builder
+    crit: notable
+    conf: 0.94
+    if:
+      type: text
+      exclude_comments: true
+      regex: '(["'']piwheels["'']\s+in\s+|(basename|getcwd)\b[^\n]{0,60}["'']pip-wheel-["''])'
+
+  - id: python-hostname-prefix-comparison
+    desc: Tests hostname variable for a marker
+    crit: component
+    if:
+      type: text
+      exclude_comments: true
+      regex: '\b(h|hn|node|host(_?name)?)(\.lower\(\))?\.(startswith|find)\('
+
+  - id: python-hostname-membership-comparison
+    desc: Tests marker membership in hostname
+    crit: component
+    if:
+      type: text
+      exclude_comments: true
+      regex: '\bin\s+(h|hn|node|host(_?name)?)\b'
+
+  - id: python-direct-hostname-comparison
+    desc: Tests hostname call result directly
+    crit: component
+    if:
+      type: text
+      exclude_comments: true
+      regex: '(gethostname|\.node)\(\)(\.lower\(\))?\.startswith\('
+
+composite_rules:
+  - id: python-hostname-comparison-any
+    desc: Compares hostname with a marker
+    crit: component
+    any:
+      - id: python-hostname-prefix-comparison
+      - id: python-hostname-membership-comparison
+      - id: python-direct-hostname-comparison
+
+  - id: python-sandbox-runner-hostname-tuple
+    desc: Clustered sandbox, runner, and container hostname markers
+    crit: notable
+    conf: 0.92
+    near_bytes: 120
+    all:
+      - id: python-sandbox-marker-literal
+    any:
+      - id: micro-behaviors/fs/proc/container::runtime-engine-keywords--docker
+      - id: python-runner-marker-literal
+      - id: python-vm-marker-literal
+      - id: python-ci-prefix-literal
+    needs: 2
+
+  - id: python-hostname-runner-sandbox-denylist
+    desc: Compares local hostname against sandbox and CI runner prefixes
+    crit: suspicious
+    conf: 0.95
+    near_lines: 6
+    all:
+      - id: python-sandbox-runner-hostname-tuple
+      - id: python-hostname-comparison-any
+    any:
+      - id: micro-behaviors/os/sysinfo/hostname/query::python-socket-gethostname
+      - id: micro-behaviors/os/sysinfo/platform/host::platform-node
+      - id: micro-behaviors/os/sysinfo/hostname/query::python-os-uname-nodename
+    unless:
+      - id: metadata/package/testing/presence/harness/aggregate::verified-python-test-file
+      - id: metadata/parent
+
+  - id: python-sandbox-home-directory-gate
+    desc: Checks expanded user home directory for sandbox or CI runner paths
+    crit: suspicious
+    conf: 0.94
+    near_lines: 6
+    all:
+      - id: micro-behaviors/fs/path/user-directory::python-expanduser-tilde
+      - id: python-runner-or-sandbox-home-literal
+    unless:
+      - id: metadata/package/testing/presence/harness/aggregate::verified-python-test-file
+      - id: metadata/parent
