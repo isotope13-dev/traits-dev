@@ -1,25 +1,62 @@
 defaults:
   platforms: [unix, windows]
   for: [elf, macho, pe]
-  crit: suspicious
+  crit: notable
   conf: 0.95
+  attack: T1219
+
 traits:
   - id: remote-agent-process-and-filesystem-rpc
     desc: Remote agent exposes process and filesystem RPC
     if:
       type: text
       substr: host_fs_write_
+
   - id: remote-agent-shell-rpc-interface
     desc: Remote agent exposes interactive shell RPC
     if:
       type: raw
       regex: 'Platypus/internal/agent/.{0,60}(shell|exec)'
 
+  - id: remote-agent-wasm-host-exec-bridge
+    desc: WASM plugin host exposes process execution
+    if:
+      type: text
+      substr: host_process_spawn
+
+  - id: remote-agent-wasm-host-net-bridge
+    desc: WASM plugin host exposes network listeners
+    if:
+      type: text
+      substr: host_net_listen
+
+  - id: remote-agent-embedded-install-bundle
+    desc: Agent embeds pre-baked pinst_ install bundle
+    for: [elf, macho, pe, shell, go]
+    if:
+      type: text
+      regex: '\bpinst_eyJ[A-Za-z0-9_-]{80,}\b'
+
 composite_rules:
-  # Platypus is a reverse-shell session manager; its agent dials home and
-  # offers shell, process and filesystem RPC. With the self-healing,
-  # timestomping persistence kit compiled in (its selfpersist module), the
-  # build is an implant.
+  # Stock Platypus agent is a dual-use remote management client that requires an
+  # operator-supplied server address and enrollment token at runtime. Together,
+  # its interactive shell RPC, filesystem RPC, and WASM host bridges expose full
+  # remote host control — worth flagging as a suspicious capability on an
+  # endpoint without convicting unconfigured stock binaries as hostile.
+  - id: platypus-remote-control-agent-surface
+    desc: Remote agent combines shell RPC, filesystem RPC, and WASM host execution
+    crit: suspicious
+    conf: 0.96
+    attack: T1219,T1059
+    all:
+      - id: remote-agent-process-and-filesystem-rpc
+    any:
+      - id: remote-agent-shell-rpc-interface
+      - id: remote-agent-wasm-host-exec-bridge
+      - id: remote-agent-wasm-host-net-bridge
+
+  # With the self-healing, timestomping persistence kit compiled in
+  # (its selfpersist module), the build is an implant.
   - id: platypus-shell-agent-self-healing-persistence
     desc: Platypus shell agent with self-healing persistence
     crit: hostile
@@ -30,3 +67,21 @@ composite_rules:
       - id: remote-agent-shell-rpc-interface
       - id: remote-agent-process-and-filesystem-rpc
       - id: objectives/persistence/system/watchdog::agent-self-persistence-watchdog-reference
+
+  # Pre-baking a `pinst_` install bundle (server endpoint, PAT, and Noise key)
+  # turns the dual-use agent or dropper script into a zero-argument implant
+  # pre-wired to an operator C2 server.
+  - id: platypus-prearmed-install-bundle-agent
+    desc: Platypus agent or bootstrap embeds a pre-armed pinst_ enrollment bundle
+    crit: hostile
+    conf: 0.97
+    for: [elf, macho, pe, shell, go]
+    attack: T1219,T1071.001
+    all:
+      - id: remote-agent-embedded-install-bundle
+      - id: well-known/dual-use/remote-admin/platypus::platypus-agent-env-config
+    any:
+      - id: platypus-remote-control-agent-surface
+      - id: well-known/dual-use/remote-admin/platypus::platypus-v2-agent
+      - id: well-known/dual-use/remote-admin/platypus::platypus-agent-enroll-endpoint
+      - id: micro-behaviors/process/create/
