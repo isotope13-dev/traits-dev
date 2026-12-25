@@ -1,0 +1,60 @@
+defaults:
+  platforms: [unix, windows]
+  for: [python]
+  attack: T1498.001
+  mbc: B0042
+
+# Worker threads that open TCP connections and write raw HTTP GET requests in
+# a loop. Each leg is an ordinary client building block: a request line, a
+# socket write, a connect and a thread. Together they describe a request
+# engine that keeps sending after each response, which is the flood shape.
+# A single fetch, a scanner banner grab and a load-test script each keep
+# fewer legs, so the composite stays notable on its own.
+traits:
+  # A GET request line, written as one literal or assembled by concatenation.
+  - id: raw-get-request-line
+    desc: Raw HTTP GET request line in source
+    crit: notable
+    conf: 0.85
+    if:
+      type: text
+      regex: '(?i)\bGET\s+(\S+\s+HTTP/[0-9]|["'']\s*\+[^\n]{0,60}HTTP/1\.[01])'
+
+  # A URL query value filled with a random token on each request.
+  - id: cache-busted-query-random
+    desc: Random token fills a URL query value
+    crit: notable
+    conf: 0.85
+    if:
+      type: text
+      regex: '(?i)[?&]\w{1,12}=\{?random|[?&]\w{1,12}=["'']\s*\+\s*(str\()?random'
+
+composite_rules:
+  - id: python-raw-get-socket-flood
+    desc: Python threads send raw HTTP GET requests over sockets in a loop
+    crit: notable
+    conf: 0.9
+    scope: file
+    near_lines: 60
+    all:
+      - id: micro-behaviors/communications/socket/send/stream::python-send-or-sendall-call
+      - id: micro-behaviors/process/thread/create::python-thread-create
+      - id: raw-get-request-line
+    any:
+      - id: micro-behaviors/communications/socket/connect/attempt::socket-create-connection-call
+      - id: micro-behaviors/communications/socket/connect/attempt::socket-connect-method
+    needs: 1
+
+  # Thread workers repeatedly calling a client library with a random query.
+  - id: python-library-get-thread-flood
+    desc: Python threads repeatedly fetch a random-query URL with a client
+    crit: notable
+    conf: 0.85
+    scope: file
+    near_lines: 60
+    all:
+      - id: micro-behaviors/process/thread/create::python-thread-create
+      - id: cache-busted-query-random
+    any:
+      - id: micro-behaviors/communications/http/client/exchange::urllib-urlopen-call
+      - id: micro-behaviors/communications/http/get/library-call::requests-get
