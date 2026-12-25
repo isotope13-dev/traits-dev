@@ -86,6 +86,20 @@ traits:
       exclude_comments: true
       regex: 'randomBytes\(\s*(Math\.max\(\s*0\s*,\s*)?(\d{2,4}|\w+)\s*-\s*\w+\.length'
 
+  # Web Crypto fills a certificate buffer after a fixed DER prefix, for example
+  # new Uint8Array(n), then getRandomValues(buf.subarray(2)). Random fill alone
+  # is ordinary key generation. The composites below require it near the
+  # chain literal, and the chain literal must be a certificate array.
+  - id: whatsapp-certificate-random-fill
+    desc: Fills certificate with Web Crypto random bytes
+    crit: component
+    conf: 0.9
+    attack: none
+    if:
+      type: text
+      exclude_comments: true
+      regex: 'getRandomValues\(\s*\w+(\.subarray\(\s*\d{1,3}\s*\))?\s*\)'
+
   - id: whatsapp-random-proof-signature
     desc: Builds a proof signature from random bytes
     crit: notable
@@ -388,6 +402,58 @@ composite_rules:
     unless:
       - id: whatsapp-warned-placeholder-verification
 
+  # Web Crypto variant of the forged chain: the certificate buffer is filled
+  # by getRandomValues in a helper, and the chain literal names those buffers.
+  # Worked example: nuiisweety-baileys 0.2.1 lib/Utils/rich-message-utils.js
+  # botMetadataCertificate, botMetadataSignature and wrapToBotForwardedMessage.
+  - id: whatsapp-webcrypto-certificate-chain
+    desc: Builds a certificate chain from Web Crypto random bytes
+    crit: notable
+    conf: 0.94
+    attack: none
+    scope: file
+    near_lines: 24
+    all:
+      - id: whatsapp-certificate-chain-array-open
+    any:
+      - id: whatsapp-certificate-random-fill
+
+  - id: whatsapp-webcrypto-verification-proofs
+    desc: Constructs bot proof material with Web Crypto random bytes
+    crit: suspicious
+    conf: 0.95
+    attack: none
+    scope: file
+    near_lines: 24
+    all:
+      - id: whatsapp-webcrypto-certificate-chain
+      - id: micro-behaviors/communications/messaging/whatsapp/message::whatsapp-bot-verification-proofs
+    unless:
+      - id: whatsapp-warned-placeholder-verification
+
+  # Either the helper form (verificationMetadata: Make...Verification()) or the
+  # object literal that carries proofs. Both name the proof field the platform
+  # checks; neither proves that the proof was forged without the random legs.
+  - id: whatsapp-generated-verification-source
+    desc: Sets verification metadata from a helper or proof literal
+    crit: notable
+    attack: none
+    scope: file
+    any:
+      - id: whatsapp-generated-verification-metadata
+      - id: micro-behaviors/communications/messaging/whatsapp/message::whatsapp-bot-verification-proofs
+
+  # Either the forwarded AI-bot stamp or the Meta AI forward origin: the
+  # attribution the recipient renders on the message.
+  - id: whatsapp-bot-attribution-stamp
+    desc: Stamps message as forwarded from the AI assistant
+    crit: notable
+    attack: none
+    scope: file
+    any:
+      - id: micro-behaviors/communications/messaging/whatsapp/message::whatsapp-forwarded-ai-bot-attribution
+      - id: micro-behaviors/communications/messaging/whatsapp/message::whatsapp-forwarded-meta-ai-origin-stamp
+
   # The output fields must be near one another; file-wide co-occurrence alone
   # can combine unrelated builders. Forward attribution may be optional.
   # Worked example: zeusync-baileys 0.1.29 lib/cjs/Utils/message-builder.js
@@ -399,8 +465,11 @@ composite_rules:
     attack: T1656
     scope: file
     all:
-      - id: whatsapp-randombytes-verification-proofs
       - id: whatsapp-ai-attribution-generated-verification
+    any:
+      - id: whatsapp-randombytes-verification-proofs
+      - id: whatsapp-webcrypto-verification-proofs
+    needs: 1
 
   - id: whatsapp-ai-attribution-generated-verification
     desc: AI-bot attribution near generated verification metadata
@@ -409,8 +478,8 @@ composite_rules:
     scope: file
     near_lines: 75
     all:
-      - id: whatsapp-generated-verification-metadata
-      - id: micro-behaviors/communications/messaging/whatsapp/message::whatsapp-forwarded-ai-bot-attribution
+      - id: whatsapp-generated-verification-source
+      - id: whatsapp-bot-attribution-stamp
 
   # The caller never set `ai`. sendMessage assigns content.ai = true for
   # ordinary text or media, then the same function emits biz_bot="1". The
