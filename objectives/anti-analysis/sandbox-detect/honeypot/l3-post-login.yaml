@@ -1,0 +1,63 @@
+# Post-login L3 honeypot detection sequence (e.g. ARTEX-ymh): reads
+# /proc/meminfo repeatedly to spot static emulation, checks recent filesystem
+# timestamps, lists processes, and verifies outbound egress callbacks.
+defaults:
+  platforms: [unix]
+  for: [shell, python, go]
+  attack: T1497.001
+  mbc: B0013
+
+traits:
+  - id: repeated-proc-meminfo-read
+    desc: Reads /proc/meminfo multiple times
+    crit: notable
+    conf: 0.9
+    for: [shell, python, go, c]
+    count_min: 2
+    if:
+      type: text
+      exclude_comments: true
+      substr: /proc/meminfo
+
+  - id: recent-mtime-root-find
+    desc: Searches root filesystem for recent mtimes
+    crit: notable
+    conf: 0.91
+    for: [shell, python, go, c]
+    if:
+      type: text
+      exclude_comments: true
+      regex: 'find\s+/\s+[^\r\n]{0,40}-mtime\s+-0\.[0-9]'
+
+  - id: ps-aux-or-egress-command
+    desc: Process listing or HTTP egress probe command
+    crit: component
+    conf: 0.85
+    if:
+      type: text
+      exclude_comments: true
+      regex: '\b(ps\s+aux|curl\s+-[a-zA-Z0-9\s-]{1,24}|wget\s+-[a-zA-Z0-9\s-]{1,24})'
+
+composite_rules:
+  - id: post-login-honeypot-l3-probe
+    desc: Post-login L3 honeypot check via /proc/meminfo and mtime
+    crit: suspicious
+    conf: 0.95
+    all:
+      - id: repeated-proc-meminfo-read
+      - id: recent-mtime-root-find
+    any:
+      - id: micro-behaviors/communications/http/curl/command::curl-command-remote-url
+      - id: micro-behaviors/communications/http/request/client/call::http-request-operation
+      - id: micro-behaviors/process/enumerate/shell::ps-aux
+      - id: ps-aux-or-egress-command
+
+  - id: l3-egress-honeypot-evasion
+    desc: Multi-layer honeypot evasion combining static banners and L3 checks
+    crit: hostile
+    conf: 0.97
+    all:
+      - id: post-login-honeypot-l3-probe
+    any:
+      - id: multi-family-honeypot-default-banners
+      - id: multi-family-honeypot-fingerprint-check
