@@ -1,0 +1,75 @@
+# Remote command tasking envelopes that verify cryptographic signatures on
+# server-issued commands, reject replayed command IDs, execute them through a
+# local shell, and return captured output and exit status.
+defaults:
+  platforms: [unix, windows, android]
+  for: [elf, macho, pe, c, cpp, go, rust]
+  crit: notable
+  conf: 0.92
+  attack: T1059
+
+traits:
+  - id: verified-server-command-log
+    desc: Verified server command execution log
+    if:
+      type: text
+      regex: 'Verified command from server:\s*(%s|\{\})'
+
+  - id: command-signature-reject-log
+    desc: Ignores command on failed signature check
+    if:
+      type: text
+      case_insensitive: true
+      regex: 'signature verification failed,\s*ignoring command'
+
+  - id: command-signature-reject-reply
+    desc: Rejects command on failed signature check
+    if:
+      type: text
+      case_insensitive: true
+      regex: 'rejected:\s*signature verification failed'
+
+  - id: replayed-command-id-reject
+    desc: Rejects replayed duplicate command ID
+    if:
+      type: text
+      regex: '(?i)(Replayed duplicate command id|rejected:\s*replayed command)'
+
+  - id: command-output-exit-reply-log
+    desc: Reports command output size and exit code
+    if:
+      type: text
+      regex: 'Result sent \(%(z?u|d) bytes output,\s*exit=%d\)'
+
+composite_rules:
+  - id: command-signature-reject-message
+    desc: Rejects unsigned or invalid command signature
+    any:
+      - id: command-signature-reject-log
+      - id: command-signature-reject-reply
+
+  - id: signed-command-task-verification
+    desc: Verifies signed server commands with replay protection
+    crit: suspicious
+    conf: 0.95
+    any:
+      - id: verified-server-command-log
+      - id: command-signature-reject-message
+      - id: replayed-command-id-reject
+      - id: command-output-exit-reply-log
+    needs: 2
+
+  - id: signed-remote-shell-tasking
+    desc: Executes cryptographically signed remote server commands via shell
+    crit: hostile
+    conf: 0.98
+    for: [elf, macho, pe]
+    all:
+      - id: signed-command-task-verification
+      - id: micro-behaviors/communications/socket/endpoint::outbound-network-transport
+    any:
+      - id: micro-behaviors/fs/path/application/interpreter::native-posix-shell-path
+      - id: micro-behaviors/fs/path/application/interpreter::bin-sh-path-reference
+      - id: micro-behaviors/process/replace::syscall-execve-elf
+    unless:
+      - id: metadata/signature/verified/
