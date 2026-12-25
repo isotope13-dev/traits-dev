@@ -1,0 +1,53 @@
+# Injected JavaScript timers that poll a page's runtime globals until target
+# application/game objects initialize, monkey-patch multiple methods with
+# `.apply(this, arguments)` wrappers, and serialize captured state records for
+# off-page exfiltration.
+defaults:
+  platforms: [unix, windows, android]
+  for: [javascript, typescript, html, dex, java, kotlin]
+  attack: T1185,T1041
+
+traits:
+  - id: interval-polled-hook-guard
+    desc: Clears polling interval once page hook attaches
+    crit: component
+    conf: 0.92
+    attack: none
+    if:
+      type: text
+      regex: 'clearInterval\s*\(\s*[A-Za-z_$][\w$]{0,40}\s*\)'
+
+  - id: multi-method-apply-wrappers
+    desc: Wraps multiple object methods via apply
+    crit: notable
+    conf: 0.95
+    count_min: 2
+    if:
+      type: text
+      regex: '\.\w{3,40}\s*=\s*function\s*\([^)]{0,32}\)\s*\{[\s\S]{0,400}?\.apply\(this,\s*arguments\)'
+
+composite_rules:
+  - id: polled-method-hook-json-capture
+    desc: Polls page globals to hook object methods and serialize state records
+    crit: suspicious
+    conf: 0.95
+    scope: file
+    near_bytes: 6000
+    all:
+      - id: interval-polled-hook-guard
+      - id: multi-method-apply-wrappers
+      - id: micro-behaviors/time/schedule/interval::interval-call-text
+      - id: micro-behaviors/data/serialize/json/call::json-stringify-text-call
+
+  - id: polled-method-hook-http-json-exfil
+    desc: Polls and hooks page methods to POST captured JSON state records
+    scope: file
+    crit: hostile
+    conf: 0.97
+    all:
+      - id: polled-method-hook-json-capture
+    any:
+      - id: objectives/impact/ui/manipulation/traffic/page-injection::injected-fetch-json-post-fragment
+      - id: objectives/impact/ui/manipulation/traffic/page-injection::injected-fetch-post-json-rev-fragment
+      - id: micro-behaviors/communications/http/request/json::non-loopback-json-post
+    needs: 1

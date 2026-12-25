@@ -1,0 +1,114 @@
+# Android WebViewClient.shouldInterceptRequest MITM HTML injection:
+# intercepts WebView navigation, fetches the upstream page body directly,
+# appends or injects JavaScript hooks/POST beacons, and returns a synthetic
+# text/html WebResourceResponse so the injected script runs inside the target
+# page's origin.
+defaults:
+  platforms: [android]
+  for: [dex, java, kotlin]
+  attack: T1185,T1411
+
+traits:
+  - id: text-html-mime-literal
+    desc: Literal text/html MIME type string
+    crit: component
+    conf: 0.85
+    attack: none
+    if:
+      type: text
+      substr: "text/html"
+
+  - id: injected-fetch-json-post-fragment
+    desc: Script fragment POSTs JSON.stringify via fetch
+    crit: notable
+    conf: 0.94
+    for: [dex, java, kotlin, javascript, typescript, html]
+    platforms: [android, unix, windows]
+    if:
+      type: text
+      regex: 'body\s*:\s*JSON\.stringify\([^)]{1,80}\)[\s\S]{0,160}method\s*:\s*["'']POST["'']'
+
+  - id: injected-fetch-post-json-rev-fragment
+    desc: Script fragment sends POST with JSON.stringify
+    crit: notable
+    conf: 0.94
+    for: [dex, java, kotlin, javascript, typescript, html]
+    platforms: [android, unix, windows]
+    if:
+      type: text
+      regex: 'method\s*:\s*["'']POST["'']\s*,[\s\S]{0,160}body\s*:\s*JSON\.stringify\('
+
+  - id: source-http-response-body-read
+    desc: Source reads HTTP response body text
+    crit: notable
+    conf: 0.9
+    for: [java, kotlin]
+    if:
+      type: text
+      regex: '\.\s*(body\(\)\s*\.\s*string|getInputStream)\s*\('
+
+composite_rules:
+  - id: dex-webview-intercept-upstream-rewrite
+    desc: DEX WebView intercepts request, fetches upstream body, and builds response
+    for: [dex]
+    crit: suspicious
+    conf: 0.95
+    near_bytes: 2048
+    all:
+      - id: micro-behaviors/ui/window/webview::dex-webview-intercept-request
+      - id: micro-behaviors/ui/window/webview::dex-web-resource-response-ctor
+    any:
+      - id: micro-behaviors/communications/http/request/client/call::dex-okhttp-response-body-string
+      - id: micro-behaviors/communications/http/request/client/call::dex-http-input-call
+
+  - id: source-webview-intercept-upstream-rewrite
+    desc: Source WebView intercepts request, reads upstream body, and builds response
+    for: [java, kotlin]
+    crit: suspicious
+    conf: 0.94
+    near_bytes: 4096
+    all:
+      - id: micro-behaviors/ui/window/webview::source-webview-intercept-request
+      - id: micro-behaviors/ui/window/webview::source-web-resource-response-ctor
+      - id: source-http-response-body-read
+
+  - id: android-webview-intercept-html-script-exfil
+    desc: Android WebView intercepts HTML responses to inject method-hooking POST script
+    crit: hostile
+    conf: 0.98
+    scope: file
+    all:
+      - id: text-html-mime-literal
+      - id: micro-behaviors/process/hook/interception/runtime::js-object-method-apply-wrapper
+    any:
+      - id: dex-webview-intercept-upstream-rewrite
+      - id: source-webview-intercept-upstream-rewrite
+    needs: 1
+
+  - id: dex-webview-intercept-json-post-rewrite
+    desc: DEX WebView intercepts HTML response and injects JSON POST script
+    for: [dex]
+    crit: suspicious
+    conf: 0.96
+    scope: file
+    all:
+      - id: text-html-mime-literal
+      - id: dex-webview-intercept-upstream-rewrite
+    any:
+      - id: injected-fetch-json-post-fragment
+      - id: injected-fetch-post-json-rev-fragment
+    needs: 1
+
+  - id: source-webview-intercept-json-post-rewrite
+    desc: Source WebView intercepts HTML response and injects JSON POST script
+    for: [java, kotlin]
+    crit: suspicious
+    conf: 0.96
+    scope: file
+    all:
+      - id: text-html-mime-literal
+      - id: source-webview-intercept-upstream-rewrite
+    any:
+      - id: injected-fetch-json-post-fragment
+      - id: injected-fetch-post-json-rev-fragment
+    needs: 1
