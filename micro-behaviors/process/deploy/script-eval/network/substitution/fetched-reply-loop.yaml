@@ -1,0 +1,114 @@
+# A loop body that runs each HTTP reply. The fetched variable itself must be the
+# command that eval or a fresh shell receives; fetched-variable.yaml beside this
+# file matches the same sinks by proximity only.
+defaults:
+  platforms: [unix]
+  for: [shell]
+  attack: T1071.001,T1059.004
+  mbc: B0030
+
+traits:
+  # Both statements share a loop body. A reply passed as data to a fixed
+  # `sh -c '...' _ "$reply"`, or a different variable run as a hook, fails.
+  - id: shell-loop-runs-fetched-reply
+    desc: Shell loop runs fetched reply as command
+    crit: suspicious
+    conf: 0.97
+    if:
+      type: tree-sitter
+      language: shell
+      query: |
+        ((do_group
+          (variable_assignment name: (variable_name) @task
+            value: (command_substitution
+              [
+                (command name: (command_name (word) @fetch))
+                (redirected_statement body: (command name: (command_name (word) @fetch)))
+                (pipeline . (command name: (command_name (word) @fetch)))
+              ]))
+          [
+            (command name: (command_name (word) @shell)
+              argument: (word) @mode . argument: [(_ (variable_name) @run) (string (_ (variable_name) @run))] @body)
+            (_ (command name: (command_name (word) @shell)
+              argument: (word) @mode . argument: [(_ (variable_name) @run) (string (_ (variable_name) @run))] @body))
+            (_ (_ (command name: (command_name (word) @shell)
+              argument: (word) @mode . argument: [(_ (variable_name) @run) (string (_ (variable_name) @run))] @body)))
+            (_ (_ (_ (command name: (command_name (word) @shell)
+              argument: (word) @mode . argument: [(_ (variable_name) @run) (string (_ (variable_name) @run))] @body))))
+          ]) @loop
+        (#match? @fetch "^(/(usr/)?bin/)?(curl|wget)$")
+        (#match? @shell "^(/(usr/)?bin/)?(sh|bash|dash|ksh|zsh)$")
+        (#eq? @mode "-c")
+        (#match? @body "^\"?\\$\\{?\\w+\\}?\"?$")
+        (#eq? @task @run))
+
+  - id: shell-loop-evals-fetched-reply
+    desc: Shell loop evals fetched reply
+    crit: suspicious
+    conf: 0.97
+    if:
+      type: tree-sitter
+      language: shell
+      query: |
+        ((do_group
+          (variable_assignment name: (variable_name) @task
+            value: (command_substitution
+              [
+                (command name: (command_name (word) @fetch))
+                (redirected_statement body: (command name: (command_name (word) @fetch)))
+                (pipeline . (command name: (command_name (word) @fetch)))
+              ]))
+          [
+            (command name: (command_name (word) @eval)
+              . argument: [(_ (variable_name) @run) (string (_ (variable_name) @run))] @body)
+            (_ (command name: (command_name (word) @eval)
+              . argument: [(_ (variable_name) @run) (string (_ (variable_name) @run))] @body))
+            (_ (_ (command name: (command_name (word) @eval)
+              . argument: [(_ (variable_name) @run) (string (_ (variable_name) @run))] @body)))
+            (_ (_ (_ (command name: (command_name (word) @eval)
+              . argument: [(_ (variable_name) @run) (string (_ (variable_name) @run))] @body))))
+          ]) @loop
+        (#match? @fetch "^(/(usr/)?bin/)?(curl|wget)$")
+        (#eq? @eval "eval")
+        (#match? @body "^\"?\\$\\{?\\w+\\}?\"?$")
+        (#eq? @task @run))
+
+  - id: shell-loop-pipes-fetched-reply
+    desc: Shell loop pipes fetched reply to shell
+    crit: suspicious
+    conf: 0.97
+    if:
+      type: tree-sitter
+      language: shell
+      query: |
+        ((do_group
+          (variable_assignment name: (variable_name) @task
+            value: (command_substitution
+              [
+                (command name: (command_name (word) @fetch))
+                (redirected_statement body: (command name: (command_name (word) @fetch)))
+              ]))
+          [
+            (pipeline . (command name: (command_name (word) @print)
+              argument: [(_ (variable_name) @run) (string (_ (variable_name) @run))] @body)
+              . (command name: (command_name (word) @shell) !argument))
+            (_ (pipeline . (command name: (command_name (word) @print)
+              argument: [(_ (variable_name) @run) (string (_ (variable_name) @run))] @body)
+              . (command name: (command_name (word) @shell) !argument)))
+          ]) @loop
+        (#match? @fetch "^(/(usr/)?bin/)?(curl|wget)$")
+        (#match? @print "^(echo|printf)$")
+        (#match? @shell "^(/(usr/)?bin/)?(sh|bash|dash|ksh|zsh)$")
+        (#match? @body "^\"?\\$\\{?\\w+\\}?\"?$")
+        (#eq? @task @run))
+
+composite_rules:
+  - id: shell-fetched-reply-command-loop
+    desc: Shell loop executes fetched replies
+    crit: component
+    conf: 0.97
+    any:
+      - id: shell-loop-runs-fetched-reply
+      - id: shell-loop-evals-fetched-reply
+      - id: shell-loop-pipes-fetched-reply
+      - id: micro-behaviors/process/deploy/script-eval/network/inline-command::shell-loop-pipes-fetch-to-shell
