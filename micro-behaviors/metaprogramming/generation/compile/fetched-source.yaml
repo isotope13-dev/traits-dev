@@ -1,0 +1,192 @@
+# Source text that arrives from a download call and becomes a compiler's
+# input. The argument's origin separates this from a build tool that compiles
+# a local file and also checks a version URL. The compiled output's activation
+# belongs to consumers.
+defaults:
+  platforms: [windows]
+  crit: notable
+  attack: T1027.004,T1105
+
+traits:
+  # C# flow facts lose locals and awaited values, so the variable name is
+  # bound here: the name assigned from the download is the compiler's input.
+  - id: csharp-compiles-download-variable
+    desc: C# compiles a variable holding a download
+    for: [csharp]
+    conf: 0.97
+    if:
+      type: yara
+      source: |
+        rule csharp_compiles_download_variable {
+          strings:
+            $get = /\b\w{1,40}\s?=\s?[^;]{0,160}\.(DownloadString|GetStringAsync|ReadAsStringAsync)\w{0,16}\s?\(/
+            $use = /\b(CompileAssemblyFromSource\s?\([^;,]{1,60},\s{0,20}(new[^;{]{0,20}\{\s?)?|(CSharpSyntaxTree\.ParseText|SyntaxFactory\.ParseSyntaxTree)\s?\(\s{0,20})\w{1,40}\b/
+          condition:
+            for any g in (1..#get) : (
+              for any u in (1..#use) : (
+                @get[g] < @use[u] and @use[u] - @get[g] < 4096 and
+                for any n in (1..40) : (
+                  (uint8(@get[g]+n) == 0x20 or uint8(@get[g]+n) == 0x3d) and
+                  (uint8(@use[u]+!use[u]-n-1) == 0x20 or uint8(@use[u]+!use[u]-n-1) == 0x28 or
+                   uint8(@use[u]+!use[u]-n-1) == 0x2c or uint8(@use[u]+!use[u]-n-1) == 0x7b) and
+                  for all p in (0..n-1) : (uint8(@get[g]+p) == uint8(@use[u]+!use[u]-n+p))
+                )
+              )
+            )
+        }
+
+  # The same chain with a decoding step between: downloaded bytes or Base64
+  # text pass through GetString into the variable the compiler reads.
+  - id: csharp-compiles-decoded-download-variable
+    desc: C# compiles decoded bytes from a download
+    for: [csharp]
+    conf: 0.97
+    if:
+      type: yara
+      source: |
+        rule csharp_compiles_decoded_download_variable {
+          strings:
+            $get = /\b\w{1,40} ?=[^;]{0,160}\.(Download(Data|String)|(Get|ReadAs)(ByteArray|String)Async)[\w ]{0,16}\(/
+            $dec = /\b\w{1,40} ?=[^;=]{0,60}\.GetString ?\(([^;=(]{0,40}\()?\w{1,40}\b/
+            $use = /(CompileAssemblyFromSource ?\([^;,]{1,60},|(CSharpSyntaxTree\.ParseText|SyntaxFactory\.ParseSyntaxTree) ?\()[^;,()]{0,45}\w{1,40}\b/
+          condition:
+            for any d in (1..#dec) : (
+              for any g in (1..#get) : (
+                @get[g] < @dec[d] and @dec[d] - @get[g] < 4096 and
+                for any n in (1..40) : (
+                  for any c in (0x20, 0x3d) : (uint8(@get[g]+n) == c) and
+                  with v = @dec[d]+!dec[d]-n : (
+                    uint8(v-1) == 0x28 and
+                    for all p in (0..n-1) : (uint8(@get[g]+p) == uint8(v+p))
+                  )
+                )
+              ) and
+              for any u in (1..#use) : (
+                @dec[d] < @use[u] and @use[u] - @dec[d] < 4096 and
+                for any n in (1..40) : (
+                  with v = @use[u]+!use[u]-n : (
+                    for any c in (0x20, 0x3d) : (uint8(@dec[d]+n) == c) and
+                    for any c in (0x20, 0x28, 0x2c, 0x7b) : (uint8(v-1) == c) and
+                    for all p in (0..n-1) : (uint8(@dec[d]+p) == uint8(v+p))
+                  )
+                )
+              )
+            )
+        }
+
+  # Scripting evaluation compiles and runs in one call, so no separate
+  # activation is needed for this to be a remote code loader.
+  - id: csharp-evaluates-fetched-script
+    desc: C# scripting evaluates downloaded source
+    crit: suspicious
+    for: [csharp]
+    conf: 0.96
+    if:
+      type: yara
+      source: |
+        rule csharp_evaluates_fetched_script {
+          strings:
+            $get = /\b\w{1,40}\s?=\s?[^;]{0,160}\.(DownloadString|GetStringAsync|ReadAsStringAsync)\w{0,16}\s?\(/
+            $use = /\bCSharpScript\.(EvaluateAsync|RunAsync|Create)(<[^>;]{1,40}>)?\s?\(\s{0,20}\w{1,40}\b/
+          condition:
+            for any g in (1..#get) : (
+              for any u in (1..#use) : (
+                @get[g] < @use[u] and @use[u] - @get[g] < 4096 and
+                for any n in (1..40) : (
+                  (uint8(@get[g]+n) == 0x20 or uint8(@get[g]+n) == 0x3d) and
+                  (uint8(@use[u]+!use[u]-n-1) == 0x20 or uint8(@use[u]+!use[u]-n-1) == 0x28) and
+                  for all p in (0..n-1) : (uint8(@get[g]+p) == uint8(@use[u]+!use[u]-n+p))
+                )
+              )
+            )
+        }
+
+  - id: csharp-compiles-inline-download
+    desc: C# compiles an inline download
+    for: [csharp]
+    conf: 0.97
+    if:
+      type: text
+      exclude_comments: true
+      regex: '(CompileAssemblyFromSource|ParseText)\(.{0,99}\.(DownloadString|GetStringAsync)\w{0,9}\('
+
+  # Bind the variable name inside the source: a version check beside a
+  # here-string compiled by Add-Type is ordinary administration script.
+  - id: powershell-compiles-fetched-source
+    desc: Add-Type compiles source from a download
+    for: [powershell]
+    conf: 0.96
+    if:
+      type: yara
+      source: |
+        rule powershell_compiles_fetched_source {
+          strings:
+            $get = /\$\w{1,40}\s{0,4}=[^\r\n#]{0,120}(\.DownloadString\s{0,4}\(|\b(irm|iwr|curl|Invoke-RestMethod|Invoke-WebRequest)\s)/ nocase
+            $use = /\bAdd-Type\b[^\r\n;|#]{0,120}-Type(Definition)?\s{1,4}\$\w{1,40}/ nocase
+          condition:
+            for any g in (1..#get) : (
+              for any u in (1..#use) : (
+                @get[g] < @use[u] and @use[u] - @get[g] < 4096 and
+                for any n in (1..40) : (
+                  (uint8(@get[g]+n+1) == 0x20 or uint8(@get[g]+n+1) == 0x3d) and
+                  uint8(@use[u]+!use[u]-n-1) == 0x24 and
+                  for all p in (1..n) : (
+                    uint8(@get[g]+p) | 0x20 == uint8(@use[u]+!use[u]-n-1+p) | 0x20
+                  )
+                )
+              )
+            )
+        }
+
+  - id: powershell-compiles-inline-download
+    desc: Add-Type compiles an inline download
+    for: [powershell]
+    conf: 0.97
+    if:
+      type: text
+      exclude_comments: true
+      regex: '(?i)\bAdd-Type\b[^\r\n;|]{0,80}\([^\r\n;|]{0,80}(\.DownloadString\(|\b(irm|iwr) )'
+
+  - id: vb-codedom-compiles-fetched-source
+    desc: VB CodeDOM compiles source from a download
+    for: [vbs]
+    conf: 0.96
+    if:
+      type: yara
+      source: |
+        rule vb_codedom_compiles_fetched_source {
+          strings:
+            $get = /\b\w{1,40}( As String)? {0,4}= {0,4}[^\r\n']{0,120}\.(DownloadString|GetStringAsync) {0,4}\(/ nocase
+            $use = /\bCompileAssemblyFromSource {0,4}\( {0,4}\w{1,40} {0,4}, {0,4}\w{1,40} {0,4}\)/ nocase
+          condition:
+            for any g in (1..#get) : (
+              for any u in (1..#use) : (
+                @get[g] < @use[u] and @use[u] - @get[g] < 4096 and
+                for any n in (1..40) : (
+                  uint8(@get[g]+n) == 0x20 and
+                  uint8(@use[u]+!use[u]-n-2) == 0x20 and
+                  for all p in (0..n-1) : (
+                    uint8(@get[g]+p) | 0x20 == uint8(@use[u]+!use[u]-n-1+p) | 0x20
+                  )
+                )
+              )
+            )
+        }
+
+composite_rules:
+  - id: csharp-compiles-fetched-source
+    desc: C# compiles source from a download
+    for: [csharp]
+    conf: 0.97
+    any:
+      - id: csharp-compiles-download-variable
+      - id: csharp-compiles-decoded-download-variable
+      - id: csharp-compiles-inline-download
+
+  - id: powershell-add-type-fetched-source
+    desc: PowerShell compiles source from a download
+    for: [powershell]
+    conf: 0.96
+    any:
+      - id: powershell-compiles-fetched-source
+      - id: powershell-compiles-inline-download
