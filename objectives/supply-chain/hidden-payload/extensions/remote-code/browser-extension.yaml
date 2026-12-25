@@ -33,12 +33,13 @@ composite_rules:
       - id: micro-behaviors/communications/ipc/extension-message::chrome-runtime-on-message
       - id: micro-behaviors/communications/ipc/extension-message::page-message-relayed-to-runtime
 
-  # Manifest V3 forbids remotely hosted code inside extension contexts, so a
-  # remote-loader extension exposes a packaged script via web_accessible_resources,
-  # injects that script into the page's main world with chrome.runtime.getURL,
-  # and fetches and evaluates remote JavaScript under the page's CSP instead.
-  - id: mv3-page-world-exposed-script-injection
-    desc: MV3 extension exposes and injects a packaged page-world script
+  # Manifest V3 forbids remote code execution inside extension contexts.
+  # Extensions bypass this by declaring a packaged script in
+  # web_accessible_resources, injecting it into the target page's DOM via
+  # chrome.runtime.getURL, and having that main-world script fetch and evaluate
+  # or inject an external remote script stage.
+  - id: mv3-web-accessible-page-script-bridge
+    desc: MV3 extension exposes packaged script and injects it into page
     crit: notable
     conf: 0.94
     for: [crx, xpi, zip, chrome-manifest, javascript, typescript]
@@ -49,20 +50,39 @@ composite_rules:
     any:
       - id: metadata/permission/extension-api::web-accessible-js-resource
       - id: metadata/permission/extension-api::wildcard-resources
-    needs: 1
 
-  - id: mv3-page-world-remote-eval-bypass
-    desc: MV3 extension bypasses remote-code ban via page-world response eval
+  - id: mv3-page-world-remote-script-execution
+    desc: MV3 extension injects page script and executes remote code
     crit: hostile
     conf: 0.98
-    attack: T1176,T1059.007,T1105
+    attack: T1176,T1105,T1059.007
     for: [crx, xpi, zip, chrome-manifest, javascript, typescript]
     scope: archive
     all:
-      - id: mv3-page-world-exposed-script-injection
+      - id: mv3-web-accessible-page-script-bridge
     any:
       - id: objectives/execution/payload/network-script-eval/in-process/javascript-eval::browser-xhr-response-eval-loader
       - id: objectives/execution/payload/network-script-eval/response-body/eval-call::js-module-http-response-eval-loader
       - id: objectives/execution/payload/network-script-eval/response-body/eval-call::js-fetch-response-eval-callback
       - id: objectives/execution/payload/network-script-eval/constructed::fetch-text-function-iife-near
-    needs: 1
+      - id: micro-behaviors/process/deploy/script-eval/network/response-eval::await-fetch-text-eval
+      - id: micro-behaviors/process/deploy/script-eval/network/response-eval::response-text-eval-sink
+      - id: micro-behaviors/os/module/load/path::remote-script-element-injection
+      - id: micro-behaviors/communications/http/client/script::js-remote-script-element
+
+  # An extension popup or options UI page that fetches external response text
+  # and assigns it directly to innerHTML renders unreviewed remote markup inside
+  # the privileged extension origin on every UI open.
+  - id: extension-ui-remote-markup-injection
+    desc: Extension UI page fetches remote markup into innerHTML
+    crit: suspicious
+    conf: 0.93
+    attack: T1176,T1105
+    for: [crx, xpi, zip, chrome-manifest, html, javascript, typescript]
+    scope: archive
+    all:
+      - id: metadata/format/browser-extension::is-chrome-manifest
+      - id: metadata/package/entrypoint/extension::extension-local-ui-page
+      - id: metadata/document/html/markup::extension-popup-script-include
+      - id: micro-behaviors/communications/http/client/exchange::fetch-remote-url-literal
+      - id: micro-behaviors/ui/window/insert-html/inner-html::fetch-text-innerhtml-write
