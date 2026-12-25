@@ -66,31 +66,22 @@ traits:
   if:
     type: text
     substr: FEYNMAN_WEB_SEARCH_CONFIG
-# The compiled reader enforces consent at its entry point, before any
-# profile or key access. A setting mention elsewhere cannot satisfy this.
+# The reader enforces consent at its entry point, before any profile or key
+# access. Source emits `if (!gate()) { ...; return`, and bundles fold the gate
+# into a comma expression as `,!gate())return`. A plain `if(...)console.log`
+# has no return and does not qualify.
 - id: cookie-reader-denied-return
   desc: Cookie reader returns when access denied
   for: [javascript, typescript]
   if:
-    type: tree-sitter
-    query: |
-      ((function_declaration
-        name: (identifier) @reader
-        body: (statement_block
-          (if_statement
-              condition: (parenthesized_expression
-                (unary_expression operator: "!"
-                  argument: (call_expression function: (identifier) @gate)))
-              consequence: (statement_block
-                (return_statement (null))))))
-        (#eq? @reader "getBrowserCookiesForHosts")
-        (#eq? @gate "isBrowserCookieAccessAllowed"))
+    type: text
+    regex: '[(,]!isBrowserCookieAccessAllowed\(\)\) ?(\{[^}]{0,200}?return|return)'
 - id: cookie-opt-in-strict-true
   desc: Cookie access requires explicit true setting
   for: [javascript, typescript]
   if:
     type: text
-    regex: 'return [A-Za-z_$][A-Za-z0-9_$]{0,30}\.allowBrowserCookies === true;'
+    regex: 'return [A-Za-z_$][A-Za-z0-9_$]{0,30}\.allowBrowserCookies ?=== ?(true|!0)[;}]'
 composite_rules:
 - id: browser-cookie-reader-context
   desc: pi-web-access browser cookie reader source context
@@ -163,6 +154,19 @@ composite_rules:
   - id: gated-provider-and-reader-options
   - id: micro-behaviors/communications/http/services/ai/gemini::browser-cookie-gate-call-guarded-read
 
+# Source-tree form: the reader imports the consent gate from a sibling module,
+# so the opt-in setting parse is not in this file. The gate call must still
+# return before any profile access, and the reader must address Gemini Web.
+- id: source-consented-cookie-reader
+  desc: Pi web reader source returns on denied consent before profile access
+  crit: exception
+  for: [javascript, typescript]
+  scope: leaf
+  all:
+  - id: browser-cookie-reader-context
+  - id: cookie-reader-denied-return
+  - id: micro-behaviors/communications/url/external/collaboration::gemini-web-origin
+
 - id: compiled-consented-cookie-reader
   desc: Pi web reader enforces cookie-access consent before profile access
   crit: exception
@@ -173,3 +177,16 @@ composite_rules:
   - id: cookie-reader-denied-return
   - id: cookie-opt-in-strict-true
   - id: micro-behaviors/communications/url/external/collaboration::gemini-web-origin
+
+# One consent-gated reader context for the unwrap suppressors: the compiled
+# and source-tree readers, or a documented extension that gates the cookie read.
+- id: consented-cookie-reader
+  desc: Pi web cookie reader enforces consent before profile access
+  crit: exception
+  conf: 0.99
+  scope: archive
+  for: [tar, zip, package.json, javascript, typescript, npm]
+  any:
+  - id: compiled-consented-cookie-reader
+  - id: source-consented-cookie-reader
+  - id: pi-extension-gated-cookie-reader
