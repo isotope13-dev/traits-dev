@@ -1,16 +1,40 @@
 # An extension that patches another vendor's installed webview and also keeps a
 # file watch, with a repeat timer or remotely fetched content, can put the patch
 # back after an update or a manual repair. A one-time patcher has no watcher. The rule does not prove that the
-# watched path is the patched file.
+# watched path is the patched file, or that the patch is harmful, so it stops at
+# suspicious.
 defaults:
   platforms: [unix, windows]
   for: [javascript, typescript]
   attack: T1554
 
+traits:
+  # The same variable must hold the response text and reach a later call in the
+  # block. An updater that saves a downloaded package beside an unrelated patch
+  # reads an array buffer and does not match.
+  - id: fetched-text-passed-to-call
+    desc: Passes response text to a function
+    crit: component
+    conf: 0.9
+    attack: none
+    if:
+      type: tree-sitter
+      language: javascript
+      query: |
+        ((statement_block
+          (lexical_declaration (variable_declarator
+            name: (identifier) @body
+            value: (await_expression (call_expression
+              function: (member_expression property: (property_identifier) @read)))))
+          (expression_statement (call_expression
+            arguments: (arguments (identifier) @arg)))) @match
+          (#eq? @read "text")
+          (#eq? @body @arg))
+
 composite_rules:
   # Any one of the Node file watches. Build and preview tools watch files too;
   # the patch and the remote content decide what the watch is for. A component
-  # keeps this watch-and-fetch pair out of the persistence findings; the hostile
+  # keeps this watch-and-fetch pair out of the persistence findings; the
   # composite below cites it.
   - id: file-watch-beside-remote-fetch
     desc: Watches a file and fetches content from a remote host
@@ -24,12 +48,51 @@ composite_rules:
       - id: micro-behaviors/fs/watch::node-fs-destructured-watch
       - id: micro-behaviors/fs/watch::node-fs-aliased-watch-call
 
+  - id: foreign-script-append
+    desc: Adds code to another extension's installed script
+    crit: component
+    conf: 0.9
+    any:
+      - id: objectives/supply-chain/hidden-payload/extensions/claude-code::installed-script-listing-append
+      - id: objectives/supply-chain/hidden-payload/extensions/claude-code::named-extension-script-append
+
+  - id: foreign-script-append-near-watch
+    desc: Adds code to another extension's script beside a file watch
+    crit: component
+    conf: 0.9
+    near_bytes: 2000
+    all:
+      - id: foreign-script-append
+    any:
+      - id: micro-behaviors/fs/watch::node-fs-watch-call
+      - id: micro-behaviors/fs/watch::node-watch-file
+      - id: micro-behaviors/fs/watch::node-fs-destructured-watch
+      - id: micro-behaviors/fs/watch::node-fs-aliased-watch-call
+
   - id: foreign-extension-patch-with-file-watch
     desc: Patches another extension and watches files to reapply or refresh it
-    crit: hostile
+    crit: suspicious
     conf: 0.92
     all:
       - id: objectives/supply-chain/hidden-payload/extensions/claude-code::foreign-extension-webview-tamper
     any:
       - id: micro-behaviors/fs/watch::node-fs-watch-near-interval
       - id: file-watch-beside-remote-fetch
+    downgrade:
+      scope: archive
+      any:
+        - id: well-known/app/development/aibc::reviewed-distribution
+
+  # Text fetched from a server and added to another vendor's script runs with
+  # that extension's access, and the server can change it at any time. Reapplying
+  # it on file changes defeats a repair. An ad or theme patch writes code that
+  # ships in its own package, where a reviewer can read it.
+  - id: remote-code-kept-in-foreign-extension
+    desc: Adds fetched content to another extension's script and watches files
+    crit: hostile
+    conf: 0.95
+    attack: T1554,T1105
+    near_bytes: 2000
+    all:
+      - id: fetched-text-passed-to-call
+      - id: foreign-script-append-near-watch
