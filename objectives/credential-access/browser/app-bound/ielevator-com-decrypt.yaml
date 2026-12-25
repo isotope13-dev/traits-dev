@@ -7,6 +7,16 @@ defaults:
   for: [pe, dll]
   attack: T1555.003
 
+traits:
+  - id: ielevator-interface-name-source
+    desc: Source names IElevator COM interface
+    crit: notable
+    conf: 0.94
+    for: [c, cpp]
+    if:
+      type: text
+      regex: '(?i)(I(Edge|Avast|OriginalBase)?Elevator|RunRecoveryCRXElevated)'
+
 composite_rules:
   - id: chromium-ielevator-guid-reference
     desc: Chromium IElevator service GUID reference
@@ -15,6 +25,9 @@ composite_rules:
     any:
       - id: micro-behaviors/os/com/automation::chromium-ielevator-service-guid
       - id: micro-behaviors/os/com/automation::chromium-ielevator-service-guid-readonly
+      - id: micro-behaviors/os/com/automation::chromium-ielevator2-service-guid-readonly
+      - id: micro-behaviors/os/com/automation::edge-ielevator2-interface-guid-readonly
+      - id: micro-behaviors/os/com/automation::avast-ielevator-interface-guid-readonly
       - id: micro-behaviors/os/com/invoke::chromium-ielevator-guid-stack-dwords
 
   - id: chromium-ielevator-com-decrypt-helper
@@ -102,3 +115,52 @@ composite_rules:
       - id: micro-behaviors/fs/path/application/state::programdata-root-prefix
       - id: micro-behaviors/fs/read/file/handle::read-file
       - id: micro-behaviors/fs/write/file/handle/call::write-file
+
+  # Browser hollowing / suspended-process ABE bypass injector: launches Chromium
+  # browsers, terminates them after extracting keys/data over named pipes, and
+  # carries the ABE key label with browser IPC pipe formats (e.g. ChromElevator).
+  - id: chromium-abe-suspended-pipe-hollowing
+    desc: Browser hollowing injector extracts App-Bound keys via named pipes
+    crit: hostile
+    conf: 0.96
+    attack: T1555.003,T1055.012
+    all:
+      - id: micro-behaviors/crypto/key/representation/reference::chromium-abe-key-label
+      - id: micro-behaviors/communications/ipc/named-pipe::named-pipe-server
+      - id: micro-behaviors/process/create/native-symbol::create-process-w
+      - id: micro-behaviors/process/terminate/kill::terminate-process
+    any:
+      - id: micro-behaviors/communications/ipc/named-pipe::browser-pipe-formats
+      - id: micro-behaviors/process/create/native-symbol::x64-createprocess-suspended
+      - id: objectives/discovery/host/software/browser/install::windows-browser-install-locator
+    unless:
+      - id: well-known/app/browser/chromium::chromium-engine-binary-context
+      - id: well-known/app/system/microsoft/platform::microsoft-signed-edge-runtime-context
+      - id: well-known/lib/ui/cef::cef-browser-engine
+
+  # Source-level Chromium ABE extraction: reads Local State app_bound_encrypted_key
+  # (or aster_app_bound_encrypted_key), Base64-decodes via CryptStringToBinary, and
+  # accesses Chromium Login Data / Cookies profile paths.
+  - id: source-abe-local-state-key-extract
+    desc: Source extracts and Base64-decodes Chromium app-bound key
+    crit: hostile
+    conf: 0.95
+    for: [c, cpp]
+    all:
+      - id: micro-behaviors/data/config/browser-preference::chromium-app-bound-encrypted-key-field
+      - id: micro-behaviors/fs/path/application/browser/profile::local-state
+      - id: micro-behaviors/data/decode/base64/bytes::crypt-string-base64-decode-call
+    any:
+      - id: micro-behaviors/fs/path/credential/password-store::login-data-string
+      - id: ielevator-interface-name-source
+
+  - id: source-ielevator-com-decrypt-helper
+    desc: Source uses IElevator COM security blanket and DecryptData
+    crit: suspicious
+    conf: 0.95
+    for: [c, cpp]
+    all:
+      - id: micro-behaviors/os/com/instantiation::co-create-instance
+      - id: micro-behaviors/os/com/invoke::co-set-proxy-blanket
+      - id: metadata/lang/source/naming/function/cryptography::decryptdata-name-reference
+      - id: ielevator-interface-name-source
