@@ -1,0 +1,92 @@
+# Supply-chain payloads that bypass sandbox/CI checks specifically when
+# executing on PyPI package builders (e.g., piwheels user home directory or
+# pip-wheel-* / pip-build-* / pip-req-build-* temporary build directories).
+defaults:
+  platforms: [unix, windows]
+  for: [python]
+  attack: T1195.002,T1497.001
+
+traits:
+  - id: python-piwheels-literal
+    desc: Literal naming piwheels build service
+    crit: component
+    conf: 0.9
+    if:
+      type: literal
+      kind: string
+      case_insensitive: true
+      exact: piwheels
+
+  - id: python-getpass-getuser-call
+    desc: Calls getpass.getuser for current user
+    crit: component
+    conf: 0.85
+    if:
+      type: symbol
+      kind: call
+      regex: '^(getpass\.)?getuser$'
+
+  - id: python-pip-wheel-builddir-check
+    desc: Checks cwd for pip temporary build dir
+    crit: notable
+    conf: 0.92
+    if:
+      type: text
+      exclude_comments: true
+      regex: '(getcwd|\.cwd)\(\)[^\n]{0,60}pip-(wheel|build|req-build)-'
+
+composite_rules:
+  - id: python-home-or-user-lookup
+    desc: Looks up user home directory or username
+    crit: component
+    any:
+      - id: micro-behaviors/fs/path/user-directory::python-expanduser-tilde
+      - id: micro-behaviors/os/env/user-info::python-user-identity-env-reference
+      - id: python-getpass-getuser-call
+
+  - id: python-piwheels-home-check
+    desc: Checks user home or username for piwheels builder
+    crit: suspicious
+    conf: 0.94
+    scope: leaf
+    near_lines: 2
+    all:
+      - id: python-piwheels-literal
+      - id: python-home-or-user-lookup
+    unless:
+      - id: metadata/parent
+
+  - id: python-builder-environment-override
+    desc: Checks for piwheels home or pip build directory
+    crit: notable
+    conf: 0.93
+    any:
+      - id: python-piwheels-home-check
+      - id: python-pip-wheel-builddir-check
+
+  - id: python-builder-payload-capability
+    desc: Network request or subprocess execution capability
+    crit: component
+    any:
+      - id: micro-behaviors/communications/http/client/exchange
+      - id: micro-behaviors/communications/http/request/client/call::request-python
+      - id: micro-behaviors/process/create/shell
+      - id: micro-behaviors/process/create/subprocess/launch
+
+  - id: python-sandbox-gated-builder-target
+    desc: Sandbox-gated payload targets package builder environment
+    crit: hostile
+    conf: 0.96
+    scope: file
+    all:
+      - id: python-builder-environment-override
+      - id: python-builder-payload-capability
+    any:
+      - id: objectives/anti-analysis/environment-detect/check::python-ci-container-gate
+      - id: objectives/anti-analysis/sandbox-detect/environment::multi-vector-sandbox-resource-gate
+      - id: objectives/anti-analysis/sandbox-detect/hostname::python-hostname-sandbox-check
+      - id: objectives/anti-analysis/sandbox-detect/username-gate::python-home-sandbox-path-check
+      - id: objectives/anti-analysis/sandbox-detect/script::python-vm-mac-oui-check
+    unless:
+      - id: metadata/parent
+      - id: metadata/package/testing/presence/harness/aggregate::verified-python-test-file
