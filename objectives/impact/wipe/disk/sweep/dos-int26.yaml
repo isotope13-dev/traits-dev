@@ -1,0 +1,95 @@
+# DOS INT 26h absolute disk-write sweep loops. The raw form matches a count
+# setup followed by an increment-sector/increment-drive loop, whether the
+# image is a bare COM or a padded MZ program. The MZ-declared-image form finds
+# the same setup and loop inside the image length declared by the MZ header,
+# so an appended random or padding overlay cannot push the file over the
+# ordinary DOS size caps or hide the code beyond a fixed offset window.
+defaults:
+  platforms: [windows, unix]
+  for: [dos_com, static-lib, data]
+  attack: T1561.001
+
+traits:
+  - id: dos-mz-int26-sector-sweep-loop
+    desc: MZ code sweeps INT 26h writes
+    crit: notable
+    conf: 0.95
+    for: [data, static-lib]
+    size_min: 512
+    size_max: 16777216
+    if:
+      type: yara
+      source: |
+        rule dos_mz_int26_sector_sweep_loop {
+          meta:
+            filetypes = "data,static-lib"
+          strings:
+            $loop = {
+              ( CD 26 42 73 ?? FE C0 EB ?? |
+                CD 26 FE C0 3C ?? 75 F7 )
+            }
+          condition:
+            uint16(0) == 0x5A4D and
+            for any i in (1..#loop) : (
+              @loop[i] >= uint16(0x08) * 16 and
+              (
+                @loop[i] < (uint16(0x04) - 1) * 512 + uint16(0x02) or
+                (uint16(0x02) == 0 and @loop[i] < uint16(0x04) * 512)
+              )
+            )
+        }
+
+  - id: dos-mz-int26-sector-write-setup
+    desc: MZ code prepares INT 26h write
+    crit: notable
+    conf: 0.93
+    for: [data, static-lib]
+    size_min: 512
+    size_max: 16777216
+    if:
+      type: yara
+      source: |
+        rule dos_mz_int26_sector_write_setup {
+          meta:
+            filetypes = "data,static-lib"
+          strings:
+            $setup = {
+              ( B9 ?? ?? [0-8] (99 | 31 D2 | 33 D2 | BA 00 00) [0-4] CD 26 |
+                (99 | 31 D2 | 33 D2 | BA 00 00) [0-4] B9 ?? ?? [0-8] CD 26 )
+            }
+          condition:
+            uint16(0) == 0x5A4D and
+            for any i in (1..#setup) : (
+              @setup[i] >= uint16(0x08) * 16 and
+              (
+                @setup[i] < (uint16(0x04) - 1) * 512 + uint16(0x02) or
+                (uint16(0x02) == 0 and @setup[i] < uint16(0x04) * 512)
+              )
+            )
+        }
+
+composite_rules:
+  - id: dos-int26-cwd-drive-sweep-wiper
+    desc: DOS program sweeps disk writes across drives
+    crit: hostile
+    conf: 0.96
+    size_min: 512
+    size_max: 131072
+    near_bytes: 16
+    all:
+      - id: objectives/impact/wipe/disk/raw::dos-int26-cwd-drive-count-write
+      - id: objectives/impact/wipe/disk/raw::dos-int26-drive-increment-loop
+    unless:
+      - id: dos-mz-int26-drive-sweep-wiper
+
+  - id: dos-mz-int26-drive-sweep-wiper
+    desc: MZ program sweeps disk writes across drives
+    crit: hostile
+    conf: 0.97
+    for: [data, static-lib]
+    size_min: 512
+    size_max: 16777216
+    near_bytes: 16
+    all:
+      - id: dos-mz-int26-sector-write-setup
+      - id: dos-mz-int26-sector-sweep-loop
