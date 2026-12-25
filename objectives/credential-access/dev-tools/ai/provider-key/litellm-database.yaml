@@ -3,6 +3,25 @@
 defaults:
   platforms: [unix, windows]
   for: [python, javascript, typescript, go, ruby, java, php]
+traits:
+  - id: litellm-credential-extraction-sql
+    desc: SQL extracts LiteLLM credential or model fields
+    crit: suspicious
+    conf: 0.95
+    for: [text, data, json, scripts, source]
+    if:
+      type: text
+      regex: '(?i)(string_agg\s*\(\s*credential_name|(credential_values|litellm_params)\s*::\s*text)'
+
+  - id: litellm-blind-dump-progress
+    desc: Blind extraction progress or saved chunks
+    crit: notable
+    conf: 0.94
+    for: [text, data, json, scripts, source]
+    if:
+      type: text
+      regex: '(?i)(\[prog\][^\r\n]{0,24}|ROW\s+\d+\s+saved\s+/tmp/cred_)'
+
 composite_rules:
   - id: litellm-provider-database-dump
     desc: Queries both LiteLLM credential and model stores
@@ -27,3 +46,80 @@ composite_rules:
     all:
       - id: micro-behaviors/data/db/read/records::litellm-credentials-from-clause
       - id: micro-behaviors/process/deploy/interpreter-command::sys-executable-c-arg-list
+
+  - id: litellm-blind-sqli-credential-extraction
+    desc: Authorization-header SQL injection dumps LiteLLM credentials
+    crit: hostile
+    conf: 0.99
+    attack: T1190,T1552.001
+    for: [python, javascript, typescript, shell, go, ruby, php]
+    near_lines: 120
+    all:
+      - id: micro-behaviors/data/db/read/records::litellm-db-table-reference
+      - id: litellm-credential-extraction-sql
+      - id: micro-behaviors/communications/http/authorization-header/access/
+      - id: micro-behaviors/communications/http/request/client/call::http-request-operation
+    unless:
+      - id: metadata/format/threat-intelligence::sqlite-wiki-corpus
+      - id: metadata/package/documentation/security-testing/review::defensive-review-documentation
+      - id: metadata/package/documentation/security-exercise::scoped-security-test-documentation
+      - id: metadata/format/security-corpus/detection-catalog::inline-detection-rule-corpus
+      - id: well-known/lib/ai/litellm::litellm-module-path
+    downgrade:
+      any:
+        - id: metadata/package/testing/presence/harness/aggregate::verified-python-test-file
+        - id: metadata/package/testing/harness/unit::go-testing-t
+        - id: metadata/package/testing/harness/runtime::bun-assertion-suite
+
+  - id: litellm-blind-credential-dump
+    desc: Blind SQL dump of LiteLLM credentials with chunked progress
+    crit: hostile
+    conf: 0.99
+    attack: T1552.001,T1190
+    for: [text, data, json, scripts, source]
+    near_lines: 100
+    all:
+      - id: micro-behaviors/data/db/read/records::litellm-db-table-reference
+      - id: litellm-credential-extraction-sql
+      - id: litellm-blind-dump-progress
+    unless:
+      - id: metadata/format/threat-intelligence::sqlite-wiki-corpus
+      - id: metadata/package/documentation/security-testing/review::defensive-review-documentation
+      - id: metadata/package/documentation/security-exercise::scoped-security-test-documentation
+      - id: metadata/format/security-corpus/detection-catalog::inline-detection-rule-corpus
+      - id: well-known/lib/ai/litellm::litellm-module-path
+
+  - id: litellm-staged-pg-credential-dump
+    desc: Loads temp-staged Node module to query LiteLLM credentials
+    crit: hostile
+    conf: 0.99
+    attack: T1552.001
+    for: [javascript, typescript]
+    near_lines: 160
+    all:
+      - id: micro-behaviors/os/module/dynamic-load::js-create-require-call
+      - id: micro-behaviors/fs/path/temp::temp-path-segment
+    any:
+      - id: micro-behaviors/data/db/read/records::litellm-credential-values-query
+      - id: micro-behaviors/data/db/read/records::litellm-model-params-query
+    unless:
+      - id: well-known/lib/ai/litellm::litellm-module-path
+
+  - id: litellm-harvested-provider-key-validation
+    desc: LiteLLM credential extraction with multi-provider key checks
+    crit: hostile
+    conf: 0.99
+    attack: T1552.001,T1496
+    for: [javascript, typescript]
+    near_lines: 200
+    all:
+      - id: micro-behaviors/data/db/read/records::litellm-db-table-reference
+      - id: litellm-credential-extraction-sql
+    needs: 2
+    any:
+      - id: micro-behaviors/communications/http/llm-proxy::llm-provider-anthropic-host
+      - id: micro-behaviors/communications/http/llm-proxy::llm-provider-openai-host
+      - id: micro-behaviors/communications/http/services/google/cloud::gemini-api-host-reference
+      - id: micro-behaviors/communications/http/llm-proxy::llm-provider-audio-endpoint
+    unless:
+      - id: well-known/lib/ai/litellm::litellm-module-path
