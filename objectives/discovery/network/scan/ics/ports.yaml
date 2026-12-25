@@ -38,14 +38,29 @@ traits:
       type: text
       regex: '(?i)port\w*\s*:?=\s*[ @\w\[\]]{0,14}[\[(\{][\s\d,]{0,48}\b(2404|11740|47808)\b[\s,]+\d'
 
+  # Sequential test ports often end at 2403, 2404. Keep IEC-104 tail coverage
+  # unless that consecutive pair is present in the same file.
   - id: ics-port-list-ext-tail
     desc: Binds list ending with extended ICS port
     crit: notable
     conf: 0.9
     for: [scripts, go, csharp]
+    unless:
+      - type: text
+        exclude_comments: true
+        regex: '\b2403\s*,\s*2404\b'
     if:
       type: text
       regex: '(?i)port\w*\s*:?=\s*[ @\w\[\]]{0,14}[\[(\{][\s\d,]{0,48}\d[\s,]+\b(2404|11740|47808)\b'
+
+  - id: ics-port-list-fins
+    desc: Binds list including Omron FINS port 9600
+    crit: component
+    conf: 0.9
+    for: [scripts, go, csharp]
+    if:
+      type: text
+      regex: '(?i)port\w*\s*:?=\s*[ @\w\[\]]{0,14}[\[(\{][\s\d,]{0,48}\b9600\b[\s,\d]{0,36}[\]\)\}]'
 
   - id: ics-port-list-pcom
     desc: Binds list including PCOM port 20256
@@ -54,7 +69,16 @@ traits:
     for: [scripts, go, csharp]
     if:
       type: text
-      regex: '(?i)port\w*\s*:?=\s*[\[(\{][\s\d,]{0,48}\b20256\b[\s,\d]{0,24}[\]\)\}]'
+      regex: '(?i)port\w*\s*:?=\s*[ @\w\[\]]{0,14}[\[(\{][\s\d,]{0,48}\b20256\b[\s,\d]{0,24}[\]\)\}]'
+
+  - id: ics-port-list-dnp3
+    desc: Binds list including DNP3 port 20000
+    crit: component
+    conf: 0.9
+    for: [scripts, go, csharp]
+    if:
+      type: text
+      regex: '(?i)port\w*\s*:?=\s*[ @\w\[\]]{0,14}[\[(\{][\s\d,]{0,48}\b20000\b[\s,\d]{0,24}[\]\)\}]'
 
   - id: nmap-ics-port-scan-command
     desc: Nmap scans ICS or SCADA protocol ports
@@ -108,6 +132,39 @@ traits:
       regex: '(?m)\bfor\s+\w+\s+in\s+[^\n;]{0,48}\b(9600|2222|8088|22350)\b'
 
 composite_rules:
+  # 9600 is also a serial baud rate, and 20000 is a common generic high port.
+  # Treat those list bindings as ICS evidence only with a protocol name or a
+  # second, more distinctive ICS port in the same file.
+  - id: ics-port-list-fins-corroborated
+    desc: Binds FINS port 9600 with FINS protocol or another ICS port
+    crit: notable
+    conf: 0.9
+    for: [scripts, go, csharp]
+    all:
+      - id: ics-port-list-fins
+    any:
+      - id: ics-port-list-core-lead
+      - id: ics-port-list-core-tail
+      - id: ics-port-list-ext-lead
+      - id: ics-port-list-ext-tail
+      - id: ics-port-list-pcom
+      - id: micro-behaviors/communications/socket/port::fins-protocol
+
+  - id: ics-port-list-dnp3-corroborated
+    desc: Binds DNP3 port 20000 with DNP3 protocol or another ICS port
+    crit: notable
+    conf: 0.9
+    for: [scripts, go, csharp]
+    all:
+      - id: ics-port-list-dnp3
+    any:
+      - id: ics-port-list-core-lead
+      - id: ics-port-list-core-tail
+      - id: ics-port-list-ext-lead
+      - id: ics-port-list-ext-tail
+      - id: ics-port-list-pcom
+      - id: micro-behaviors/communications/dnp3::protocol-usage
+
   - id: ics-port-list-binding
     desc: Binds a list of ICS service ports
     crit: notable
@@ -119,6 +176,8 @@ composite_rules:
       - id: ics-port-list-ext-lead
       - id: ics-port-list-ext-tail
       - id: ics-port-list-pcom
+      - id: ics-port-list-fins-corroborated
+      - id: ics-port-list-dnp3-corroborated
 
   - id: ics-protocol-reference
     desc: Any ICS/OT protocol reference
@@ -219,6 +278,25 @@ composite_rules:
     any:
       - id: micro-behaviors/communications/socket/connect/tcp::dial-timeout-tcp
       - id: micro-behaviors/communications/socket/connect/tcp::go-net-dial-tcp-call
+      - id: micro-behaviors/communications/socket/dial::dialer-dial-context
+
+  - id: ics-port-sweep-script-managed
+    desc: Node, PowerShell, or C# probes hosts for embedded ICS/OT ports
+    crit: suspicious
+    conf: 0.93
+    for: [javascript, typescript, powershell, csharp]
+    unless:
+      - id: micro-behaviors/communications/ip/literal::rfc5737-documentation-ipv4-cidr
+      - id: metadata/package/agent-skill::agent-skill-companion-script
+    all:
+      - id: ics-port-list-binding
+    any:
+      - id: micro-behaviors/communications/socket/connect/tcp::net-connect
+      - id: micro-behaviors/communications/socket/connect/tcp::net-create-connection-call
+      - id: micro-behaviors/communications/socket/connect/tcp::powershell-tcpclient-connect
+      - id: micro-behaviors/communications/socket/connect/tcp::powershell-tcpclient-newobject-beginconnect
+      - id: micro-behaviors/communications/socket/dial::powershell-tcpclient-endpoint-constructor-text
+      - id: micro-behaviors/communications/socket/create::tcpclient-connect
 
   - id: s7-sweep-cpu-enumeration
     desc: Sweeps hosts and queries Siemens CPU properties through Snap7
