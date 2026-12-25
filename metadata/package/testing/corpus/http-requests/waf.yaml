@@ -54,10 +54,26 @@ traits:
   # Compact JSON rows from an OWASP CRS-style replay set: an optional tag, then id, category, method.
   - id: crs-json-request-records
     desc: Repeated compact JSON HTTP request records
+    for: [text, python, php, javascript, shell, data, json, lua]
     count_min: 3
     if:
       type: text
       regex: '(?m)^[A-Z]{0,8} ?\{"id":"[^"\n]{1,80}","category":"[^"\n]{1,60}","method":"[A-Z]{0,10}",'
+  # WAF request corpora also arrive as TSV rows or CRS EVAL JSON lines.
+  - id: waf-http-request-corpus-rows
+    desc: HTTP request corpus rows or eval records
+    for: [text, javascript, php, python]
+    if:
+      type: yara
+      source: |
+        rule waf_request_corpus_rows {
+          strings:
+            $tsv = /(?m)^[^\t\r\n]{1,64}\t[^\t\r\n]{0,120}[A-Z]{3,10}\t/
+            $crs = /(?m)^EVAL \{"id":"/
+            $replay = /(?m)^crs-[0-9]{6}-[0-9]{1,3} [A-Z]{3,4} /
+          condition:
+            #tsv >= 10 or #crs >= 3 or #replay >= 3
+        }
   # CRS replay logs print one request per line: id, method, path, then the
   # matched rule numbers. Several such lines mean a WAF replay corpus.
   - id: crs-replay-log-records
@@ -67,6 +83,55 @@ traits:
     if:
       type: text
       regex: '(?m)^crs-[0-9]{6}-[0-9]{1,3} [A-Z]{3,4} '
+  - id: waf-eval-corpus-seed-source
+    desc: References seed attack JSONL corpus
+    for: [python]
+    if:
+      type: text
+      substr: seed-attacks.jsonl
+  - id: waf-eval-corpus-batch-format
+    desc: Writes numbered eval request batches
+    for: [python]
+    if:
+      type: text
+      substr: batch-%02d.json
+  - id: waf-eval-corpus-request-array
+    desc: Describes evalRequest request array
+    for: [python]
+    if:
+      type: text
+      substr: evalRequest
+  - id: python-seed-attack-categories
+    desc: Python declares attack category table
+    for: [python]
+    if:
+      type: text
+      regex: '\bCATEGORIES\s*=\s*\['
+  - id: python-public-waf-source-table
+    desc: Python defines public WAF payload source list
+    for: [python]
+    if:
+      type: text
+      regex: '\bSOURCES\s*=\s*\['
+  - id: python-public-waf-source-names
+    desc: Python names public WAF payload dataset
+    for: [python]
+    if:
+      type: text
+      substr: waf-bypass
+  - id: public-waf-dataset-names
+    desc: Names public WAF payload datasets
+    for: [markdown, text]
+    if:
+      type: text
+      regex: '(?i)(PayloadsAllTheThings|waf-bypass|fuzzdb|SecLists)'
+  - id: waf-dataset-source-table-row
+    desc: Public WAF dataset source table row
+    for: [markdown, text]
+    count_min: 5
+    if:
+      type: text
+      regex: '(?m)^\|[^\n]{1,120}\|[^\n]{0,120}github\.com/[^\n]{1,120}\|'
   - id: python-corpus-process-call
     crit: baseline
     desc: Calls process APIs
@@ -477,3 +542,46 @@ composite_rules:
       - id: rust-waf-engine-new-transaction
       - id: rust-waf-engine-process-uri
       - id: rust-waf-engine-process-headers
+
+  - id: python-waf-eval-corpus-builder
+    desc: Python samples attack corpus into eval request batches
+    crit: notable
+    for: [python]
+    all:
+      - id: waf-eval-corpus-seed-source
+      - id: waf-eval-corpus-batch-format
+    any:
+      - id: waf-eval-corpus-request-array
+
+  - id: python-seed-attack-extractor
+    desc: Python extracts public attack samples into seed corpus
+    crit: notable
+    for: [python]
+    all:
+      - id: waf-eval-corpus-seed-source
+      - id: python-seed-attack-categories
+
+  - id: python-public-waf-source-context
+    desc: Python list of public WAF payload sources
+    crit: notable
+    for: [python]
+    all:
+      - id: python-public-waf-source-table
+      - id: python-public-waf-source-names
+
+  - id: waf-dataset-source-index
+    desc: Markdown table of public WAF payload dataset sources
+    crit: notable
+    for: [markdown, text]
+    all:
+      - id: waf-dataset-source-table-row
+      - id: public-waf-dataset-names
+
+  - id: waf-dataset-source-context
+    desc: Public WAF payload dataset index or extractor
+    crit: exception
+    for: [markdown, text, python]
+    any:
+      - id: waf-dataset-source-index
+      - id: python-public-waf-source-context
+      - id: python-seed-attack-extractor
