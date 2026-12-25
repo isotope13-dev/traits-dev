@@ -1,0 +1,4 @@
+import subprocess
+
+COMMAND = "RwBlAHQALQBDAGgAaQBsAGQASQB0AGUAbQAgAEMAOgAvAFIAZQBwAG8AcgB0AHMAIAB8ACAAUwBvAHIAdAAtAE8AYgBqAGUAYwB0ACAATgBhAG0AZQA="
+subprocess.run(["powershell.exe", "-NoProfile", "-ec", COMMAND])
