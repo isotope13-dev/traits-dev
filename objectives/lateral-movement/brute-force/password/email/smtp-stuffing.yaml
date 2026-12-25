@@ -1,0 +1,131 @@
+# Automated SMTP credential stuffing and authentication-probing without mail
+# delivery (T1110.004). Normal mailers call sendmail/send_message for a single
+# configured account; credential checkers iterate combo lists or host:port:
+# user:pass rows, verify SMTP 235 or auth exceptions without sending email, and
+# optionally run across worker pools or persist hit journals.
+defaults:
+  platforms: [unix, windows]
+  attack: T1110.004
+  mbc: E1110
+
+traits:
+  - id: colon-combo-split-call
+    desc: Splits colon-delimited credential lines
+    for: [python, javascript, typescript, go]
+    crit: component
+    conf: 0.85
+    if:
+      type: text
+      exclude_comments: true
+      regex: '(\.split\(["'']:["'']|strings\.Split\([^,\n]{1,30},\s*["'']:["'']\))'
+
+  - id: email-password-combo-vars
+    desc: Names credential combo or SMTP hits collection
+    for: [python, javascript, typescript, go]
+    crit: notable
+    conf: 0.88
+    if:
+      type: text
+      exclude_comments: true
+      regex: '\b(combos|combo_sources|smtp_hits|valid_smtp|verified_hits)\b'
+
+  - id: host-port-email-password-unpack
+    desc: Unpacks host, port, email, password tuple
+    for: [python, javascript, typescript, go]
+    crit: notable
+    conf: 0.92
+    if:
+      type: text
+      exclude_comments: true
+      regex: '\b(host|server)\s*,\s*port\w*\s*,\s*(email|user\w*)\s*,\s*pass\w*(\s*\]?\s*:?=|\s+in\b)'
+
+composite_rules:
+  - id: credential-combo-collection
+    desc: Parses or iterates credential combo collections
+    for: [python, javascript, typescript, go]
+    crit: notable
+    conf: 0.9
+    any:
+      - id: email-password-combo-vars
+      - id: host-port-email-password-unpack
+      - id: micro-behaviors/data/control-flow/loop/collection::source-account-range-loop
+      - id: micro-behaviors/data/control-flow/loop/collection::python-direct-password-loop
+      - id: micro-behaviors/data/control-flow/loop/collection::go-nested-user-password-candidates
+
+  - id: python-smtp-auth-only-probe
+    desc: Python checks SMTP login without sending mail
+    for: [python]
+    crit: suspicious
+    conf: 0.94
+    all:
+      - id: micro-behaviors/communications/email/auth::python-smtp-authenticate
+    any:
+      - id: micro-behaviors/communications/email/auth::smtp-235-auth-verification
+      - id: micro-behaviors/communications/email/auth::python-smtp-auth-error-handler
+    unless:
+      - id: micro-behaviors/communications/email/send/smtp::python-smtp-sendmail-call
+      - id: micro-behaviors/communications/email/send/smtp::python-server-send-message-call
+      - id: micro-behaviors/communications/transfer::python-send-message-method-call
+      - id: metadata/package/testing/harness/unit::python-unittest-test-harness-context
+
+  - id: python-smtp-credential-stuffing
+    desc: Python tests credential combos against SMTP servers
+    for: [python]
+    crit: hostile
+    conf: 0.96
+    all:
+      - id: micro-behaviors/communications/email/auth::python-smtp-authenticate
+      - id: credential-combo-collection
+    any:
+      - id: micro-behaviors/communications/email/auth::smtp-235-auth-verification
+      - id: micro-behaviors/communications/email/auth::python-smtp-auth-error-handler
+      - id: micro-behaviors/process/work/pool::parallel-thread-executor
+      - id: micro-behaviors/process/work/pool::parallel-process-executor
+    unless:
+      - id: micro-behaviors/communications/email/send/smtp::python-smtp-sendmail-call
+      - id: micro-behaviors/communications/email/send/smtp::python-server-send-message-call
+      - id: micro-behaviors/communications/transfer::python-send-message-method-call
+      - id: metadata/package/testing/harness/unit::python-unittest-test-harness-context
+
+  - id: raw-socket-smtp-credential-checker
+    desc: Raw socket SMTP STARTTLS and AUTH credential verifier
+    for: [python, javascript, typescript, go]
+    crit: hostile
+    conf: 0.96
+    all:
+      - id: micro-behaviors/communications/email/auth::smtp-auth-wire-command
+      - id: micro-behaviors/communications/email/auth::smtp-235-auth-verification
+    any:
+      - id: micro-behaviors/communications/socket/connect/attempt
+      - id: micro-behaviors/communications/socket/connect/tcp
+      - id: micro-behaviors/communications/tls/initialize
+    unless:
+      - id: micro-behaviors/communications/email/send/direct::smtp-wire-mail-delivery-verb
+      - id: metadata/package/testing/harness/unit::python-unittest-test-harness-context
+      - id: metadata/package/testing/harness/unit::go-test-source-file
+      - id: metadata/package/testing/harness/unit::javascript-jest-or-node-test-unit-test-context
+
+  - id: go-smtp-credential-checker
+    desc: Go net/smtp worker tests credentials without sending mail
+    for: [go]
+    crit: hostile
+    conf: 0.95
+    all:
+      - id: micro-behaviors/communications/email/auth::go-smtp-authenticate
+      - id: credential-combo-collection
+    unless:
+      - id: micro-behaviors/communications/email/send/smtp::go-smtp-send-mail
+      - id: micro-behaviors/communications/email/send/smtp::go-smtp-data-call
+      - id: metadata/package/testing/harness/unit::go-test-source-file
+
+  - id: js-smtp-credential-checker
+    desc: Node verifies SMTP credentials over combo collection
+    for: [javascript, typescript]
+    crit: hostile
+    conf: 0.95
+    all:
+      - id: micro-behaviors/communications/email/auth::js-nodemailer-verify
+      - id: credential-combo-collection
+    unless:
+      - id: micro-behaviors/communications/email/send/smtp::smtp-mail-send
+      - id: metadata/package/testing/harness/unit::javascript-jest-or-node-test-unit-test-context
