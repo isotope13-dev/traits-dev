@@ -216,16 +216,56 @@ traits:
             )
         }
 
-composite_rules:
-  - id: x64-indirect-winhttp-opt31-setup
-    desc: Indirect option-31 cert-ignore stack setup
-    crit: component
-    conf: 0.96
+  # Compilers that keep the flags in a frame slot can order the call as
+  # r9d=4, flags store, lea r8, mov rcx, then lea edx,[r9+0x1b]. Option 31 is
+  # SECURITY_FLAGS for WinHTTP and WinINet alike; 0x3300 sets the CA, CN, date
+  # and usage ignore bits. The earlier leaves expect mov edx,1Fh, so this
+  # schedule needs its own match. The x64 call shape does not name the API.
+  - id: x64-winhttp-lea-option31-frame-cert-ignore
+    desc: Option 31 cert-ignore flags stored on stack
+    crit: notable
+    conf: 0.98
     for: [pe, dll]
-    any:
-      - id: x64-indirect-winhttp-opt31-cert-ignore-setup
-      - id: x64-indirect-winhttp-opt31-disp32-setup
+    if:
+      type: yara
+      source: |
+        import "pe"
+        rule x64_winhttp_lea_option31_frame_cert_ignore {
+          strings:
+            $bp = {
+              41 B9 04 00 00 00
+              C7 85 ?? ?? ?? ?? ?? ?? ?? ??
+              4C 8D 85 ?? ?? ?? ??
+              [0-8]
+              41 8D 51 1B
+            }
+            $sp = {
+              41 B9 04 00 00 00
+              C7 84 24 ?? ?? ?? ?? ?? ?? ?? ??
+              4C 8D 84 24 ?? ?? ?? ??
+              [0-8]
+              41 8D 51 1B
+            }
+          condition:
+            pe.is_64bit() and
+            for any s in (0..pe.number_of_sections-1) : (
+              pe.sections[s].characteristics & pe.SECTION_MEM_EXECUTE != 0 and
+              (
+                (for any c in (1..#bp) : (
+                  @bp[c] >= pe.sections[s].raw_data_offset and
+                  @bp[c]+!bp[c] <= pe.sections[s].raw_data_offset+pe.sections[s].raw_data_size and
+                  (uint32(@bp[c]+12) & 0x3300) != 0
+                )) or
+                (for any c in (1..#sp) : (
+                  @sp[c] >= pe.sections[s].raw_data_offset and
+                  @sp[c]+!sp[c] <= pe.sections[s].raw_data_offset+pe.sections[s].raw_data_size and
+                  (uint32(@sp[c]+13) & 0x3300) != 0
+                ))
+              )
+            )
+        }
 
+composite_rules:
   - id: x64-indirect-winhttp-certificate-ignore-call
     desc: Indirect WinHTTP certificate-ignore call setup
     crit: notable
@@ -234,8 +274,11 @@ composite_rules:
     attack: T1553.004
     near_bytes: 64
     all:
-      - id: x64-indirect-winhttp-opt31-setup
       - id: x64-winhttp-dword-option-size-r9
+    any:
+      - id: x64-indirect-winhttp-opt31-cert-ignore-setup
+      - id: x64-indirect-winhttp-opt31-disp32-setup
+      - id: x64-winhttp-lea-option31-frame-cert-ignore
 
   - id: x64-winhttp-or-security-flags-bypass
     desc: WinHTTP ORs security flags to skip TLS
