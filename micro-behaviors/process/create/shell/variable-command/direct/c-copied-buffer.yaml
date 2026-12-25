@@ -1,21 +1,55 @@
 # Text is copied into a named buffer and another function runs that buffer.
 defaults:
   platforms: [unix]
+  for: [c, cpp]
+  attack: T1059.004
+  crit: notable
 
 traits:
-  - id: c-copied-buffer-run-by-shell
-    desc: C runs text copied into a buffer
-    crit: notable
+  - id: c-copied-identifier-buffer
+    desc: C copies text into a named buffer
+    crit: component
     conf: 0.9
-    for: [c, cpp]
-    attack: T1059.004
+    if:
+      type: tree-sitter
+      query: |
+        ((call_expression
+           function: (identifier) @copy
+           arguments: (argument_list . (identifier) @to . (identifier) @from))
+         (#any-of? @copy "strcpy" "strncpy" "strlcpy" "stpcpy" "stpncpy" "stplcpy" "memcpy" "memncpy" "memlcpy"))
+
+  - id: c-copied-buffer-run-by-system
+    desc: C shell runs a buffer copied elsewhere
+    conf: 0.9
     if:
       type: tree-sitter
       query: |
         (translation_unit
           (function_definition body: [(_ (expression_statement (call_expression function: (identifier) @copy arguments: (argument_list . (identifier) @to . (identifier) @from)))) (_ (_ (expression_statement (call_expression function: (identifier) @copy arguments: (argument_list . (identifier) @to . (identifier) @from))))) (_ (_ (_ (expression_statement (call_expression function: (identifier) @copy arguments: (argument_list . (identifier) @to . (identifier) @from))))))])
-          (function_definition body: [(_ [(call_expression function: (identifier) @run arguments: (argument_list . (identifier) @cmd)) (_ (string_literal) @flag . (identifier) @cmd)]) (_ (_ [(call_expression function: (identifier) @run arguments: (argument_list . (identifier) @cmd)) (_ (string_literal) @flag . (identifier) @cmd)])) (_ (_ (_ [(call_expression function: (identifier) @run arguments: (argument_list . (identifier) @cmd)) (_ (string_literal) @flag . (identifier) @cmd)]))) (_ (_ (_ (_ [(call_expression function: (identifier) @run arguments: (argument_list . (identifier) @cmd)) (_ (string_literal) @flag . (identifier) @cmd)]))))])
-          (#match? @copy "^(str|stp|mem)[nl]?cpy$")
-          (#match? @run "^_?(system|popen)$")
+          (function_definition body: [(_ (call_expression function: (identifier) @run arguments: (argument_list . (identifier) @cmd))) (_ (_ (call_expression function: (identifier) @run arguments: (argument_list . (identifier) @cmd)))) (_ (_ (_ (call_expression function: (identifier) @run arguments: (argument_list . (identifier) @cmd))))) (_ (_ (_ (_ (call_expression function: (identifier) @run arguments: (argument_list . (identifier) @cmd))))))])
+          (#any-of? @copy "strcpy" "strncpy" "strlcpy" "stpcpy" "stpncpy" "stplcpy" "memcpy" "memncpy" "memlcpy")
+          (#any-of? @run "system" "popen" "_system" "_popen")
+          (#eq? @to @cmd))
+
+  - id: c-copied-buffer-in-shell-dash-c
+    desc: C copies buffer used after sh -c
+    conf: 0.9
+    if:
+      type: tree-sitter
+      query: |
+        (translation_unit
+          (function_definition body: [(_ (expression_statement (call_expression function: (identifier) @copy arguments: (argument_list . (identifier) @to . (identifier) @from)))) (_ (_ (expression_statement (call_expression function: (identifier) @copy arguments: (argument_list . (identifier) @to . (identifier) @from))))) (_ (_ (_ (expression_statement (call_expression function: (identifier) @copy arguments: (argument_list . (identifier) @to . (identifier) @from))))))])
+          (function_definition body: [(_ (_ (string_literal) @flag . (identifier) @cmd)) (_ (_ (_ (string_literal) @flag . (identifier) @cmd))) (_ (_ (_ (_ (string_literal) @flag . (identifier) @cmd)))) (_ (_ (_ (_ (_ (string_literal) @flag . (identifier) @cmd)))))])
+          (#any-of? @copy "strcpy" "strncpy" "strlcpy" "stpcpy" "stpncpy" "stplcpy" "memcpy" "memncpy" "memlcpy")
           (#eq? @flag "\"-c\"")
           (#eq? @to @cmd))
+
+composite_rules:
+  - id: c-copied-buffer-run-by-shell
+    desc: C runs text copied into a buffer
+    conf: 0.9
+    all:
+      - id: c-copied-identifier-buffer
+    any:
+      - id: c-copied-buffer-run-by-system
+      - id: c-copied-buffer-in-shell-dash-c
