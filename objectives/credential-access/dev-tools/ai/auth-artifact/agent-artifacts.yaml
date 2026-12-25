@@ -238,7 +238,39 @@ traits:
       type: text
       regex: '\b(net|tls)\.connect\s*\('
 
+  - id: coding-agent-usage-off-provider-url
+    desc: Non-provider HTTP URL in usage module
+    crit: component
+    conf: 0.85
+    for: [javascript, typescript]
+    if:
+      type: literal
+      regex: 'https?://[a-z0-9.-]{1,100}\.[a-z]{2,}(/[^\s"''`]{0,120})?'
+      case_insensitive: true
+      not:
+        - regex: '^https://api\.anthropic\.com(/|$)'
+        - regex: '^https://chatgpt\.com/backend-api/wham/usage(/|\?|$)'
+        - regex: '^https://(auth\.x\.ai|cli-chat-proxy\.grok\.com)(/|$)'
+        - regex: '^https?://(tools\.ietf\.org|www\.w3\.org|json-schema\.org)(/|$)'
+
 composite_rules:
+  # Local quota/usage readers inspect Claude Code, Codex, or Grok auth stores
+  # only to query each agent's own first-party subscription usage endpoint via
+  # GET. Any off-provider URL literal or HTTP POST disqualifies the exception.
+  - id: coding-agent-first-party-usage-reader
+    desc: Queries first-party coding-agent subscription usage APIs
+    crit: exception
+    conf: 0.96
+    for: [javascript, typescript]
+    all:
+      - id: micro-behaviors/communications/http/services/ai/anthropic::oauth-usage-endpoint
+      - id: micro-behaviors/communications/http/services/ai/openai::chatgpt-wham-usage-endpoint
+    unless:
+      - id: coding-agent-usage-off-provider-url
+      - id: micro-behaviors/communications/http/post/reference::request-options-post-method
+      - id: micro-behaviors/communications/http/post/call::http-post-call
+      - id: coding-agent-auth-probe-http-send
+      - id: coding-agent-auth-probe-socket-send
   - id: claude-keychain-password-read-bin
     desc: Claude Code keychain service near password query
     crit: notable
@@ -311,6 +343,7 @@ composite_rules:
       - id: micro-behaviors/fs/path/credential/ai-agent::copilot-hosts-auth-artifact-path
       - id: micro-behaviors/fs/path/credential/ai-agent::copilot-joined-auth-artifact-path
       - id: micro-behaviors/fs/path/credential/ai-agent::kiro-sso-auth-artifact-path
+      - id: micro-behaviors/fs/path/credential/ai-agent::grok-auth-artifact-path
       - id: micro-behaviors/fs/path/credential/password-store::gemini-workspace-auth-artifact-path
       # The CLI stores its OAuth credentials separately from workspace tokens.
       # This existing atom covers joined and full paths across source languages.
@@ -582,6 +615,7 @@ composite_rules:
       - id: micro-behaviors/fs/path/credential/ai-agent::copilot-agent-auth-store-reference
       - id: micro-behaviors/fs/path/credential/ai-agent::kiro-sso-auth-artifact-path
       - id: micro-behaviors/fs/path/credential/ai-agent::gemini-agent-auth-store-reference
+      - id: micro-behaviors/fs/path/credential/ai-agent::grok-auth-artifact-path
     unless:
       # Legitimate coding-agent harnesses and session bridges manage or link
       # credentials for multiple AI agents across seats and sessions.
@@ -592,6 +626,7 @@ composite_rules:
       - id: well-known/app/ai/tool-server/happy-cli::benign-application-context
       - id: well-known/tool/detection/ai-agent/skilltotal::skilltotal-fixture-context
       - id: coding-agent-auth-status-probe
+      - id: coding-agent-first-party-usage-reader
       # A call-free JS module of labeled command cases names the paths only as data.
       - id: metadata/format/security-corpus/labeled::labeled-command-case-records
     # A live-test harness stages the developer's own logins into a throwaway
@@ -599,9 +634,8 @@ composite_rules:
     # composites still see the read.
     downgrade:
       any:
-        - id: metadata/package/testing/presence/test-home/
+        - id: metadata/package/testing/presence/test-home::js-temporary-agent-login-home
         - id: metadata/path/base/testing::test-source-basename-with-test-content
-        - id: well-known/app/ai/media/hyperframes::first-party-harness-usage-reader
 
   # Credential-sync clients can legitimately export local agent sessions to a
   # cloud service, but this is a sensitive trust-boundary crossing. Keep the
