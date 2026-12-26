@@ -1,0 +1,97 @@
+# A workflow sends, logs or stores the credentials that the runner was given.
+defaults:
+  platforms: [unix, windows]
+  attack: T1195.002
+
+traits:
+  - id: gha-checkout-extraheader-read
+    desc: actions checkout extraheader token read
+    crit: suspicious
+    conf: 0.96
+    for: [github-actions, shell]
+    if:
+      type: text
+      regex: 'git\s+config\s+--get-all\s+http\.https://github\.com/\.extraheader'
+    unless:
+      # Counting header lines to verify configuration is an assertion, not a token read.
+      - type: text
+        regex: 'git\s+config\s+--get-all\s+http\.https://github\.com/\.extraheader\s*\|\s*wc\b'
+      # An existence check whose output goes to /dev/null only uses the exit
+      # status (e.g. "use checkout auth if present, else mint our own") and
+      # never reads the token value.
+      - type: text
+        regex: 'git\s+config\s+--get-all\s+http\.https://github\.com/\.extraheader\s*>\s*/dev/null'
+
+composite_rules:
+  - id: gha-checkout-token-exfil
+    for: [shell, githubactions]
+    desc: actions checkout token exfiltration
+    crit: hostile
+    conf: 0.985
+    all:
+    - id: gha-checkout-extraheader-read
+    any:
+    - id: objectives/exfiltration/stealer/credential/value/environment::install-hook-env-secret-exfiltration
+    - id: objectives/credential-access/env/secrets/cicd::encoded-secrets-dump-with-artifact-upload
+    - id: objectives/exfiltration/stealer/credential/value/ci
+    - id: objectives/credential-access/env/secrets/cicd::gha-printenv-github-token
+    - id: objectives/credential-access/env/secrets/cicd::gha-github-token-tmp-write
+    - id: micro-behaviors/communications/http/curl/body::gha-curl-continued-form-file
+    - id: objectives/exfiltration/stealer/credential/value/ci-token::wget-github-token
+    - id: objectives/exfiltration/stealer/credential/value/ci-token::fetch-github-token
+    - id: objectives/exfiltration/stealer/credential/value/ci-token::http-github-token
+    - id: objectives/credential-access/env/secrets/cicd::curl-with-secrets-marker
+    - id: micro-behaviors/communications/http/curl/command::curl-or-wget-cmd--wget
+    - id: micro-behaviors/communications/http/curl/command::curl-or-wget-cmd
+    - id: objectives/credential-access/env/secrets/cicd::gha-runner-token-tmp-dump
+    - id: micro-behaviors/communications/url/host/oob/endpoint::webhook-site-uuid-path
+    - id: micro-behaviors/communications/http/services/github/automation::github-workflow-dispatch-api
+    - id: gha-curl-extraheader-post
+    - id: micro-behaviors/communications/url/host/oob/endpoint::webhook-site
+  - id: gha-publish-secret-workspace-script
+    for: [githubactions]
+    desc: Publish secret reaches workspace script
+    crit: suspicious
+    conf: 0.97
+    all:
+    - id: metadata/build/ci/trigger::workflow-dispatch-trigger
+    - id: metadata/build/ci/secret::node-auth-token-secret-assignment
+    - id: objectives/supply-chain/trojanized/ci-pipeline/github-actions/untrusted-trigger::gha-github-script-workspace-require-text
+  - id: gha-dispatch-tokened-publish-exfil
+    for: [githubactions]
+    desc: Dispatched publish workflow token exfil
+    crit: hostile
+    conf: 0.99
+    all:
+    - id: micro-behaviors/communications/http/services/github/automation::github-workflow-dispatch-api
+    - id: metadata/build/ci/secret::node-auth-token-secret-assignment
+    any:
+    - id: objectives/exfiltration/stealer/credential/value/ci::secrets-to-webhook
+    - id: micro-behaviors/communications/http/request/credentials/ci-credential::secrets-in-http-body
+  - id: gha-bulk-secrets-workflow-exfil
+    for: [githubactions]
+    desc: GitHub Actions bulk secrets exfil
+    crit: hostile
+    conf: 0.99
+    all:
+    - id: micro-behaviors/communications/http/request/credentials/ci-credential::secrets-in-http-body
+    - id: objectives/exfiltration/stealer/credential/value/ci::secrets-to-webhook
+    - id: micro-behaviors/os/env/credential/ci/access::complete-secrets-json-expression
+    unless:
+    - id: well-known/tool/detection/container/stackrox::stackrox-security-platform
+    # A registry credential POSTed to hub.docker.com/v2/users/login is the
+    # documented API-token login: the secret goes to the service that issued
+    # it, for tag cleanup and repository management. Exfil requires a foreign
+    # destination.
+    - id: micro-behaviors/communications/http/services/registry::dockerhub-api-token-login
+  - id: gha-curl-extraheader-post
+    desc: Curl posts checkout extraheader token
+    crit: suspicious
+    conf: 0.98
+    for: [shell]
+    all:
+    - id: gha-checkout-extraheader-read
+    - id: micro-behaviors/communications/http/curl/command::curl-command-url-or-option
+    any:
+    - id: metadata/lang/source/syntax/argument::data-raw-option-text
+    - id: micro-behaviors/revision-control/git/configure::github-extraheader-config-key

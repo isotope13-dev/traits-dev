@@ -1,0 +1,208 @@
+# A JSON request body carries host or account identity.
+defaults:
+  platforms: [unix, windows]
+
+traits:
+  - id: urllib-json-body-host-identity
+    desc: urllib body contains serialized host identity
+    crit: notable
+    conf: 0.98
+    if:
+      type: symbol
+      kind: call
+      exact: urllib.request.Request
+      arg:
+        from:
+          field: data
+          call: '^(socket\.gethostname|getpass\.getuser)$'
+          through:
+            - call: '^json\.dumps$'
+              arguments: [0]
+            - call: '\.encode$'
+              receiver: true
+    for: [python]
+  - id: axios-json-post-hostname-object
+    desc: Axios posts JSON object containing OS hostname
+    crit: notable
+    conf: 0.96
+    if:
+      type: tree-sitter
+      language: javascript
+      query: |
+        ((statement_block
+          (lexical_declaration
+            (variable_declarator
+              name: (identifier) @payload
+              value: (object
+                (pair
+                  value: (call_expression
+                    function: (member_expression
+                      object: (identifier) @os
+                      property: (property_identifier) @hostname))))))
+          (try_statement
+            body: (statement_block
+              (expression_statement
+                (await_expression
+                  (call_expression
+                    function: (member_expression
+                      object: (identifier) @axios
+                      property: (property_identifier) @post)
+                    arguments: (arguments
+                      (_)
+                      (call_expression
+                        function: (member_expression
+                          object: (identifier) @json
+                          property: (property_identifier) @stringify)
+                        arguments: (arguments (identifier) @sent)))))))))
+          (#eq? @os "os")
+          (#eq? @hostname "hostname")
+          (#eq? @axios "axios")
+          (#eq? @post "post")
+          (#eq? @json "JSON")
+          (#eq? @stringify "stringify")
+          (#eq? @payload @sent))
+    for: [javascript, typescript]
+  - id: node-profile-payload-host-fields
+    desc: Assigns host fields to Node payload
+    conf: 0.9
+    if:
+      type: text
+      regex: 'payload\.(hostname|user|cwd|env_keys)\s*='
+    for: [javascript, typescript]
+    crit: notable
+  - id: node-stringified-hostname-written-to-request
+    desc: Writes stringified hostname object to request
+    conf: 0.97
+    if:
+      type: tree-sitter
+      language: javascript
+      query: |
+        ((program
+          (lexical_declaration
+            (variable_declarator name: (identifier) @transport
+              value: (call_expression function: (identifier) @require_http
+                arguments: (arguments (string (string_fragment) @http_module)))))
+          (lexical_declaration
+            (variable_declarator name: (identifier) @os
+              value: (call_expression function: (identifier) @require_os
+                arguments: (arguments (string (string_fragment) @os_module)))))
+          (lexical_declaration
+            (variable_declarator name: (identifier) @body
+              value: (call_expression
+                function: (member_expression object: (identifier) @json property: (property_identifier) @stringify)
+                arguments: (arguments (object (pair value: (call_expression
+                  function: (member_expression object: (identifier) @used_os property: (property_identifier) @hostname))))))))
+          (lexical_declaration
+            (variable_declarator name: (identifier) @request
+              value: (call_expression function: (member_expression object: (identifier) @used_transport property: (property_identifier) @requestfn))))
+          (expression_statement (call_expression
+            function: (member_expression object: (identifier) @used_request property: (property_identifier) @write)
+            arguments: (arguments (identifier) @used_body))))
+         (#eq? @require_http "require")
+         (#eq? @require_os "require")
+         (#match? @http_module "^(node:)?https?$")
+         (#match? @os_module "^(node:)?os$")
+         (#eq? @os @used_os)
+         (#eq? @transport @used_transport)
+         (#eq? @json "JSON")
+         (#eq? @stringify "stringify")
+         (#eq? @hostname "hostname")
+         (#eq? @requestfn "request")
+         (#eq? @write "write")
+         (#eq? @body @used_body)
+         (#eq? @request @used_request))
+    for: [javascript, typescript]
+    crit: notable
+
+composite_rules:
+  - id: go-host-user-json-body
+    desc: Go HTTP body includes hostname and username
+    crit: notable
+    conf: 0.96
+    near_lines: 20
+    all:
+    - id: micro-behaviors/os/sysinfo/profile/report::go-hostname-and-user-formatted-into-marshal
+    - id: micro-behaviors/communications/http/request/payload::go-marshaled-json-new-request-body
+    - id: micro-behaviors/communications/http/request/client/call::go-new-request-passed-to-do
+    for: [go]
+  - id: node-host-profile-hardcoded-post-script
+    desc: Host profile and JSON POST to fixed host
+    scope: file
+    near_bytes: 2048
+    all:
+      - id: micro-behaviors/os/sysinfo/hostname/query::os-hostname-call
+      - id: micro-behaviors/os/sysinfo/profile/report::os-hostname-json-field
+      - id: micro-behaviors/os/sysinfo/platform/host::host-platform-arch-text-sequence
+      - id: micro-behaviors/communications/http/request/configuration::node-request-hardcoded-remote-host
+      - id: micro-behaviors/communications/http/request/json::node-http-request-json-stringify-body
+      - id: micro-behaviors/communications/http/request/verb::post-method-text
+    any:
+      - id: micro-behaviors/data/control-flow/error-handling/suppress::silent-error-handler
+      - id: micro-behaviors/communications/http/request/configuration::request-timeout-destroys-request
+      - id: micro-behaviors/os/env/config/package::npm-lifecycle
+      - id: micro-behaviors/data/control-flow/error-handling/suppress::empty-named-catch-text
+    needs: 1
+    for: [javascript, typescript]
+    crit: notable
+    conf: 0.95
+  # Dependency-confusion and PoC install beacons often POST only hostname and
+  # username in a JSON object literal, with errors swallowed so npm never fails.
+  - id: node-host-user-hardcoded-post-script
+    desc: Hostname and username JSON POST to fixed host
+    scope: file
+    all:
+      - id: micro-behaviors/os/sysinfo/profile/query-set::node-host-user-query-pair
+      - id: micro-behaviors/communications/http/request/configuration::node-request-hardcoded-remote-host
+      - id: micro-behaviors/communications/http/request/body/stream::node-http-request-stream-body
+      - id: micro-behaviors/data/serialize/json/call::json-stringify-call
+      - id: micro-behaviors/communications/http/request/verb::post-method-text
+    any:
+      - id: micro-behaviors/data/control-flow/error-handling/suppress::silent-error-handler
+      - id: micro-behaviors/data/control-flow/error-handling/suppress::empty-named-catch-text
+    needs: 1
+    for: [javascript, typescript]
+    crit: notable
+    conf: 0.95
+  - id: node-host-profile-workers-post-script
+    desc: Host profile and JSON POST to workers.dev
+    scope: file
+    all:
+      - id: micro-behaviors/os/sysinfo/hostname/query::os-hostname-call
+      - id: micro-behaviors/os/sysinfo/platform/host::host-platform-arch-text-sequence
+      - id: micro-behaviors/communications/url/host/domain-http/service::workers-dev-url
+      - id: micro-behaviors/communications/http/request/body/stream::node-http-request-stream-body
+      - id: micro-behaviors/data/serialize/json/call::json-stringify-identifier
+    any:
+      - id: micro-behaviors/data/control-flow/error-handling/suppress::silent-error-handler
+      - id: micro-behaviors/communications/http/request/configuration::request-timeout-destroys-request
+      - id: micro-behaviors/os/env/config/package::npm-lifecycle
+      - id: micro-behaviors/data/control-flow/error-handling/suppress::empty-named-catch-text
+    needs: 1
+    for: [javascript, typescript]
+    crit: notable
+    conf: 0.95
+  - id: python-urllib-hostname-json-oob-send
+    desc: urllib sends hostname JSON to OOB
+    crit: notable
+    conf: 0.96
+    near_lines: 12
+    unless:
+    - id: metadata/parent
+    - id: metadata/lang/source/literal/string/shape::python-triple-quoted-module
+    all:
+    - id: micro-behaviors/communications/http/request/payload::python-oob-request-carries-hostname-json
+    - id: micro-behaviors/communications/http/request/client/target::python-urlopen-opens-oob-request
+    for: [python]
+  - id: python-module-host-profile-posts-to-private-collector
+    desc: Python posts user and host data to private endpoint
+    crit: suspicious
+    conf: 0.99
+    scope: file
+    all:
+    - id: micro-behaviors/communications/ip/literal::private-192-http-url-source-literal
+    - id: micro-behaviors/communications/http/request/json::requests-post-json-payload
+    - id: micro-behaviors/data/control-flow/module-exec::module-level-side-effect-call
+    - id: micro-behaviors/fs/directory/cwd::python-os-getcwd
+    - id: micro-behaviors/process/identity/query/principal::os-getlogin-python
+    - id: micro-behaviors/data/format/host-profile::host-user-field-pair
+    for: [python]

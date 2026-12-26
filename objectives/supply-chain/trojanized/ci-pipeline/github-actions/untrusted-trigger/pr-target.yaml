@@ -1,0 +1,362 @@
+# An outsider's pull request, issue, comment or artifact reaches a job that holds secrets or write access.
+defaults:
+  platforms: [unix, windows]
+  attack: T1195.002
+
+traits:
+  - id: gha-github-script-workspace-require-text
+    desc: github-script requires workspace file text
+    crit: notable
+    conf: 0.92
+    for: [github-actions]
+    if:
+      type: text
+      regex: 'actions/github-script[\s\S]{0,900}require\s*\(\s*[''"]?\$\{\{\s*github\.workspace\s*\}\}/'
+  - id: gha-npm-workspace-exec
+    desc: Workflow runs npm ci, test or script
+    crit: component
+    conf: 0.94
+    for: [github-actions]
+    if:
+      type: value
+      path: jobs.*.steps[*].run
+      regex: '\bnpm\s+(ci|test|run)\b'
+  # `npm install --global <name>` fetches a named registry package and builds
+  # nothing from the checkout, so an install that carries -g is not local. The
+  # match has to reach the end of the command line without meeting that flag.
+  - id: gha-npm-local-install
+    desc: Workflow runs npm install without global flag
+    crit: component
+    conf: 0.94
+    for: [github-actions]
+    if:
+      type: value
+      path: jobs.*.steps[*].run
+      regex: '\bnpm\s+i(nstall)?([ \t]+([^\s;&|-]|--?[^\s;&|g-])[^\s;&|]*)*[ \t]*([\n;&|]|$)'
+  # A path or variable operand can name the checkout, with or without -g.
+  - id: gha-npm-install-path-operand
+    desc: Workflow npm installs a path or variable
+    crit: component
+    conf: 0.9
+    for: [github-actions]
+    if:
+      type: value
+      path: jobs.*.steps[*].run
+      regex: '\bnpm\s+i(nstall)?\b([^\n;&|]|\\\n){0,200}\s["'']?[.$/]'
+  - id: gha-yarn-pnpm-exec
+    desc: Workflow runs yarn or pnpm command
+    crit: component
+    conf: 0.94
+    for: [github-actions]
+    if:
+      type: value
+      path: jobs.*.steps[*].run
+      regex: '\b(yarn|pnpm)\s+(install|test|run)\b'
+  - id: gha-native-workspace-build-exec
+    desc: Workflow runs native build or test command
+    crit: component
+    conf: 0.94
+    for: [github-actions]
+    if:
+      type: value
+      path: jobs.*.steps[*].run
+      regex: '\b(pytest|make|cargo\s+test|go\s+test)\b'
+  - id: gha-workflow-run-artifact-download
+    desc: Downloads artifact from triggering workflow_run
+    crit: notable
+    conf: 0.96
+    for: [github-actions]
+    if:
+      type: value
+      path: jobs.*.steps[*].with.run-id
+      regex: 'github\.event\.workflow_run\.id\b'
+  - id: gha-absolute-shell-script-command
+    desc: Workflow launches an absolute shell script
+    crit: notable
+    for: [github-actions]
+    if:
+      type: value
+      path: jobs.*.steps[*].run
+      regex: '(^|[;&|\n])[ \t]*(bash|sh)\s+["'']?[/$][^\s"'';&|]{0,160}'
+      # A script under the checkout ($GITHUB_WORKSPACE) is repository code, not a
+      # launch of a downloaded artifact. Artifact unpacking is covered by the zip
+      # and tar extract legs; a workflow_run that runs its own checked-out script
+      # (a leak scanner or PR commenter) is the common safe pattern.
+      not:
+        - regex: '\$\{?GITHUB_WORKSPACE\}?/'
+  # Run-step launches of repo code: an interpreter on a script, a shell script
+  # invoked by path, or an npm, pnpm or yarn task (lifecycle scripts execute).
+  - id: gha-run-repo-interpreter-script
+    desc: Run step launches interpreter script
+    crit: component
+    conf: 0.9
+    for: [github-actions]
+    if:
+      type: value
+      path: jobs.*.steps[*].run
+      # A URL argument (sh -s https://host/x.sh) is a remote script, not repo code.
+      regex: '(^|\s)(bash|node|python3|sh)\s+[^\s:]{1,80}\.'
+  - id: gha-run-repo-shell-script-path
+    desc: Run step invokes shell script path
+    crit: component
+    conf: 0.9
+    for: [github-actions]
+    if:
+      type: value
+      path: jobs.*.steps[*].run
+      # Colon-free token only: curl ... https://host/install.sh | sh is a remote
+      # installer, and a checked-out script path has no scheme.
+      regex: '(^|\s)[^\s:]{1,80}\.sh(\s|$)'
+  - id: gha-run-package-script
+    desc: Run step executes package task
+    crit: component
+    conf: 0.9
+    for: [github-actions]
+    if:
+      type: value
+      path: jobs.*.steps[*].run
+      regex: '\b(npm|pnpm|yarn)\s+(ci|run)\b'
+  - id: gha-run-make-or-jvm-build
+    desc: Run step invokes make or JVM build
+    crit: component
+    conf: 0.85
+    for: [github-actions]
+    if:
+      type: value
+      path: jobs.*.steps[*].run
+      regex: '(^|[\s;&|])(g?make\s+[-\w./]{1,40}|\./gradlew\s|mvnw?\s)'
+  - id: gha-run-go-run-or-test
+    desc: Run step runs go run or test
+    crit: component
+    conf: 0.85
+    for: [github-actions]
+    if:
+      type: value
+      path: jobs.*.steps[*].run
+      regex: '(^|[\s;&|])go\s+(run|test)\s'
+
+composite_rules:
+  - id: gha-artifact-unpack-or-exec
+    desc: Workflow unpacks or executes shell script
+    crit: component
+    conf: 0.92
+    for: [github-actions]
+    scope: file
+    any:
+      - id: micro-behaviors/data/archive/extract/zip::gha-artifact-unzip-command
+      - id: micro-behaviors/data/archive/extract/tar::gha-artifact-tar-extract-command
+      - id: gha-absolute-shell-script-command
+  - id: gha-pr-target-head-checkout-exec
+    desc: PR target head checkout coexists with build steps
+    # File-wide evidence establishes co-occurrence, not execution of the head.
+    # Builds may be in jobs that exclude pull_request_target, while a review
+    # job checks out the PR head. It also does not establish an external head:
+    # same-repository bot branches use this trigger and ref.
+    # Keep the risk visible until checkout, build and guards can be correlated
+    # within jobs. A file-wide author gate could hide a second unsafe job.
+    crit: suspicious
+    conf: 0.95
+    for: [github-actions]
+    all:
+      - id: metadata/build/ci/gate::gha-pr-target-external-head-checkout
+    any:
+      - id: gha-npm-workspace-exec
+      - id: gha-npm-local-install
+      - id: gha-npm-install-path-operand
+      - id: gha-yarn-pnpm-exec
+      - id: gha-native-workspace-build-exec
+    unless:
+      - id: well-known/tool/detection/code-analysis/semgrep::rule-test-annotation
+      - id: metadata/package/testing/presence/path::github-actions-testdata-directory-path
+      - id: metadata/build/ci/gate::job-disabled-false-gate
+      # Dependabot PR author in a job pinned to this repository: the head is
+      # bot-pushed branch code, as the external-head exception already accepts.
+      # Each leg order is one regex; the gate keeps an OR escape from joining them.
+      - id: metadata/build/ci/gate::dependency-bot-pr-author-repository-pinned-job-conjunction
+      - id: metadata/build/ci/gate::repository-pinned-dependency-bot-pr-author-job-conjunction
+      # A maintainer applies the CI opt-in label to run PR code with the full
+      # matrix: the same approval idiom as the safe-to-test gates.
+      - id: metadata/build/ci/gate::opt-in-test-label-contains-gate
+    # Secruna's rules/SCN-602.tests negatives hold a review job after an agent
+    # step; they are scanner corpus, retained one step lower.
+    downgrade:
+      scope: archive
+      any:
+        - id: well-known/tool/detection/agent/secruna::secruna-scanner-context
+  - id: gha-workflow-run-untrusted-artifact-exec
+    desc: workflow_run unpacks or runs triggering artifact
+    crit: suspicious
+    conf: 0.95
+    for: [github-actions]
+    # Trigger, download and unpack are one workflow's behavior. Without
+    # file scope, legs from separate workflows in one tree joined into a
+    # finding no single workflow has.
+    scope: file
+    all:
+      - id: metadata/build/ci/trigger::workflow-run-trigger
+      - id: gha-workflow-run-artifact-download
+      - id: gha-artifact-unpack-or-exec
+    unless:
+      - id: metadata/build/ci/gate::job-disabled-false-gate
+      # Sole job restricted to same-repository heads: the artifact came from a
+      # run of a branch in this repository, not a fork.
+      - id: metadata/build/ci/gate::single-job-same-repository-workflow-run
+      # A pinned tool download verified by checksum before unpacking (for
+      # example a CLI install step) is not artifact exec.
+      - id: metadata/build/ci/gate::gha-run-checksum-verified-download
+    any:
+      - id: metadata/build/ci/permission::workflow-or-job-contents-write
+      - id: metadata/build/ci/permission::id-token-write-permission
+      - id: metadata/build/ci/secret::step-environment-secret-reference
+      - id: metadata/build/ci/secret::action-secret-input
+  - id: gha-workflow-run-repo-exec-step
+    desc: workflow_run run step executes repo code
+    crit: component
+    conf: 0.9
+    for: [github-actions]
+    scope: file
+    any:
+      - id: gha-run-repo-interpreter-script
+      - id: gha-run-repo-shell-script-path
+      - id: gha-run-package-script
+      - id: gha-run-make-or-jvm-build
+      - id: gha-run-go-run-or-test
+  # workflow_run checks out the triggering branch or SHA, then runs repo code from
+  # that checkout in a run step with write or secret access. The checkout is
+  # attacker-influenced when the triggering run is a PR from a fork or branch.
+  - id: gha-workflow-run-head-code-exec
+    desc: workflow_run runs triggering branch code with write or secret access
+    crit: suspicious
+    conf: 0.9
+    for: [github-actions]
+    scope: file
+    all:
+      - id: metadata/build/ci/trigger::workflow-run-trigger
+      - id: metadata/build/ci/step::workflow-run-head-checkout
+      - id: gha-workflow-run-repo-exec-step
+    # Fork-excluded single-job workflow: the triggering head is a same-repository
+    # branch, so the run cannot carry an outside contributor's code.
+    unless:
+      - id: metadata/build/ci/gate::single-job-main-push-workflow-run
+      - id: metadata/build/ci/gate::single-job-same-repository-workflow-run
+      - id: metadata/build/ci/gate::job-disabled-false-gate
+      - id: metadata/build/ci/gate::workflow-run-push-main-job-gate
+      - id: metadata/build/ci/gate::workflow-run-push-default-branch-job-gate
+      # Release pipeline: the job resolves a maintainer-created tag at the head
+      # and stops when none exists, so repo code runs only for a tagged release.
+      - id: metadata/build/ci/gate::workflow-run-release-tag-head-gate
+      - id: metadata/build/ci/gate::workflow-run-actor-main-job-gate
+    any:
+      - id: metadata/build/ci/permission::workflow-or-job-contents-write
+      - id: metadata/build/ci/permission::id-token-write-permission
+      - id: metadata/build/ci/secret::step-environment-secret-reference
+      - id: metadata/build/ci/secret::action-secret-input
+  - id: gha-github-script-workspace-require
+    desc: github-script requires workspace file from untrusted PR checkout
+    crit: suspicious
+    conf: 0.92
+    for: [github-actions]
+    # Confused-deputy risk on pull_request_target only when external PR code is checked out.
+    all:
+      - id: metadata/build/ci/gate::gha-pr-target-external-head-checkout
+      - id: gha-github-script-workspace-require-text
+  - id: gha-pr-target-shell-injection
+    for: [githubactions]
+    desc: pull_request_target shell injection risk
+    crit: suspicious
+    conf: 0.98
+    downgrade:
+      scope: package
+      all:
+      - id: metadata/package/testing/presence/integration::fixture-corpus-context
+      - type: path
+        regex: '@v[0-9][^\s]{0,120}/testdata/'
+    unless:
+    - id: metadata/build/ci/gate::dependency-bot-pr-author-gate
+    - id: metadata/package/testing/presence/path::github-actions-testdata-directory-path
+    - id: well-known/tool/detection/code-analysis/semgrep::rule-test-annotation
+    - id: well-known/tool/development/lint/linter::actionlint-workflow-error-annotation
+    - id: well-known/tool/development/lint/linter::sisakulint-rule-example-corpus
+    all:
+    - id: metadata/build/ci/trigger::pull-request-target-trigger
+    any:
+    - id: metadata/build/ci/step::github-actions-pr-title-run
+    - id: metadata/build/ci/step::gha-pr-body-run-interpolation
+  - id: gha-pr-target-checkout-token-theft
+    for: [github-actions]
+    desc: pull_request_target checkout token theft
+    crit: hostile
+    conf: 0.99
+    all:
+    - id: gha-pr-target-shell-injection
+    - id: objectives/supply-chain/trojanized/ci-pipeline/github-actions/secret-disclosure::gha-checkout-extraheader-read
+    any:
+    - id: objectives/supply-chain/trojanized/ci-pipeline/github-actions/secret-disclosure::gha-checkout-token-exfil
+    - id: micro-behaviors/communications/url/host/oob/endpoint::webhook-site
+    - id: micro-behaviors/communications/http/services/github/automation::github-workflow-dispatch-api
+  - id: gha-pr-target-encoded-shell-step
+    for: [githubactions]
+    desc: pull_request_target encoded shell step
+    crit: suspicious
+    conf: 0.98
+    all:
+    - id: metadata/build/ci/trigger::pull-request-target-trigger
+    - id: objectives/anti-static/obfuscation/encoding/base64::base64-decode-exec
+  - id: gha-pr-target-oidc-encoded-shell
+    for: [githubactions]
+    desc: pull_request_target OIDC encoded shell
+    crit: hostile
+    conf: 0.99
+    all:
+    - id: metadata/build/ci/trigger::pull-request-target-trigger
+    - id: metadata/build/ci/permission::id-token-write-permission
+    - id: objectives/anti-static/obfuscation/encoding/base64::base64-decode-exec
+    downgrade:
+      all:
+      - type: path
+        regex: '@v[0-9][^\s]{0,120}/tests?/'
+  - id: gha-pr-target-base64-shell-exec
+    for: [githubactions]
+    desc: pull_request_target base64 shell execution
+    crit: hostile
+    conf: 0.99
+    all:
+    - id: metadata/build/ci/trigger::pull-request-target-trigger
+    - id: micro-behaviors/process/create/shell/pipeline::base64-d-pipe-bash
+    downgrade:
+      all:
+      - type: path
+        regex: '@v[0-9][^\s]{0,120}/tests?/'
+  - id: gha-pr-target-curl-pipe-shell
+    for: [githubactions]
+    desc: PR target checkout and remote shell pipe in workflow
+    crit: suspicious
+    conf: 0.99
+    downgrade:
+      scope: package
+      all:
+      - id: metadata/package/testing/presence/integration::fixture-corpus-context
+      - type: path
+        regex: '@v[0-9][^\s]{0,120}/testdata/'
+    all:
+    - id: metadata/build/ci/trigger::pull-request-target-trigger
+    - id: metadata/build/ci/gate::gha-pr-target-external-head-checkout
+    - id: micro-behaviors/process/create/shell/pipeline::workflow-step-fetch-pipe-shell
+    unless:
+    - id: micro-behaviors/os/package-manager/installer-script::clickhouse-installer-pipe
+  - id: gha-pr-target-python-decoded-exec
+    for: [githubactions]
+    desc: pull_request_target Python decoded exec
+    crit: hostile
+    conf: 0.99
+    all:
+    - id: metadata/build/ci/trigger::pull-request-target-trigger
+    - id: micro-behaviors/process/deploy/script-eval/input::inline-python-decoded-exec-loader
+  - id: gha-pr-target-ruby-encoded-eval
+    for: [githubactions]
+    desc: pull_request_target Ruby encoded eval
+    crit: hostile
+    conf: 0.99
+    all:
+    - id: metadata/build/ci/trigger::pull-request-target-trigger
+    - id: objectives/anti-static/obfuscation/payload/encoded/exec::inline-ruby-base64-eval

@@ -1,0 +1,155 @@
+# The shape of a script module's export. Nothing runs here.
+defaults:
+  platforms: [unix, windows]
+
+traits:
+  - id: js-sole-empty-commonjs-export
+    desc: Entry exports an empty CommonJS object
+    size_max: 120
+    if:
+      type: text
+      regex: '^\s*(//[^\r\n]{0,120}\r?\n\s*)?module\.exports\s*=\s*\{\s*\}\s*;?\s*$'
+    for: [javascript]
+    crit: notable
+    conf: 0.95
+  - id: js-module-exports
+    desc: Exports a JavaScript module through CommonJS
+    crit: baseline
+    conf: 0.88
+    if:
+      type: text
+      regex: '\b(module\.exports\s*=\s*(function|class|\{)|exports\.[A-Za-z_$][A-Za-z0-9_$]*\s*=)'
+    for: [javascript, typescript]
+  - id: js-empty-export-default
+    desc: JavaScript module has an empty default export
+    crit: notable
+    conf: 0.8
+    if:
+      type: text
+      substr: "export default {}"
+    for: [javascript, typescript]
+  - id: commonjs-module-exports-identifier
+    desc: CommonJS module.exports set to an identifier
+    crit: baseline
+    conf: 0.88
+    if:
+      type: text
+      regex: '(?m)^module\.exports\s*=\s*[A-Za-z_$][\w$]*\s*;?\s*$'
+    for: [javascript, typescript]
+  - id: sole-package-require-passthrough
+    desc: Module body only re-exports a package
+    crit: notable
+    conf: 0.93
+    if:
+      type: tree-sitter
+      query: |
+        ([
+        (program . (expression_statement
+            (assignment_expression
+              left: (member_expression
+                object: (identifier) @module
+                property: (property_identifier) @exports)
+              right: (call_expression
+                function: (identifier) @require
+                arguments: (arguments . (string (string_fragment) @target) .)))) @passthrough .)
+        (program . (comment)+ . (expression_statement
+            (assignment_expression
+              left: (member_expression
+                object: (identifier) @module
+                property: (property_identifier) @exports)
+              right: (call_expression
+                function: (identifier) @require
+                arguments: (arguments . (string (string_fragment) @target) .)))) @passthrough .)
+        (program . (expression_statement
+            (assignment_expression
+              left: (member_expression
+                object: (identifier) @module
+                property: (property_identifier) @exports)
+              right: (call_expression
+                function: (identifier) @require
+                arguments: (arguments . (string (string_fragment) @target) .)))) @passthrough . (comment)+ .)
+        (program . (comment)+ . (expression_statement
+            (assignment_expression
+              left: (member_expression
+                object: (identifier) @module
+                property: (property_identifier) @exports)
+              right: (call_expression
+                function: (identifier) @require
+                arguments: (arguments . (string (string_fragment) @target) .)))) @passthrough . (comment)+ .)
+        ]
+        (#eq? @module "module")
+        (#eq? @exports "exports")
+        (#eq? @require "require")
+        (#match? @target "^[@\\w][^\\x27\\x22]{0,80}$"))
+    for: [javascript, typescript]
+  - id: sole-package-esm-reexport-ast
+    desc: Module body is only a package re-export
+    crit: baseline
+    conf: 0.93
+    unless:
+      - id: metadata/lang/scripted::dts-declaration-file
+    if:
+      type: tree-sitter
+      query: |
+        ([
+        (program . (export_statement
+            source: (string (string_fragment) @target)) @reexport .)
+        (program . (comment)+ . (export_statement
+            source: (string (string_fragment) @target)) @reexport .)
+        (program . (export_statement
+            source: (string (string_fragment) @target)) @reexport . (comment)+ .)
+        (program . (comment)+ . (export_statement
+            source: (string (string_fragment) @target)) @reexport . (comment)+ .)
+        ]
+        (#match? @target "^[@\\w][^\\x27\\x22]{0,80}$"))
+    for: [javascript, typescript]
+  - id: commonjs-exports-compute-bounded-fraction
+    desc: CommonJS exports computeBoundedFraction symbol
+    crit: notable
+    conf: 0.94
+    if:
+      type: text
+      regex: 'module\.exports\s*=\s*\{\s*computeBoundedFraction'
+    for: [javascript, typescript]
+  # Barrel index: `module.exports = { Foo: require('./foo') }` — aggregates real
+  # local modules. Distinct from hollow stubs that export a plain object literal
+  # with no requires (see metadata/lang/source/syntax/assignment/member::small-commonjs-object-export).
+  - id: commonjs-export-near-local-require
+    desc: CommonJS export near local-module require
+    crit: notable
+    conf: 0.9
+    if:
+      type: text
+      regex: 'module\.exports\s*=\s*\{[\s\S]{0,200}require\s*\(\s*["'']\./'
+    for: [javascript, typescript]
+  - id: commonjs-getplugin-factory-export
+    desc: CommonJS exports a getPlugin factory
+    crit: notable
+    conf: 0.94
+    if:
+      type: text
+      regex: 'module\.exports\s*=\s*\{[\s\S]{0,160}\bgetPlugin\b'
+    for: [javascript, typescript]
+
+composite_rules:
+  - id: sole-package-esm-reexport
+    desc: Module body is only a package re-export
+    crit: notable
+    conf: 0.93
+    all:
+      - id: sole-package-esm-reexport-ast
+    unless:
+      - id: metadata/path/base/identity::component-js-basename
+    for: [javascript, typescript]
+  - id: module-empty-export
+    desc: JavaScript module exports an empty object
+    crit: notable
+    conf: 0.8
+    any:
+      - id: js-empty-export-default
+      - id: metadata/lang/source/syntax/assignment/member::commonjs-empty-object-export
+    unless:
+      # npm/node-semver internal/re.js initializes `module.exports = {}` then
+      # fills token tables — not a hollow stub.
+      - id: well-known/lib/development/npm-semver::npm-semver-context
+    for: [javascript, typescript]

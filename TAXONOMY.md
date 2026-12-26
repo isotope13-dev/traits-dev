@@ -170,6 +170,12 @@ those choices.
 Within `communications/http`, choose the field, request, transfer, or service
 the matcher requires. These distinctions apply equally to CLI and SDK calls.
 
+- Under `post`, `destination` requires a known host, URL, or path for the
+  request. Use `body` when the sent data is known, `command` when a child
+  process or build step sends it, and `reference` when only a method name or
+  helper is named. A bare POST call belongs in `call`.
+- Under `curl`, `flags` covers request options, `body` attached data, and
+  `launch` another program starting curl. Other curl text belongs in `command`.
 - `oauth` requires grant or protocol evidence. A `refresh_token` field alone
   fits `token-auth`. Use `basic-auth` for Basic credentials, `jwt` for JWT
   structure, and `authorization-header` for constructing that header.
@@ -439,6 +445,8 @@ repository operation even when a shell supplies the interface.
   `read/current` accesses the current process environment; `read/process`
   selects another process's environment. `enumerate/entries` observes the
   environment table; `enumerate/filter` selects entries by a predicate.
+  `enumerate/snapshot` takes the whole table in one expression, and
+  `enumerate/copy` moves its entries one at a time.
   `output` covers environment rendering,
   serialization, and pipelines; `release` covers environment-block cleanup.
 - Under `os/telemetry/logging/llm`, use `content` for prompt, response, or tool-content logging settings and capture, and `session` for agent-session, transcript, PTY recording, and activity telemetry.
@@ -689,7 +697,9 @@ beacon, `inventory` a survey of processes, network neighbours, software,
 directory services or the account database, and `location` a geolocation fix.
 Identity splits like `stealer/system-info/host-user`: `hook-command` when the
 manifest's hook command line gathers and sends it, `build-hook` when install or
-build code does, and `runtime` otherwise. Under `http/file`, ask what selected
+build code does, and `runtime` otherwise. `http/environment` splits the same way and adds `load-time`, for a module,
+package or library that sends the environment merely by being loaded.
+Under `http/file`, ask what selected
 the files: `selected`, `sweep`, `workspace`, `staged` for a previously staged
 archive or loot directory, or `remote-task`. Under `http/application`, use
 `conversation`, `browsing`, `telemetry` or `record`. Under `http/payload`, name
@@ -987,7 +997,11 @@ alternatives span classes.
   or compromised authority, including Golden Tickets and RODC-key commands.
 - Under `supply-chain/trojanized`, `build-pipeline` requires a compromised build
   and `ci-pipeline` the CI trust boundary. Under `ci-pipeline`, `github-actions`
-  takes workflow, action, or Actions-cache evidence; `gitlab` takes GitLab CI
+  takes workflow, action, or Actions-cache evidence, divided by the trust that is
+  abused: `untrusted-trigger` for outside input reaching a privileged job,
+  `secret-disclosure` for credentials leaving the runner, `run-step-loader` for
+  a step that decodes or fetches its code, `cache` for planted cache content, and
+  `build-trust` for foreign inputs, releases, checks, or runners; `gitlab` takes GitLab CI
   jobs and GitLab addresses; `script` takes shell, Groovy, or Python payloads
   that run in any CI pipeline without a service-specific trigger or API. Under
   `trojanized/app`,

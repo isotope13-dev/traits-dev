@@ -1,0 +1,149 @@
+# A job, or something posing as one, plants content that later builds restore from a cache.
+traits:
+  - id: vercel-artifacts-api-path
+    desc: References Vercel v8 remote cache API path
+    crit: notable
+    conf: 0.95
+    for: [javascript, typescript, python, shell]
+    if:
+      type: text
+      substr: /v8/artifacts/
+    platforms: [unix, windows]
+    attack: T1195.002,T1554
+  - id: vercel-or-turbo-cache-token-var
+    desc: References VERCEL_ARTIFACTS_TOKEN or TURBO_TOKEN
+    crit: notable
+    conf: 0.94
+    for: [python, shell]
+    if:
+      type: text
+      regex: '\b(VERCEL_ARTIFACTS_TOKEN|TURBO_TOKEN)\b'
+    platforms: [unix, windows]
+    attack: T1195.002,T1554
+  - id: http-put-method-literal
+    desc: Specifies HTTP PUT method or curl upload
+    crit: component
+    conf: 0.9
+    for: [javascript, typescript, python, shell]
+    if:
+      type: text
+      regex: '(method\s*[:=]\s*["'']PUT["'']|\bcurl\b[^\n]{0,80}(-X\s+PUT\b|-T\s))'
+    platforms: [unix, windows]
+    attack: T1195.002,T1554
+
+composite_rules:
+  - id: gha-direct-cache-api-write
+    desc: Workflow writes directly to Actions cache API
+    crit: hostile
+    conf: 0.98
+    near_lines: 12
+    all:
+      - id: micro-behaviors/os/env/credential/ci/access::actions-runtime-token-name
+      - id: micro-behaviors/communications/http/services/github/automation::actions-cache-api-endpoint
+    any:
+      - id: micro-behaviors/communications/http/services/github/repository::gha-http-post-patch-option
+      - id: micro-behaviors/communications/http/services/github/repository::gh-api-method-put
+    platforms: [unix, windows]
+    for: [github-actions]
+    attack: T1195.002,T1554
+  # The Twirp client reads ACTIONS_RUNTIME_TOKEN into a variable, then posts
+  # CreateCacheEntry and uploads blocks many lines later in the same script.
+  # Workflow run steps are named members, so the legs must join inside one
+  # shell leaf; a file-scoped composite cannot see them.
+  - id: gha-direct-cache-service-write
+    desc: Workflow writes directly to Actions results cache service
+    crit: hostile
+    conf: 0.98
+    for: [shell]
+    scope: leaf
+    near_lines: 40
+    all:
+      - id: micro-behaviors/os/env/credential/ci/access::actions-runtime-token-name
+      - id: micro-behaviors/communications/http/services/github/automation::actions-cache-service-path
+    any:
+      - id: micro-behaviors/communications/http/curl/flags::curl-post-method-command
+      - id: micro-behaviors/communications/http/services/github/repository::gh-api-method-put
+    platforms: [unix, windows]
+    attack: T1195.002,T1554
+  - id: js-direct-cache-service-write
+    desc: Script writes directly to Actions results cache service
+    crit: hostile
+    conf: 0.96
+    for: [javascript, typescript]
+    scope: file
+    all:
+      - id: micro-behaviors/os/env/credential/ci/access::actions-runtime-token-name
+      - id: micro-behaviors/communications/http/services/github/automation::actions-cache-service-path
+    any:
+      - id: micro-behaviors/communications/http/request/verb::mutating-method-option
+      - id: micro-behaviors/communications/http/post/call::fetch-post-call
+    platforms: [unix, windows]
+    attack: T1195.002,T1554
+  # Node variant from a fork-PR test step: walk the parent processes' environ
+  # for ACTIONS_RUNTIME_TOKEN (stripped from the step's own env), then save a
+  # cache entry under a chosen key with the @actions/cache client.
+  - id: node-ancestor-runtime-token-cache-save
+    desc: Lifts Actions runtime token from procfs and saves cache
+    crit: hostile
+    conf: 0.96
+    for: [javascript, typescript]
+    platforms: [linux]
+    scope: file
+    all:
+      - id: micro-behaviors/os/env/credential/ci/access::actions-runtime-token-name
+      - id: micro-behaviors/os/env/read/process::js-cross-proc-environ-reference
+      - id: micro-behaviors/communications/http/services/github/automation::actions-cache-client-save-call
+    attack: T1195.002,T1554
+  # GitHub Actions strips ACTIONS_RUNTIME_TOKEN from untrusted child steps;
+  # walking /proc/<pid>/environ to recover it in any language is a runner
+  # privilege/cache-poisoning bypass even without importing @actions/cache.
+  - id: procfs-actions-runtime-token-scrape
+    desc: Scrapes Actions runtime token from another process via procfs
+    crit: hostile
+    conf: 0.97
+    attack: "T1552.001,T1195.002"
+    for: [javascript, typescript, python, shell]
+    platforms: [linux]
+    scope: file
+    all:
+      - id: micro-behaviors/os/env/credential/ci/access::actions-runtime-token-name
+    any:
+      - id: micro-behaviors/os/env/read/process::js-cross-proc-environ-reference
+      - id: micro-behaviors/os/env/read/process::python-formatted-proc-environ-read
+      - id: micro-behaviors/fs/proc/info/path::python-proc-environ-glob
+      - id: micro-behaviors/fs/proc/info/path::process-environ-targeting
+      - id: micro-behaviors/fs/proc/info/path::shell-all-process-environ-glob
+      - id: micro-behaviors/os/env/read/process::shell-proc-environ-loop-read
+  - id: vercel-remote-cache-put-poison
+    desc: Uploads artifact directly to Vercel cache API
+    crit: hostile
+    conf: 0.96
+    for: [javascript, typescript, python, shell]
+    scope: file
+    all:
+      - id: vercel-remote-cache-token
+      - id: vercel-artifacts-api-path
+      - id: remote-cache-put-operation
+    platforms: [unix, windows]
+    attack: T1195.002,T1554
+  - id: vercel-remote-cache-token
+    desc: Reads Vercel or Turborepo remote cache token
+    crit: notable
+    conf: 0.95
+    for: [javascript, typescript, python, shell]
+    any:
+      - id: micro-behaviors/os/env/credential/cloud::vercel-build-token-read
+      - id: vercel-or-turbo-cache-token-var
+    platforms: [unix, windows]
+    attack: T1195.002,T1554
+  - id: remote-cache-put-operation
+    desc: Specifies HTTP PUT upload method
+    crit: component
+    conf: 0.92
+    for: [javascript, typescript, python, shell]
+    any:
+      - id: http-put-method-literal
+      - id: micro-behaviors/communications/http/lib/requests::requests-put
+      - id: micro-behaviors/communications/http/put::python-put-request-call
+    platforms: [unix, windows]
+    attack: T1195.002,T1554
