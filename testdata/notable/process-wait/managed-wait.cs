@@ -1,0 +1,1 @@
+using System.Diagnostics; class C { void F(Process p) { p.WaitForExit(1000); } }

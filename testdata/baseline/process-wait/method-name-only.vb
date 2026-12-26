@@ -1,0 +1,1 @@
+Dim message = "WaitForExit"
