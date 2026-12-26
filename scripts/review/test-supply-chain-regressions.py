@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import lzma
 import os
 from pathlib import Path
 import shutil
@@ -46,6 +47,39 @@ GO_DECODED_SCRIPT = 'objectives/supply-chain/hidden-payload/encoding/encrypted::
 GO_OPENED_SCRIPT = 'objectives/supply-chain/hidden-payload/encoding/encrypted::go-evaluates-opened-embedded-data'
 GO_CHACHA_EVAL = 'objectives/supply-chain/trojanized/library/module-init::go-init-embedded-chacha-eval'
 GO_LAUNCH = 'objectives/execution/payload/dropper/network::go-runs-written-http-response'
+AZURE_LOG = 'objectives/exfiltration/stealer/credential/value/workflow-log::gha-azure-login-access-token-log'
+JENKINS_LOG = 'objectives/credential-access/dev-tools/ci::groovy-jenkins-iterated-credential-disclosure'
+MARKETPLACE_LINK = 'objectives/supply-chain/trojanized/dist::marketplace-binary-link-oob-host'
+MARKETPLACE_ORIGIN = 'objectives/supply-chain/trojanized/dist::marketplace-temurin-download-origin-mismatch'
+
+CI_TAMPERING_CASES = [
+    ('testdata/hostile/github-actions/adoptium-bot-azure-oidc/oidc-az-probe.yml',
+     {AZURE_LOG}, set()),
+    ('testdata/hostile/github-actions/azure-token-console/encoded-azure-token-log.yml',
+     {AZURE_LOG}, set()),
+    ('testdata/notable/github-actions/azure-token-console/azure-token-local-use.yml',
+     set(), {AZURE_LOG}),
+    ('testdata/hostile/jenkins/adoptium-bot-credential-dump/build_job_generator-probe614c.groovy',
+     {JENKINS_LOG}, set()),
+    ('testdata/notable/jenkins/credential-binding-controls/gpg-decode.groovy',
+     set(), {JENKINS_LOG}),
+    ('testdata/hostile/marketplace-feed-link-swap/jdk_17_0_21_1_2.json.xz',
+     {MARKETPLACE_LINK, MARKETPLACE_ORIGIN}, set()),
+    ('testdata/notable/marketplace-feed-link-swap/jdk_17_0_21_1_2-clean.json.xz',
+     set(), {MARKETPLACE_LINK, MARKETPLACE_ORIGIN}),
+    ('testdata/suspicious/marketplace-feed-link-swap/foreign-https-link.json',
+     {MARKETPLACE_ORIGIN}, {MARKETPLACE_LINK}),
+]
+CI_SCAN_DECISIONS = {
+    'oidc-az-probe.yml': 'block',
+    'encoded-azure-token-log.yml': 'block',
+    'azure-token-local-use.yml': 'allow',
+    'build_job_generator-probe614c.groovy': 'block',
+    'gpg-decode.groovy': 'allow',
+    'jdk_17_0_21_1_2.json': 'block',
+    'jdk_17_0_21_1_2-clean.json': 'allow',
+    'foreign-https-link.json': 'allow',
+}
 
 GO_LOADER_CASES = [
     ('testdata/hostile/go-init-embedded-eval/embedded.go',
@@ -77,7 +111,7 @@ def wheel(name):
     return f'{name}-1.0-py3-none-any.whl'
 
 
-def check_scan(atomscan, cases, paths):
+def check_scan(atomscan, cases, paths, ci_only):
     expected = {
         'wallet-and-card-module.js': 'block',
         'wallet-and-card-beacon.js': 'block',
@@ -109,20 +143,24 @@ def check_scan(atomscan, cases, paths):
         'card-live-fetch-unrelated.js': 'allow',
         'plain-module-import.js': 'allow',
         'separate-httpx.py': 'allow',
+        **CI_SCAN_DECISIONS,
     }
     by_name = {
         f'{Path(relative).parent.name}/{path.name}' if path.name == 'build.rs' else path.name: path
         for (relative, _, _), path in zip(cases, paths)
     }
-    for transport in ('beacon', 'websocket'):
-        members = (
-            by_name['wallet-copy-callback.js'],
-            by_name[f'card-live-{transport}.js'],
-            by_name['decoded-module-import.js'],
-        )
-        combined = members[0].with_name(f'wallet-and-card-{transport}.js')
-        combined.write_text('\n'.join(member.read_text() for member in members))
-        by_name[combined.name] = combined
+    if ci_only:
+        expected = CI_SCAN_DECISIONS
+    else:
+        for transport in ('beacon', 'websocket'):
+            members = (
+                by_name['wallet-copy-callback.js'],
+                by_name[f'card-live-{transport}.js'],
+                by_name['decoded-module-import.js'],
+            )
+            combined = members[0].with_name(f'wallet-and-card-{transport}.js')
+            combined.write_text('\n'.join(member.read_text() for member in members))
+            by_name[combined.name] = combined
     env = os.environ.copy()
     env.pop('SCAN_LLM', None)
     env.pop('SCAN_HOPPER', None)
@@ -150,8 +188,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--cleave', default='cleave')
     parser.add_argument('--atomscan', help='Also assert default policy block and allow decisions')
-    parser.add_argument('--go-loaders-only', action='store_true',
+    subset = parser.add_mutually_exclusive_group()
+    subset.add_argument('--go-loaders-only', action='store_true',
                         help='Run only the Go loader trait regressions')
+    subset.add_argument('--ci-tampering-only', action='store_true',
+                        help='Run only the CI tampering trait and policy regressions')
     args = parser.parse_args()
     incident_cases = [
         ('hostile', PYTHON, wheel('nested_startup'), {PTH, PROC, ENV, CI, IDENTITY}, set()),
@@ -230,24 +271,32 @@ def main():
         ('testdata/notable/npm-install-hook-controls/build-report-hook.tgz', set(), {NPM_TOKEN}),
         ('testdata/suspicious/generated/macos-installer-fingerprint-exfil/postinstall', {MAC_INSTALL}, set()),
         ('testdata/notable/generated/macos-installer-fingerprint-controls/inventory.sh', set(), {MAC_INSTALL}),
-    ] + GO_LOADER_CASES
+    ] + GO_LOADER_CASES + CI_TAMPERING_CASES
     if args.go_loaders_only:
         if args.atomscan:
             parser.error('--atomscan applies to the full suite')
         cases = GO_LOADER_CASES
+    elif args.ci_tampering_only:
+        cases = CI_TAMPERING_CASES
     with tempfile.TemporaryDirectory(prefix='cleave-supply-chain-') as directory:
         paths = []
         for index, (relative, _, _) in enumerate(cases):
             source = ROOT / relative
             case_dir = Path(directory) / str(index)
             case_dir.mkdir()
-            paths.append(shutil.copyfile(source, case_dir / source.name))
+            if source.suffix == '.xz':
+                path = case_dir / source.stem
+                with lzma.open(source, 'rb') as compressed:
+                    path.write_bytes(compressed.read())
+                paths.append(path)
+            else:
+                paths.append(shutil.copyfile(source, case_dir / source.name))
         lines = subprocess.check_output(
             [args.cleave, '--traits-dir', str(ROOT), '--format', 'json', *paths],
             cwd=ROOT, text=True,
         )
         if args.atomscan:
-            check_scan(args.atomscan, cases, paths)
+            check_scan(args.atomscan, cases, paths, args.ci_tampering_only)
     reports = {}
     for line in lines.splitlines():
         files = json.loads(line)['files']

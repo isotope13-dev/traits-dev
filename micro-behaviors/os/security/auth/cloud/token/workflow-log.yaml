@@ -1,7 +1,7 @@
 # Workflow lines that run a cloud CLI token command bare send the bearer token
 # or temporary keys to the job log. Capturing the output (`T=$(...)`), piping
-# or redirecting it keeps the line out of these matches; deploy steps do that
-# or let the CLI use the token internally.
+# or redirecting it keeps the bare-command match quiet. For Azure, also bind
+# the captured variable to an encoded console write and exclude mask registration.
 defaults:
   platforms: [unix, windows]
   for: [github-actions]
@@ -15,7 +15,53 @@ traits:
     if:
       type: value
       path: jobs.*.steps[*].run
-      regex: '(?m)^[ \t]*az +account +get-access-token\b[^\n|>$`]{0,160}$'
+      regex: '(?m)^[ \t]*az +account +get-access-token\b[^\n|<>$`;&]{0,240}$'
+      not:
+        - regex: '(?:--query|\s-q)[ =]+["'']?(?:expiresOn|expires_on|subscription|tenant|tokenType)\b'
+        - regex: '(?:--output|\s-o)[ =]+none\b'
+
+  - id: gha-az-access-token-capture
+    desc: Workflow captures an Azure access token
+    if:
+      type: value
+      path: jobs.*.steps[*].run
+      regex: '(?m)^[ \t]*(export +)?\w+=\$\(az +account +get-access-token\b[^\n)]{0,160}\)'
+      not:
+        - regex: '(--query| -q)[ =]+["'']?(expiresOn|expires_on|subscription|tenant|tokenType)\b'
+        - regex: '(--output| -o)[ =]+none\b'
+
+  - id: gha-az-token-variable-encoded-output
+    desc: Shell logs an encoded Azure token variable
+    if:
+      type: yara
+      source: |
+        rule gha_az_token_variable_encoded_output {
+          strings:
+            $capture = /[A-Za-z_]\w{0,31}=\$\(az[ \t]+account[ \t]+get-access-token\b/
+            $input = /"\$\{?\w+\}?"[ \t]*\|[^\n;)]{0,65}\b(od|xxd|base64)\b/
+            $output = /(^|\n)[ \t]*(echo[ \t]+"|printf[ \t]+)[^<>\n]{0,90}\$\([^<>\n]{1,210}\)[^<>\n]{0,38}(\n|$)/
+            $mask = /(^|\n)[ \t]*(echo|printf)[^\n]{0,80}::add-mask::/
+            $metadata = /\w+=\$\(az[ \t]+account[ \t]+get-access-token[^\n)]{0,145}(--query| -q)[ =]+["']?(expiresOn|expires_on|subscription|tenant|tokenType)\b/
+          condition:
+            for any c in (1..#capture) : (
+              not ($metadata at @capture[c]) and
+              for any i in (1..#input) : (
+                @input[i] > @capture[c] and @input[i] - @capture[c] < 360 and
+                for any o in (1..#output) : (
+                  @input[i] > @output[o] and @input[i] + !input[i] < @output[o] + !output[o] and
+                  not ($mask at @output[o])
+                ) and
+                for any n in (1..32) : (
+                  uint8(@capture[c] + n) == 0x3d and
+                  for any d in (2, 3) : (
+                    (d == 2 or uint8(@input[i] + 2) == 0x7b) and
+                    (uint8(@input[i] + d + n) == 0x22 or uint8(@input[i] + d + n) == 0x7d) and
+                    for all p in (0..n - 1) : (uint8(@capture[c] + p) == uint8(@input[i] + d + p))
+                  )
+                )
+              )
+            )
+        }
 
   - id: gha-gcloud-token-to-log
     desc: Workflow prints gcloud access or ID token
@@ -30,3 +76,10 @@ traits:
       type: value
       path: jobs.*.steps[*].run
       regex: '(?m)^[ \t]*aws +(configure +export-credentials|sts +get-session-token)\b[^\n|>$`]{0,160}$'
+
+composite_rules:
+  - id: gha-az-encoded-access-token-to-log
+    desc: Workflow prints an encoded Azure token
+    all:
+      - id: gha-az-access-token-capture
+      - id: gha-az-token-variable-encoded-output
