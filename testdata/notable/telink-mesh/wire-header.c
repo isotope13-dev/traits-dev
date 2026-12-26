@@ -1,0 +1,1 @@
+const unsigned char packet[] = {0xc6, 0x11, 0x02, 0, 0};
