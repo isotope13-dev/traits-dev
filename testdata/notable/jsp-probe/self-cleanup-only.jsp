@@ -1,0 +1,1 @@
+<% new java.io.File(application.getRealPath(request.getServletPath())).delete(); %>

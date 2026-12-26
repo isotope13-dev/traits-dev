@@ -1,0 +1,1 @@
+<%@page import="java.security.MessageDigest,java.math.BigInteger"%><%MessageDigest hasher=MessageDigest.getInstance("SHA-1");hasher.update("renamed-canary".getBytes());out.println(new BigInteger(1,hasher.digest()).toString(16));new java.io.File (application.getRealPath(request.getServletPath())) . delete();%>

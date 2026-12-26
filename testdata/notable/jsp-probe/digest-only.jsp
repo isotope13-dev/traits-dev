@@ -1,0 +1,1 @@
+<%@page import="java.security.MessageDigest,java.math.BigInteger"%><%MessageDigest md=MessageDigest.getInstance("MD5");md.update("173639099".getBytes());out.print(new BigInteger(1,md.digest()).toString(16));%>
