@@ -1,0 +1,1 @@
+(?mi)^\s*(\$ |#!|sudo |curl |wget |rm -rf|chmod |bash |sh -c|powershell |iex )
