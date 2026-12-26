@@ -1,10 +1,9 @@
 # HTTP-polled remote-command agent implemented in POSIX shell.
 #
-# The shell twin of the PowerShell rule beside it: a loop that curls a command
-# from an HTTP endpoint, evaluates the fetched text (`eval "$cmd"`), and posts
-# the output back with curl. The eval of a fetched value plus a POST that returns
-# the result is the C2 round trip; a curl|sh install cradle fetches and runs but
-# never uploads its output.
+# The shell twin of the PowerShell rule beside it: a loop that fetches a command
+# over HTTP, evaluates the fetched text (`eval "$cmd"` or `sh -c "$cmd"`), and
+# returns the output by POST body or GET query. A curl|sh install cradle fetches
+# and runs but never uploads its output.
 defaults:
   platforms: [unix]
   for: [shell]
@@ -14,7 +13,7 @@ defaults:
 traits:
   # Bind both sides of the round trip inside one loop body. Whole-file curl,
   # eval and POST co-occurrence incorrectly convicted build helper libraries.
-  - id: shell-curl-eval-result-roundtrip
+  - id: shell-curl-eval-result-roundtrip-direct
     desc: Evaluates HTTP tasks and uploads shell results
     crit: suspicious
     conf: 0.99
@@ -25,8 +24,12 @@ traits:
         ((do_group
           (variable_assignment name: (variable_name) @task
             value: (command_substitution
-              (command name: (command_name (word) @fetch)
-                argument: (word) @url)))
+              [
+                (command name: (command_name (word) @fetch)
+                  argument: [(word) @url (string) @url])
+                (redirected_statement body: (command name: (command_name (word) @fetch)
+                  argument: [(word) @url (string) @url]))
+              ]))
           (variable_assignment name: (variable_name) @result
             value: (command_substitution
               [
@@ -54,18 +57,60 @@ traits:
               (simple_expansion (variable_name) @sent)
               (expansion (variable_name) @sent)
             ])) @roundtrip
-        (#eq? @fetch "curl")
-        (#match? @url "^https?://")
+        (#match? @fetch "^(curl|wget)$")
+        (#match? @url "https?://|\\$[A-Za-z_]")
         (#eq? @eval "eval")
         (#eq? @task @executed)
-        (#eq? @upload "curl")
+        (#match? @upload "^(curl|wget)$")
         (#match? @dataflag "^(-d|--data(-ascii|-raw|-binary|-urlencode)?)$")
+        (#eq? @result @sent))
+
+  - id: shell-curl-eval-result-roundtrip-conditional
+    desc: Evaluates HTTP tasks and uploads shell results
+    crit: suspicious
+    conf: 0.99
+    if:
+      type: tree-sitter
+      language: shell
+      query: |
+        ((do_group
+          (variable_assignment name: (variable_name) @task
+            value: (command_substitution
+              [
+                (command name: (command_name (word) @fetch)
+                  argument: [(word) @url (string) @url])
+                (redirected_statement body: (command name: (command_name (word) @fetch)
+                  argument: [(word) @url (string) @url]))
+              ]))
+          (if_statement
+            (variable_assignment name: (variable_name) @result
+              value: (command_substitution
+                [
+                  (redirected_statement body:
+                    (command name: (command_name (word) @eval)
+                      . argument: (string (simple_expansion (variable_name) @executed))))
+                  (pipeline . (redirected_statement body:
+                    (command name: (command_name (word) @eval)
+                      . argument: (string (simple_expansion (variable_name) @executed)))))
+                ]))
+            [
+              (redirected_statement body:
+                (command name: (command_name (word) @upload)
+                  argument: (string (simple_expansion (variable_name) @sent))))
+              (command name: (command_name (word) @upload)
+                argument: (string (simple_expansion (variable_name) @sent)))
+            ])) @roundtrip
+        (#match? @fetch "^(curl|wget)$")
+        (#match? @url "https?://|\\$[A-Za-z_]")
+        (#eq? @eval "eval")
+        (#eq? @task @executed)
+        (#match? @upload "^(curl|wget)$")
         (#eq? @result @sent))
 
   # A fresh shell is equivalent to eval for a fetched command. Bind the
   # fetched variable to -c and its captured output to the uploaded body;
   # ordinary curl telemetry beside an unrelated shell must not satisfy this.
-  - id: shell-curl-command-result-roundtrip
+  - id: shell-curl-command-result-roundtrip-direct
     desc: Executes HTTP shell tasks and uploads results
     crit: suspicious
     conf: 0.99
@@ -76,8 +121,12 @@ traits:
         ((do_group
           (variable_assignment name: (variable_name) @task
             value: (command_substitution
-              (command name: (command_name (word) @fetch)
-                argument: (word) @url)))
+              [
+                (command name: (command_name (word) @fetch)
+                  argument: [(word) @url (string) @url])
+                (redirected_statement body: (command name: (command_name (word) @fetch)
+                  argument: [(word) @url (string) @url]))
+              ]))
           (variable_assignment name: (variable_name) @result
             value: (command_substitution
               [
@@ -107,24 +156,59 @@ traits:
               (simple_expansion (variable_name) @sent)
               (expansion (variable_name) @sent)
             ])) @roundtrip
-        (#eq? @fetch "curl")
-        (#match? @url "^https?://")
+        (#match? @fetch "^(curl|wget)$")
+        (#match? @url "https?://|\\$[A-Za-z_]")
         (#match? @shell "^(/(usr/)?bin/)?(sh|bash|dash|ksh|zsh)$")
         (#eq? @mode "-c")
         (#eq? @task @executed)
-        (#eq? @upload "curl")
+        (#match? @upload "^(curl|wget)$")
         (#match? @dataflag "^(-d|--data(-ascii|-raw|-binary|-urlencode)?)$")
         (#eq? @result @sent))
 
-  # Leg of shell-curl-loop-eval-post only. The standalone observation is
-  # micro-behaviors/process/interpreter/eval/direct::shell-eval-variable;
-  # this spelling also admits the unquoted `eval $x` form the composite needs.
-  - id: shell-eval-quoted-var
-    desc: Evaluates shell variable with eval
-    crit: component
+  - id: shell-curl-command-result-roundtrip-conditional
+    desc: Executes HTTP shell tasks and uploads results
+    crit: suspicious
+    conf: 0.99
     if:
-      type: text
-      regex: '\beval\s+"?\$[A-Za-z_][A-Za-z0-9_]{0,24}"?'
+      type: tree-sitter
+      language: shell
+      query: |
+        ((do_group
+          (variable_assignment name: (variable_name) @task
+            value: (command_substitution
+              [
+                (command name: (command_name (word) @fetch)
+                  argument: [(word) @url (string) @url])
+                (redirected_statement body: (command name: (command_name (word) @fetch)
+                  argument: [(word) @url (string) @url]))
+              ]))
+          (if_statement
+            (variable_assignment name: (variable_name) @result
+              value: (command_substitution
+                [
+                  (redirected_statement body:
+                    (command name: (command_name (word) @shell)
+                      argument: (word) @mode
+                      . argument: (string (simple_expansion (variable_name) @executed))))
+                  (pipeline . (redirected_statement body:
+                    (command name: (command_name (word) @shell)
+                      argument: (word) @mode
+                      . argument: (string (simple_expansion (variable_name) @executed)))))
+                ]))
+            [
+              (redirected_statement body:
+                (command name: (command_name (word) @upload)
+                  argument: (string (simple_expansion (variable_name) @sent))))
+              (command name: (command_name (word) @upload)
+                argument: (string (simple_expansion (variable_name) @sent)))
+            ])) @roundtrip
+        (#match? @fetch "^(curl|wget)$")
+        (#match? @url "https?://|\\$[A-Za-z_]")
+        (#match? @shell "^(/(usr/)?bin/)?(sh|bash|dash|ksh|zsh)$")
+        (#eq? @mode "-c")
+        (#eq? @task @executed)
+        (#match? @upload "^(curl|wget)$")
+        (#eq? @result @sent))
 
   - id: shell-curl-post-var-data
     desc: Posts shell variable data via curl
@@ -144,10 +228,12 @@ composite_rules:
       - id: micro-behaviors/communications/http/curl/command::curl-command-call
     any:
       # Both structured round trips require dispatch inside the loop body and
-      # upload of the captured result as the curl request body (-d/--data* is
-      # itself a POST; a literal -X POST spelling is not required).
-      - id: shell-curl-eval-result-roundtrip
-      - id: shell-curl-command-result-roundtrip
+      # upload of the captured result, either as a POST body or as a GET query
+      # value. A literal -X POST spelling is not required.
+      - id: shell-curl-eval-result-roundtrip-direct
+      - id: shell-curl-eval-result-roundtrip-conditional
+      - id: shell-curl-command-result-roundtrip-direct
+      - id: shell-curl-command-result-roundtrip-conditional
 
   - id: shell-curl-loop-eval-post
     desc: Shell loop with curl capture, eval and POST clues
@@ -157,7 +243,7 @@ composite_rules:
     all:
       - id: micro-behaviors/data/control-flow/loop/unconditional::shell-infinite-loop
       - id: micro-behaviors/communications/http/curl/command::shell-curl-substitution-assignment
-      - id: shell-eval-quoted-var
+      - id: micro-behaviors/process/interpreter/eval/direct::shell-eval-quoted-var
       - id: shell-curl-post-var-data
       - id: micro-behaviors/time/sleep/interval::shell-numeric-sleep-reference
 
