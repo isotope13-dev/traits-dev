@@ -78,6 +78,16 @@ traits:
     if:
       type: text
       regex: '(?m)^[^"''#\n]{0,60}\becho\s+["'']?0["'']?\s*\|[\w ]*\btee\s[^|\n]{0,30}/yama/ptrace_scope'
+    # A quoted shell leaf in source or a binary is only command text.
+    # Executed source command strings are covered by the call rules below.
+    unless:
+      - id: metadata/parent/source
+      - id: metadata/parent/binaries
+      - id: metadata/parent/scripts::python
+      - id: metadata/parent/scripts::javascript
+      - id: metadata/parent/scripts::typescript
+      - type: basename
+        regex: '(?i)\.(md|rst|markdown)$'
 
   - id: yama-ptrace-scope-persisted-zero
     desc: Persists Yama ptrace_scope 0 in sysctl config
@@ -98,6 +108,47 @@ traits:
     if:
       type: text
       regex: 'sysctl\s+(-w\s+)?kernel\.yama\.ptrace_scope\s*=\s*0\b'
+
+  # Require the dangerous pipeline as the shell API's argument, rather than
+  # pairing troubleshooting text with an unrelated nearby process launch.
+  - id: yama-ptrace-scope-tee-zero-executed
+    desc: Executes Yama ptrace_scope zero tee command
+    crit: suspicious
+    conf: 0.95
+    for: [c, cpp, python, javascript, typescript]
+    if:
+      type: symbol
+      kind: call
+      regex: '(^|[.:])(system|popen|exec(Sync)?|getoutput)$'
+      arg:
+        index: 0
+        kind: string
+        regex: 'echo\s+["'']?0["'']?\s*\|[\w ]{0,30}\btee\s[^|\n]{0,30}/proc/sys/kernel/yama/ptrace_scope'
+
+  # Python call facts currently omit keyword values. This query binds
+  # shell=True and the literal pipeline to the same subprocess call.
+  - id: yama-ptrace-scope-tee-zero-subprocess
+    desc: Subprocess shell lowers Yama ptrace_scope
+    crit: suspicious
+    conf: 0.95
+    for: [python]
+    if:
+      type: tree-sitter
+      language: python
+      query: |
+        ((call
+          function: (attribute
+            object: (identifier) @module
+            attribute: (identifier) @method)
+          arguments: (argument_list
+            . (string) @command
+            (keyword_argument
+              name: (identifier) @keyword
+              value: (true)))) @call
+        (#eq? @module "subprocess")
+        (#match? @method "^(run|call|Popen|check_output)$")
+        (#eq? @keyword "shell")
+        (#match? @command "echo\\s+[\"']?0[\"']?\\s*\\|[\\w ]{0,30}\\btee\\s[^|\\n]{0,30}/proc/sys/kernel/yama/ptrace_scope"))
 
 composite_rules:
   - id: yama-ptrace-scope-sysctl-zero-executed
