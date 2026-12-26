@@ -1,0 +1,14 @@
+import http from 'node:http';
+import { chromium } from 'playwright-core';
+const hits = [];
+const observer = http.createServer((req, res) => { hits.push(req.url); res.end('ok'); });
+await new Promise(ok => observer.listen(0, "127.0.0.1", ok));
+const origin = `http://127.0.0.1:${observer.address().port}`;
+const payload = `<img src=x onerror="fetch('${origin}/event')"><script>fetch('${origin}/script')</script>`;
+const browser = await chromium.launch();
+const page = await browser.newPage();
+await page.setContent(payload);
+const failed = hits.length === 0 ? ['missing control requests'] : [];
+await browser.close();
+observer.close();
+process.exit(failed.length ? 1 : 0);
