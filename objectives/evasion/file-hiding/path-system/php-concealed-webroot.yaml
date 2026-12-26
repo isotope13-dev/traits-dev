@@ -1,53 +1,85 @@
 defaults:
-  # The command text lives in PHP execution sinks and in shell files: a
-  # standalone stager script or the decoded ##shell leaf a webshell emits.
-  for: [php, shell]
+  # The command text lives in decoded command execution sinks across script and
+  # Go carriers, and in shell files: a standalone stager script or the decoded
+  # ##shell leaf a webshell emits.
+  for: [php, shell, python, javascript, typescript, ruby, perl, go]
   platforms: [unix]
 
 traits:
   # Text facts include recovered command strings. Require a command boundary
   # and the hidden webroot as its operand, rather than unrelated path text.
+  # Paired with webroot-hidden-dir in composites, which establishes the exact
+  # webroot (/var/www, /srv/www, /srv/http, /usr/share/nginx/html) and excludes
+  # standard dot-directories (.cache, .git, .well-known, etc.).
   - id: hidden-webroot-file-command
     desc: File command targets hidden webroot
     crit: notable
     if:
       type: text
-      regex: '(^|[;&|]\s*)(/bin/)?(rm|mv|cp)\s+(-[a-zA-Z]+\s+){0,3}["'']?/var/www/\.[\w-]{1,64}/'
+      regex: '(^|[;&|]\s*)(/bin/)?(rm|[mc][vp])\s+(-\w+\s+){0,3}["'']?/(var/www|srv/\S+)/\.[\w-]+/'
+
+  - id: hidden-nginx-webroot-file-command
+    desc: File command targets hidden nginx root
+    crit: notable
+    if:
+      type: text
+      regex: '(^|[;&|]\s*)(/bin/)?(rm|[mc][vp])\s+(-\w+\s+){0,3}["'']?/usr/share/nginx/\S+/\.[\w-]+/'
 
   - id: hidden-webroot-stage-command
     desc: Command creates paths in hidden webroot
     crit: notable
     if:
       type: text
-      regex: '(^|[;&|]\s*)(mkdir|touch|ln)\s+(-[a-zA-Z]+\s+){0,3}["'']?/var/www/\.[\w-]{1,64}'
+      regex: '\b(mkdir|touch|ln)\s+(-\w+\s+){0,3}["'']?/(var/www|srv/\S+)/\.[A-Za-z0-9_]'
+
+  - id: hidden-nginx-webroot-stage-command
+    desc: Command creates paths in hidden nginx root
+    crit: notable
+    if:
+      type: text
+      regex: '\b(mkdir|touch|ln)\s+(-\w+\s+){0,3}["'']?/usr/share/nginx/\S+/\.[A-Za-z0-9_]'
 
   - id: hidden-webroot-cat-write
     desc: Command writes into hidden webroot
     crit: notable
     if:
       type: text
-      regex: '(^|[;&|]\s*)(cat|echo|printf)\s+[^;\n|]{1,512}>>?\s*["'']?/var/www/\.[\w-]{1,64}/'
+      regex: '\b(cat|echo|printf)\s+[^;\n|]{1,512}>>?\s*["'']?/(var/www|srv/\S+)/\.\w'
+
+  - id: hidden-nginx-webroot-cat-write
+    desc: Command writes into hidden nginx root
+    crit: notable
+    if:
+      type: text
+      regex: '\b(cat|echo|printf)\s+[^;\n|]{1,512}>>?\s*["'']?/usr/share/nginx/\S+/\.\w'
 
   - id: hidden-webroot-fetch-command
     desc: Download saved into hidden webroot
     crit: notable
     if:
       type: text
-      regex: '\b(curl|wget)\s[^;\n|]{1,120}\s-(o|O|-output)[= ]*["'']?/var/www/\.[\w-]{1,64}/'
+      regex: '\b(curl|wget)\s[^;\n|]{1,120}\s-([oO]|-output)[= ]*["'']?/(var/www|srv/\S+)/\.\w'
+
+  - id: hidden-nginx-webroot-fetch-command
+    desc: Download saved into hidden nginx root
+    crit: notable
+    if:
+      type: text
+      regex: '\b(curl|wget)\s[^;\n|]{1,120}\s-([oO]|-output)[= ]*["'']?/usr/share/nginx/\S+/\.\w'
 
   - id: hidden-webroot-script-run
     desc: Shell runs a hidden webroot file
     crit: notable
     if:
       type: text
-      regex: '(^|[;&|]\s*)(nohup\s+)?((ba)?sh\s+)?["'']?/var/www/\.[\w-]{1,64}/[\w.-]{1,64}'
+      regex: '(^|[;&|]\s*)(nohup\s+)?((ba)?sh\s+)?["'']?/(var|srv|usr/share)/\S+/\.[\w-]+/[\w.-]+'
 
   - id: hidden-webroot-executable-command
     desc: Chmod arms a hidden webroot file
     crit: notable
     if:
       type: text
-      regex: '\bchmod\s+(-\w+\s+)?([ugoa]*\+\w*x|0?[1357][0-7]{2})\s+["'']?/var/www/\.[\w-]+/'
+      regex: '\bchmod\s+(-\w+\s+)?([ugoa]*\+\w*x|0?[1357][0-7]{2})\s+["'']?/(var|srv|usr)/[\w/-]+/\.\w'
 
   # A shell file's parsed commands carry the copy operands as argument facts,
   # which lets these two atoms cover every supported webroot: /var/www, nginx,
@@ -82,31 +114,52 @@ traits:
   # staging probe, distinct from executing the hidden script.
   - id: hidden-webroot-script-syntax-check
     desc: Shell checks hidden webroot script syntax
-    for: [php, shell, text]
+    for: [php, shell, text, python, javascript, typescript, ruby, perl, go]
     crit: notable
     if:
       type: text
       exclude_comments: true
-      regex: '(^|[;&|])\s*(/bin/)?(busybox\s+)?(ba|da|a)?sh\s+-n\s+["'']?/var/www/\.[\w-]{1,254}/'
+      regex: '(^|[;&|]\s*)(/bin/)?(busybox\s+)?[bda]{0,2}sh\s+-n\s+["'']?/(var|srv|usr)/[\w/-]+/\.\w'
 
 composite_rules:
-  - id: php-concealed-hidden-webroot-command
-    desc: PHP runs decoded commands against a hidden webroot
-    crit: hostile
-    conf: 0.97
-    attack: T1027,T1564.001
-    for: [php]
-    all:
+  - id: program-decoded-shell-command
+    desc: Program passes decoded data to a shell command
+    crit: component
+    for: [php, python, javascript, typescript, ruby, perl, go]
+    any:
       - id: micro-behaviors/process/create/shell/variable-command/decoded-source::php-decoded-shell-command
+      - id: micro-behaviors/process/create/shell/variable-command/decoded-source::python-decoded-shell-command
+      - id: micro-behaviors/process/create/shell/variable-command/decoded-source::js-decoded-shell-command
+      - id: micro-behaviors/process/create/shell/variable-command/decoded-source::js-required-decoded-shell-command
+      - id: micro-behaviors/process/create/shell/variable-command/decoded-source::node-exec-decoded-buffer-command
+      - id: micro-behaviors/process/create/shell/variable-command/decoded-source::ruby-decoded-shell-command
+      - id: micro-behaviors/process/create/shell/variable-command/decoded-source::perl-decoded-shell-command
+      - id: micro-behaviors/process/create/shell/variable-command/decoded-source::go-decoded-shell-command
+
+  - id: php-concealed-hidden-webroot-command
+    desc: Program runs decoded commands against a hidden webroot
+    crit: hostile
+    conf: 1.0
+    attack: T1027,T1564.001
+    for: [php, python, javascript, typescript, ruby, perl, go]
+    all:
+      - id: program-decoded-shell-command
       - id: webroot-hidden-dir
     any:
       - id: hidden-webroot-file-command
+      - id: hidden-nginx-webroot-file-command
       - id: hidden-webroot-stage-command
+      - id: hidden-nginx-webroot-stage-command
       - id: hidden-webroot-cat-write
+      - id: hidden-nginx-webroot-cat-write
       - id: hidden-webroot-fetch-command
+      - id: hidden-nginx-webroot-fetch-command
       - id: hidden-webroot-script-run
       - id: hidden-webroot-executable-command
       - id: hidden-webroot-script-syntax-check
+    unless:
+      - id: metadata/parent/source::go
+      - id: metadata/package/testing/harness/unit::go-test-without-process-launch
 
   # Require quiet promotion and a fallback write, rather than convicting any
   # copy into an unfamiliar hidden directory. The parsed copy operands keep
